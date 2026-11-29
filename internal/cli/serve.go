@@ -1631,6 +1631,7 @@ func (s *serveServer) rediscover(d *dirState) {
 		d.mu.Lock()
 		d.Skills[sr.Mount] = sr
 		d.mu.Unlock()
+		s.aliasIfSoleDir(d, sr)
 	}
 
 	// Recompute aggregate state.
@@ -2023,43 +2024,64 @@ func (s *serveServer) installRoute(sr *skillRoute, port int) {
 // The aliases are pure facade routes that reuse the per-dir sidecar's
 // upstream port; they spawn nothing. Global skills are never aliased flat
 // (they already live under the stable /__global__/ namespace).
+//
+// s.mu is held (read) from the directory count to the last alias: activate
+// clears the aliases and inserts a second directory under s.mu (write), so
+// no alias can be added once a second directory is visible.
 func (s *serveServer) refreshSingleDirAliases() {
 	s.mu.RLock()
-	dirCount := len(s.dirs)
-	var only *dirState
-	for _, d := range s.dirs {
-		only = d
-	}
-	s.mu.RUnlock()
-
-	// Always clear any stale flat aliases first.
+	defer s.mu.RUnlock()
 	s.clearFlatAliases()
-
-	if dirCount != 1 || only == nil {
+	only := s.soleDirLocked()
+	if only == nil {
 		return
 	}
 	only.mu.Lock()
 	defer only.mu.Unlock()
 	for _, sr := range only.Skills {
-		if sr.State != facade.RouteReady {
-			continue
-		}
-		// Mirror the namespaced route as a flat one. We re-resolve the
-		// upstream by reading the namespaced route's port from the facade
-		// via a fresh AddRoute that copies the upstream; since we don't
-		// retain the port in skillRoute, look it up through the facade.
-		port := s.facade.UpstreamPort(sr.Namespace, sr.Mount)
-		if port == 0 {
-			continue
-		}
-		s.facade.AddRoute(sr.flatAliasRoute(port))
-		s.flatAliasMu.Lock()
-		if s.flatAliases == nil {
-			s.flatAliases = map[string]struct{}{}
-		}
-		s.flatAliases[sr.Mount] = struct{}{}
-		s.flatAliasMu.Unlock()
+		s.addFlatAliasLocked(sr)
 	}
+}
+
+// aliasIfSoleDir adds the flat alias for sr, a skill of d that just became
+// ready, while d is the only active directory. rediscover uses it so a skill
+// that becomes ready mid-session gets its alias without churning the others.
+func (s *serveServer) aliasIfSoleDir(d *dirState, sr *skillRoute) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.soleDirLocked() == d {
+		s.addFlatAliasLocked(sr)
+	}
+}
+
+// soleDirLocked returns the only active directory, or nil. Caller holds s.mu.
+func (s *serveServer) soleDirLocked() *dirState {
+	if len(s.dirs) != 1 {
+		return nil
+	}
+	for _, d := range s.dirs {
+		return d
+	}
+	return nil
+}
+
+// addFlatAliasLocked mirrors sr's namespaced route as a flat one when sr is
+// ready, reusing the upstream port the facade holds for it. Caller holds s.mu.
+func (s *serveServer) addFlatAliasLocked(sr *skillRoute) {
+	if sr.State != facade.RouteReady {
+		return
+	}
+	port := s.facade.UpstreamPort(sr.Namespace, sr.Mount)
+	if port == 0 {
+		return
+	}
+	s.facade.AddRoute(sr.flatAliasRoute(port))
+	s.flatAliasMu.Lock()
+	if s.flatAliases == nil {
+		s.flatAliases = map[string]struct{}{}
+	}
+	s.flatAliases[sr.Mount] = struct{}{}
+	s.flatAliasMu.Unlock()
 }
 
 func (s *serveServer) clearFlatAliases() {
@@ -2153,6 +2175,7 @@ func (s *serveServer) controlMux() *http.ServeMux {
 	mux.HandleFunc("/__omac__/deactivate", s.requireControlToken(s.handleDeactivate))
 	mux.HandleFunc("/__omac__/reload", s.requireControlToken(s.handleReload))
 	mux.HandleFunc("/__omac__/reload-global", s.requireControlToken(s.handleReloadGlobal))
+	mux.HandleFunc("/__omac__/session", s.requireControlToken(handleSessionReport))
 	mux.HandleFunc("/__omac__/dirs", s.handleDirs)
 	mux.HandleFunc("/__omac__/global", s.handleGlobal)
 	return mux
@@ -2229,6 +2252,17 @@ func (s *serveServer) handleDeactivate(w http.ResponseWriter, r *http.Request) {
 	s.deactivate(abs)
 	s.aud().Emit(audit.ControlMutation("deactivate", abs, "ok"))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deactivated", "dir": abs})
+}
+
+// handleSessionReport accepts the session ID the OpenCode plugin reports
+// (POST /__omac__/session) and discards it: serve prints no resume hint, so
+// it has no use for it, but answering keeps the plugin from logging a 404.
+func handleSessionReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *serveServer) handleReload(w http.ResponseWriter, r *http.Request) {

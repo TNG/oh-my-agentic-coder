@@ -1580,3 +1580,26 @@ func TestInjectSandboxDenies(t *testing.T) {
 		t.Errorf("no deny paths must be a no-op: %v", got)
 	}
 }
+
+// The OpenCode plugin reports each session to POST /__omac__/session in
+// both modes; serve must accept it (behind the control token) instead of
+// answering 404.
+func TestServeAcceptsSessionReport(t *testing.T) {
+	s := newServeServerForTest(t)
+	mux := s.controlMux()
+	for _, withToken := range []bool{true, false} {
+		req := httptest.NewRequest("POST", "/__omac__/session", strings.NewReader(`{"session":"ses_1"}`))
+		if withToken {
+			addServeTestToken(req)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		want := http.StatusOK
+		if !withToken {
+			want = http.StatusUnauthorized
+		}
+		if rec.Code != want {
+			t.Errorf("token=%v: status = %d, want %d (body=%s)", withToken, rec.Code, want, rec.Body.String())
+		}
+	}
+}

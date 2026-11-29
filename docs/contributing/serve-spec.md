@@ -28,7 +28,7 @@ A directory moves through these states from the moment it is first requested:
 ```
 unknown ──activate request──▶ activating ──all skills healthy──▶ active
                                   │                                 │
-                                  │ skill missing a secret          │ closed or idle too long
+                                  │ skill missing a secret          │ deactivate request
                                   ▼                                 ▼
                              active (partial)                  deactivating ─▶ unknown
 ```
@@ -70,9 +70,8 @@ When a directory is activated, omac returns a **manifest** — a JSON document l
   "skills": [
     { "name": "slack", "scope": "workdir", "state": "ready",
       "base": "http://127.0.0.1:51823/a17f…d3/slack" },
-    { "name": "email", "scope": "workdir", "state": "pending_credentials",
-      "missing": ["EMAIL_API_KEY"],
-      "fix": ["omac secrets set email EMAIL_API_KEY"] },
+    { "name": "email", "scope": "workdir", "state": "pending-credentials",
+      "missing": ["EMAIL_API_KEY"] },
     { "name": "weather", "scope": "global", "state": "ready",
       "base": "http://127.0.0.1:51823/__global__/weather" }
   ]
@@ -126,6 +125,7 @@ Requests without a valid token receive `401 Unauthorized`. Read-only endpoints (
 | `POST` | `/__omac__/deactivate` | required | Body `{"dir": "/abs/path"}`. Tears down sidecars and routes. |
 | `POST` | `/__omac__/reload` | required | Body `{"dir": "/abs/path"}`. Re-resolves secrets; promotes `pending-credentials` skills to active. |
 | `POST` | `/__omac__/reload-global` | required | Re-activates the global skill layer (after `omac register --global`). |
+| `POST` | `/__omac__/session` | required | Body `{"session": "<id>"}`. The OpenCode plugin reports each session; `omac start` uses it for its resume hint, serve accepts and ignores it. |
 | `GET` | `/__omac__/dirs` | none | List active dirs and their states. |
 | `GET` | `/__omac__/global` | none | Global skills and their `/__global__/<mount>` URLs. |
 
