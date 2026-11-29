@@ -116,7 +116,7 @@ Matching rules:
   for the session and records one notice that they will not be saved.
 - `prefs.Save` merges additive fields with the latest on-disk state under a
   shared file lock, so a second session cannot overwrite another session's
-  exceptions or `suppress_plugin_warning`.
+  exceptions.
 
 Both lists are user-global and live under `~/.config/omac`, which the sandbox
 blocks. The agent can create the file that triggers a warning, but it cannot

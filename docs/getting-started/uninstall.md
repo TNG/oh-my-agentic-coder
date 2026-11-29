@@ -127,7 +127,7 @@ Every harness gets a copy of the built-in skill `omac-write-a-skill`, which help
 | Location | If `XDG_CONFIG_HOME` is set | What is in it |
 |---|---|---|
 | `~/.config/opencode/skills/omac-write-a-skill` | `$XDG_CONFIG_HOME/opencode/skills/omac-write-a-skill` | The built-in skill |
-| `~/.config/opencode/plugins/omac-multidir.ts` | `$XDG_CONFIG_HOME/opencode/plugins/omac-multidir.ts` | omac's OpenCode plugin. `omac start` installs it so OpenCode can show omac's sandbox information and use skills. |
+| `~/.config/opencode/plugins/omac-multidir.ts` | `$XDG_CONFIG_HOME/opencode/plugins/omac-multidir.ts` | omac's OpenCode plugin. `omac start` and `omac serve` install it so OpenCode can show omac's sandbox information and use skills. |
 | `.opencode/plugins/omac-multidir.ts` in a project | (same) | The same plugin, only if you ran `omac plugin install opencode-desktop` in that project without `--global` |
 
 ```bash

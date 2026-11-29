@@ -20,8 +20,8 @@ func TestLoadMissingReturnsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if p.SuppressPluginWarning {
-		t.Error("fresh prefs should not suppress the plugin warning")
+	if len(p.ProtectedWatchIgnore) != 0 {
+		t.Error("fresh prefs should hold no protected-file exceptions")
 	}
 	if p.Version != SchemaVersion {
 		t.Errorf("version = %d, want %d", p.Version, SchemaVersion)
@@ -30,7 +30,7 @@ func TestLoadMissingReturnsEmpty(t *testing.T) {
 
 func TestSaveThenLoadRoundTrip(t *testing.T) {
 	isolate(t)
-	if err := Save(&Store{SuppressPluginWarning: true}); err != nil {
+	if err := Save(&Store{ProtectedWatchIgnore: []string{"/work/.env"}}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	// File should exist at the resolved path with 0600.
@@ -49,8 +49,8 @@ func TestSaveThenLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !got.SuppressPluginWarning {
-		t.Error("SuppressPluginWarning did not round-trip")
+	if !got.IgnoresProtectedPath("/work/.env") {
+		t.Error("ProtectedWatchIgnore did not round-trip")
 	}
 }
 
@@ -263,15 +263,15 @@ func TestSaveMergesStaleSessions(t *testing.T) {
 	isolate(t)
 	a, _ := Load()
 	b, _ := Load()
-	plugin, _ := Load()
+	c, _ := Load()
 	if err := a.AddProtectedWatchIgnore("/work/a/.env"); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.AddProtectedWatchProjectIgnore("/work/b", ".env.local"); err != nil {
 		t.Fatal(err)
 	}
-	plugin.SuppressPluginWarning = true
-	if err := Save(plugin); err != nil {
+	c.ProtectedWatchIgnore = []string{"/work/d/.env"}
+	if err := Save(c); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.AddProtectedWatchIgnore("/work/c/.env"); err != nil {
@@ -281,7 +281,7 @@ func TestSaveMergesStaleSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.SuppressPluginWarning || !got.IgnoresProtectedPath("/work/a/.env") ||
+	if !got.IgnoresProtectedPath("/work/d/.env") || !got.IgnoresProtectedPath("/work/a/.env") ||
 		!got.IgnoresProtectedPath("/work/c/.env") || !got.IgnoresProtectedProjectPath("/work/b/.env.local") {
 		t.Fatalf("lost another session's preferences: %+v", got)
 	}
@@ -323,7 +323,7 @@ func TestSavePreservesCorruptPrefs(t *testing.T) {
 	if err := os.WriteFile(Path(), []byte(corrupt), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(&Store{SuppressPluginWarning: true}); err == nil {
+	if err := Save(&Store{ProtectedWatchIgnore: []string{"/work/.env"}}); err == nil {
 		t.Fatal("must refuse to overwrite unreadable preferences")
 	}
 	got, err := os.ReadFile(Path())

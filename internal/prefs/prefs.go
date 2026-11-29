@@ -2,10 +2,7 @@
 // small set of "remember my choice" flags that are not tied to any single
 // skill or workdir.
 //
-// It holds SuppressPluginWarning, the persisted answer to the "do not warn
-// me again" option of the missing-plugin warning that `omac serve` shows when
-// the OpenCode Desktop multidir plugin is not installed in a workdir, and
-// ProtectedWatchIgnore, the exact paths the user dismissed in the mid-session
+// It holds the paths and file names the user dismissed in the mid-session
 // protected-file dialog.
 //
 // The file lives next to the other global omac state
@@ -34,12 +31,6 @@ const SchemaVersion = 1
 // Store is the root object of prefs.yaml.
 type Store struct {
 	Version int `yaml:"version"`
-
-	// SuppressPluginWarning, when true, silences the `omac serve`
-	// warning that the OpenCode Desktop multidir plugin is not installed
-	// in the active workdir. Set by choosing "do not warn me again" at
-	// the warning prompt.
-	SuppressPluginWarning bool `yaml:"suppress_plugin_warning"`
 
 	// ProtectedWatchIgnore lists absolute paths whose mid-session
 	// protected-file notice the user dismissed with "ignore
@@ -215,8 +206,8 @@ func Load() (*Store, error) {
 
 // Save merges additive preferences with the latest on-disk state under a
 // process-shared lock, then writes atomically. Stale sessions cannot remove
-// another session's exceptions or re-enable its suppressed plugin warning.
-// Removing preferences requires editing prefs.yaml.
+// another session's exceptions. Removing preferences requires editing
+// prefs.yaml.
 func Save(s *Store) error {
 	if s == nil {
 		return fmt.Errorf("prefs: nil store")
@@ -230,7 +221,6 @@ func Save(s *Store) error {
 		if err != nil {
 			return err
 		}
-		latest.SuppressPluginWarning = latest.SuppressPluginWarning || s.SuppressPluginWarning
 		for _, path := range s.ProtectedWatchIgnore {
 			if !latest.IgnoresProtectedPath(path) {
 				latest.ProtectedWatchIgnore = append(latest.ProtectedWatchIgnore, path)

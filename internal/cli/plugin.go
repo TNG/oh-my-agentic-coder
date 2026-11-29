@@ -1,18 +1,14 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 
-	"golang.org/x/term"
-
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
-	"github.com/TNG/oh-my-agentic-coder/internal/prefs"
 )
 
 // pluginTarget names an installable client-side bridge plugin and maps it
@@ -190,103 +186,6 @@ func warnStaleLocalPlugin(env *Env, harness config.Harness, installedPath string
 	fmt.Fprintf(env.Stderr, "[warn] a differing %s also exists at %s; refresh it with: omac --workdir %s plugin install opencode-desktop --force\n",
 		plugin.MultiDirFileName, localPath, env.Workdir)
 	fmt.Fprintln(env.Stderr, "       OpenCode loads this copy too; an outdated one can fail to activate skills (e.g. \"/__omac__/activate -> 401\").")
-}
-
-// warnPluginMissing checks whether the harness's client-side multidir
-// bridge plugin is installed (in env.Workdir OR in the harness's
-// user-global plugin directory) and, if it is not, warns the user. It
-// returns true when serve should proceed and false when the user chose to
-// abort.
-//
-// Behavior:
-//   - Harnesses without a bridge directory (none today, but defensive),
-//     and the case where the plugin is already present either workdir-local
-//     or globally, return true silently.
-//   - If the user has previously chosen "do not warn again" (persisted in
-//     the global prefs), it returns true silently.
-//   - When stdin is an interactive terminal, it presents three choices:
-//     continue, abort, or never warn again (which it persists).
-//   - When stdin is not a TTY (OpenCode Desktop, CI, piped input), it
-//     cannot prompt; it warns once to stderr and proceeds.
-func warnPluginMissing(env *Env, harness config.Harness) bool {
-	if harness.BridgeDir == "" {
-		return true
-	}
-	installed, err := plugin.IsMultiDirInstalled(env.Workdir, harness.BridgeDir)
-	if err != nil {
-		// Unknown state (e.g. permission error): don't block startup, just
-		// note it in case it matters.
-		fmt.Fprintf(env.Stderr, "omac serve: [warn] could not check for the %s plugin: %v\n",
-			plugin.MultiDirFileName, err)
-		return true
-	}
-	if installed {
-		return true
-	}
-	// A global install satisfies OpenCode just as well (it auto-loads from
-	// ~/.config/opencode/plugins too), so don't warn if it's there.
-	if gdir := harness.GlobalBridgeDir(); gdir != "" {
-		if ok, gerr := plugin.IsMultiDirInstalledIn(gdir); gerr == nil && ok {
-			return true
-		}
-	}
-
-	// Respect a persisted "do not warn again".
-	if p, err := prefs.Load(); err == nil && p.SuppressPluginWarning {
-		return true
-	}
-
-	st := newStyler(env.Stderr)
-	pluginPath := plugin.MultiDirPath(env.Workdir, harness.BridgeDir)
-	warnTag := st.paint("[warn]", ansiBold, ansiYellow)
-	fmt.Fprintln(env.Stderr)
-	fmt.Fprintf(env.Stderr, "%s the OpenCode Desktop multi-directory plugin is not installed in this workdir.\n", warnTag)
-	fmt.Fprintf(env.Stderr, "       expected: %s\n", st.bold(pluginPath))
-	fmt.Fprintln(env.Stderr, "       Without it, OpenCode Desktop will not surface this directory's skills.")
-	fmt.Fprintf(env.Stderr, "       Install it with: %s\n", st.paint("omac plugin install opencode-desktop", ansiBold, ansiGreen))
-	fmt.Fprintf(env.Stderr, "       (or install it for every workdir with: %s)\n", st.paint("omac plugin install opencode-desktop --global", ansiBold, ansiGreen))
-
-	// Non-interactive: we can't prompt, so warn once and continue.
-	if env.Stdin == nil || !term.IsTerminal(int(env.Stdin.Fd())) {
-		fmt.Fprintln(env.Stderr, "       (stdin is not a terminal; continuing without the plugin)")
-		return true
-	}
-
-	// Interactive three-way prompt.
-	fmt.Fprintln(env.Stderr)
-	fmt.Fprintf(env.Stderr, "  %s Continue without the plugin\n", st.bold("[c]"))
-	fmt.Fprintf(env.Stderr, "  %s Abort the start of omac\n", st.bold("[a]"))
-	fmt.Fprintf(env.Stderr, "  %s Do not warn me again\n", st.bold("[n]"))
-	reader := bufio.NewReader(env.Stdin)
-	for {
-		fmt.Fprintf(env.Stderr, "%s choose [c/a/n] (default c): ", st.cyan("?"))
-		line, err := reader.ReadString('\n')
-		choice := strings.ToLower(strings.TrimSpace(line))
-		switch choice {
-		case "", "c", "continue":
-			return true
-		case "a", "abort":
-			return false
-		case "n", "never", "no":
-			p, lerr := prefs.Load()
-			if lerr != nil {
-				p = &prefs.Store{}
-			}
-			p.SuppressPluginWarning = true
-			if serr := prefs.Save(p); serr != nil {
-				fmt.Fprintf(env.Stderr, "omac serve: [warn] could not persist preference: %v (continuing)\n", serr)
-			} else {
-				fmt.Fprintln(env.Stderr, "omac serve: ok — you won't be warned about this again.")
-			}
-			return true
-		default:
-			fmt.Fprintf(env.Stderr, "  please answer c, a, or n.\n")
-		}
-		// On EOF with no usable input, default to continue.
-		if err != nil {
-			return true
-		}
-	}
 }
 
 func printPluginUsage(w *os.File) {

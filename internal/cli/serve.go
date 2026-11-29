@@ -510,16 +510,6 @@ func runServe(args []string, env *Env) int {
 		return ExitOK
 	}
 
-	// Warn (once) when the harness's client-side bridge plugin is missing
-	// from this workdir: without it, OpenCode Desktop won't talk to the
-	// control plane and skills won't surface. The user may continue, abort,
-	// or silence the warning permanently. Aborting returns before any inner
-	// command is launched.
-	if proceed := warnPluginMissing(env, harness); !proceed {
-		fmt.Fprintln(env.Stderr, "omac serve: aborted by user (plugin not installed)")
-		return ExitOK
-	}
-
 	// Idempotently provision omac's built-in skills for this harness so they
 	// are available with no separate setup step. Quiet when already current;
 	// never blocks the launch.

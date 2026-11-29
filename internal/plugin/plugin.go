@@ -56,37 +56,6 @@ func MultiDirPathIn(dir string) string {
 	return filepath.Join(dir, MultiDirFileName)
 }
 
-// IsMultiDirInstalled reports whether the multidir plugin file exists at
-// the expected path under workdir. A non-nil error means the path could
-// not be stat'd for a reason other than "does not exist" (e.g. a
-// permission problem); callers may treat that as "unknown".
-func IsMultiDirInstalled(workdir, bridgeDir string) (bool, error) {
-	if bridgeDir == "" {
-		return false, fmt.Errorf("harness has no bridge directory")
-	}
-	return isMultiDirInstalledIn(filepath.Join(workdir, bridgeDir))
-}
-
-// IsMultiDirInstalledIn reports whether the multidir plugin file exists
-// in an already-absolute plugins directory (e.g. the global plugins dir).
-func IsMultiDirInstalledIn(dir string) (bool, error) {
-	if dir == "" {
-		return false, fmt.Errorf("no plugins directory")
-	}
-	return isMultiDirInstalledIn(dir)
-}
-
-func isMultiDirInstalledIn(dir string) (bool, error) {
-	_, err := os.Stat(filepath.Join(dir, MultiDirFileName))
-	if err == nil {
-		return true, nil
-	}
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	return false, err
-}
-
 // ConflictError is returned by the install routines when a differing
 // plugin file already exists and force was not set. It carries the path
 // so callers can tell the user exactly what to overwrite or delete,
