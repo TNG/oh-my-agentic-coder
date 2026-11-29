@@ -528,28 +528,33 @@ func waitForStderr(stderr fmt.Stringer, substr string, waitCh <-chan error, time
 	}
 }
 
-// waitForServeControlToken polls the control-info file a running `omac serve`
-// writes to <home>/.config/omac/serve-control.json until the per-session
-// control token appears. Fails fast if serve exits first or the timeout
-// elapses. The file is written before the control-plane URL is announced on
-// stdout, so in practice it is already there when the caller starts polling.
+// waitForServeControlToken polls the control record a running `omac serve`
+// writes to <home>/.config/omac/serve-control/<pid>.json until the
+// per-session control token appears. The test's home holds only this one
+// omac process, so any record is its record. Fails fast if serve exits first
+// or the timeout elapses. The record is written before the control-plane URL
+// is announced on stdout, so in practice it is already there when the caller
+// starts polling.
 func waitForServeControlToken(home string, waitCh <-chan error, timeout time.Duration) (string, error) {
-	path := filepath.Join(home, ".config", "omac", "serve-control.json")
+	records := filepath.Join(home, ".config", "omac", "serve-control", "*.json")
 	deadline := time.After(timeout)
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	read := func() string {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return ""
+		paths, _ := filepath.Glob(records)
+		for _, path := range paths {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			var ci struct {
+				ControlToken string `json:"control_token"`
+			}
+			if json.Unmarshal(data, &ci) == nil && ci.ControlToken != "" {
+				return ci.ControlToken
+			}
 		}
-		var ci struct {
-			ControlToken string `json:"control_token"`
-		}
-		if json.Unmarshal(data, &ci) != nil || ci.ControlToken == "" {
-			return ""
-		}
-		return ci.ControlToken
+		return ""
 	}
 	for {
 		if tok := read(); tok != "" {
@@ -562,7 +567,7 @@ func waitForServeControlToken(home string, waitCh <-chan error, timeout time.Dur
 			}
 			return "", fmt.Errorf("omac serve exited before publishing a control token: %v", werr)
 		case <-deadline:
-			return "", fmt.Errorf("no control token at %s within %v", path, timeout)
+			return "", fmt.Errorf("no control token at %s within %v", records, timeout)
 		case <-tick.C:
 		}
 	}

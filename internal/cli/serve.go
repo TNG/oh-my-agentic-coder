@@ -472,9 +472,9 @@ func runServe(args []string, env *Env) int {
 	controlURL := fmt.Sprintf("http://%s", cln.Addr().String())
 	srv.controlBase = controlURL
 	// Publish the control URL and token so other omac CLI invocations (register,
-	// deregister, secrets, config) can notify this running serve to reload a
+	// deregister, secrets) can notify this running serve to reload a
 	// directory after they change on-disk state. Best-effort.
-	if err := writeControlInfo(controlURL, controlToken); err != nil && verbose {
+	if err := writeControlInfo(controlURL, controlToken, nil); err != nil && verbose {
 		fmt.Fprintln(env.Stderr, "[verbose] could not write control-info file:", err)
 	}
 	defer removeControlInfo()

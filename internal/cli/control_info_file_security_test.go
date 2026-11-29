@@ -4,8 +4,18 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
+
+// readOneControlInfo returns the newest valid control record, if any.
+func readOneControlInfo() (controlInfo, bool) {
+	infos := readControlInfos()
+	if len(infos) == 0 {
+		return controlInfo{}, false
+	}
+	return infos[0], true
+}
 
 // The serve control-info file.
 //
@@ -26,15 +36,15 @@ import (
 // one means a confined agent picks the destination of the host's requests, and
 // picks a file for the host to overwrite.
 
-// writeRawControlInfo plants a control-info file directly, as a process with
-// write access to the shared temp directory can.
+// writeRawControlInfo plants a control record for ci.PID directly, as a
+// process with write access to the record directory can.
 func writeRawControlInfo(t *testing.T, ci controlInfo) {
 	t.Helper()
 	data, err := json.Marshal(ci)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := controlInfoPath()
+	p := filepath.Join(controlInfoDir(), strconv.Itoa(ci.PID)+".json")
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +85,7 @@ func TestSecurityControlInfoRejectsForeignControlBase(t *testing.T) {
 	// back. Without it, a reader that rejected everything would look like a
 	// fix while breaking `omac register` against a running serve.
 	writeRawControlInfo(t, controlInfo{ControlBase: "http://127.0.0.1:45671", PID: os.Getpid()})
-	ci, ok := readControlInfo()
+	ci, ok := readOneControlInfo()
 	if !ok || ci.ControlBase != "http://127.0.0.1:45671" {
 		t.Fatalf("a legitimate loopback control record was not read back (ok=%v, base=%q): the fixture is broken, not the security property", ok, ci.ControlBase)
 	}
@@ -86,7 +96,7 @@ func TestSecurityControlInfoRejectsForeignControlBase(t *testing.T) {
 		"file:///etc/passwd",
 	} {
 		writeRawControlInfo(t, controlInfo{ControlBase: base, PID: os.Getpid()})
-		ci, ok := readControlInfo()
+		ci, ok := readOneControlInfo()
 		if !ok {
 			continue // rejected: the property holds for this one
 		}
@@ -124,14 +134,14 @@ func TestSecurityControlInfoWriteDoesNotFollowSymlink(t *testing.T) {
 		t.Fatalf("plant symlink: %v", err)
 	}
 
-	if err := writeControlInfo("http://127.0.0.1:45671", "test-token"); err != nil {
+	if err := writeControlInfo("http://127.0.0.1:45671", "test-token", nil); err != nil {
 		t.Logf("writeControlInfo reported %v", err)
 	}
 
 	// Control: the record was actually published. Without it, any unrelated
 	// failure of writeControlInfo would leave the victim untouched and read
 	// as a fix.
-	if ci, ok := readControlInfo(); !ok || ci.ControlBase != "http://127.0.0.1:45671" {
+	if ci, ok := readOneControlInfo(); !ok || ci.ControlBase != "http://127.0.0.1:45671" {
 		t.Fatalf("the control record was not published (ok=%v, base=%q): the fixture is broken, not the security property", ok, ci.ControlBase)
 	}
 

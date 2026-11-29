@@ -392,7 +392,7 @@ func runRegister(args []string, env *Env) int {
 		// newly-registered global skill is mounted without a restart.
 		if ok, msg := notifyReloadGlobal(); ok {
 			fmt.Fprintf(env.Stdout, "%s %s\n", okTag, msg)
-		} else if msg != "" && msg != "no running omac serve detected" {
+		} else if msg != "" && msg != noRunningOmac {
 			fmt.Fprintf(env.Stdout, "%s %s\n", sOut.paint("[info]", ansiCyan), msg)
 		}
 	} else {
@@ -402,7 +402,7 @@ func runRegister(args []string, env *Env) int {
 		// newly-registered skill is picked up without a restart.
 		if ok, msg := notifyReload(env.Workdir); ok {
 			fmt.Fprintf(env.Stdout, "%s %s\n", okTag, msg)
-		} else if msg != "" && msg != "no running omac serve detected" {
+		} else if msg != "" && msg != noRunningOmac {
 			fmt.Fprintf(env.Stdout, "%s %s\n", sOut.paint("[info]", ansiCyan), msg)
 		}
 	}
