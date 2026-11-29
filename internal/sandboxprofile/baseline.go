@@ -61,7 +61,7 @@ func SharedOpenCodePTYDir() string {
 // protectedCommon is the cross-platform protected-path set (nono's
 // deny_credentials + deny_shell_history + deny_shell_configs groups).
 func protectedCommon() []string {
-	return []string{
+	return append([]string{
 		// omac config dir: holds approvals.json and sandbox profiles;
 		// reachable from inside the sandbox → forged skill approvals.
 		// Both spellings covered: ~/.config is the conventional default;
@@ -106,7 +106,26 @@ func protectedCommon() []string {
 		"~/.config/fish",
 		"~/.env",
 		"~/.envrc",
+	}, openCodeDesktopDirs()...)
+}
+
+// openCodeDesktopDirs are OpenCode Desktop's data dirs, stable and beta, in
+// every layout internal/opencodestate looks in. They hold the passwords of
+// the servers the Desktop lists, including those omac serve
+// --for-opencode-desktop adds. Both platforms' layouts are listed because
+// the drift test in opencodestate compares against one list.
+func openCodeDesktopDirs() []string {
+	var out []string
+	for _, id := range []string{"ai.opencode.desktop", "ai.opencode.desktop.beta"} {
+		out = append(out,
+			"~/Library/Application Support/"+id,
+			"$XDG_CONFIG_HOME/"+id,
+			"~/.config/"+id,
+			"$XDG_DATA_HOME/"+id,
+			"~/.local/share/"+id,
+		)
 	}
+	return out
 }
 
 // workdirProtectedCommon are basenames denied inside the workdir and

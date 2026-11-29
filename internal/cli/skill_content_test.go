@@ -505,9 +505,9 @@ func TestSecuritySymlinkedSkillMaskIsNotASymlink(t *testing.T) {
 	}
 }
 
-// Under omac serve --for-opencode-desktop every known project is granted, so
-// every one of them must be checked, not just the launch dir.
-func TestSecurityServeChecksEveryDesktopProject(t *testing.T) {
+// omac serve --workdir activates a second folder, so its skills must be
+// checked too, not just the launch dir.
+func TestSecurityServeChecksWorkdirProject(t *testing.T) {
 	isolateHome(t)
 	launch, other := t.TempDir(), t.TempDir()
 	bad := stageContentSkill(t, filepath.Join(other, ".opencode", "skills"), "foo")
@@ -516,8 +516,8 @@ func TestSecurityServeChecksEveryDesktopProject(t *testing.T) {
 
 	in := []string{"omac", "sandbox", "run", "--", "opencode"}
 	var out bytes.Buffer
-	dirs := serveSkillWorkdirs(launch, "", []string{launch, other})
+	dirs := serveSkillWorkdirs(launch, other)
 	if denied := deniedPaths(injectUntrustedSkillDenies(in, &out, "omac serve", nativeProfile, dirs...)); !denied[bad] {
-		t.Errorf("tampered skill in the second project %s must be hidden: %v\n%s", bad, denied, out.String())
+		t.Errorf("tampered skill in the --workdir project %s must be hidden: %v\n%s", bad, denied, out.String())
 	}
 }

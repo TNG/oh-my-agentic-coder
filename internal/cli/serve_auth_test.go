@@ -33,7 +33,7 @@ func TestServePassword(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("OPENCODE_SERVER_PASSWORD", "ambient-secret")
 			plan := sandboxPlan{Native: tc.native, Policy: &sandboxprofile.Profile{Environment: sandboxprofile.Environment{DenyVars: tc.deny}}}
-			extra, err := prepareServeAuthEnv(tc.password, h, plan, tc.noSandbox)
+			extra, err := prepareServeAuthEnv(tc.password, passwordFromEnv, h, plan, tc.noSandbox)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("error = %v", err)
 			}
@@ -65,7 +65,7 @@ func TestServeAuthRespectsExplicitAllowance(t *testing.T) {
 	}
 	// Passing the dedicated password through the real filter must not require
 	// forwarding unrelated host credentials.
-	extra, err := prepareServeAuthEnv("dedicated", h, plan, false)
+	extra, err := prepareServeAuthEnv("dedicated", passwordFromEnv, h, plan, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestServePasswordErrorsNameTheSetting(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := prepareServeAuthEnv("serve-only", h, tc.plan, false)
+			_, err := prepareServeAuthEnv("serve-only", passwordFromEnv, h, tc.plan, false)
 			if err == nil || err.Error() != tc.want {
 				t.Fatalf("error = %v\nwant    %s", err, tc.want)
 			}
@@ -118,7 +118,7 @@ func TestServePasswordReachesInnerEnv(t *testing.T) {
 		t.Fatal("opencode harness not found")
 	}
 	plan := sandboxPlan{Name: "builtin", Native: true, PolicyRef: "default", Policy: &sandboxprofile.Profile{}}
-	authExtra, err := prepareServeAuthEnv("serve-only", h, plan, false)
+	authExtra, err := prepareServeAuthEnv("serve-only", passwordFromEnv, h, plan, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestServePasswordSuppressesHint(t *testing.T) {
 	inner := []string{"opencode", "serve"}
 	for _, noSandbox := range []bool{false, true} {
 		for _, password := range []string{"", "serve-only"} {
-			extra, err := prepareServeAuthEnv(password, h, plan, noSandbox)
+			extra, err := prepareServeAuthEnv(password, passwordFromEnv, h, plan, noSandbox)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -241,7 +241,7 @@ func TestServePasswordHintAdvice(t *testing.T) {
 				}
 			}
 			// Advice that simply says to set OMAC_SERVE_PASSWORD must hold.
-			_, err := prepareServeAuthEnv("serve-only", h, tc.plan, false)
+			_, err := prepareServeAuthEnv("serve-only", passwordFromEnv, h, tc.plan, false)
 			if advice == "set OMAC_SERVE_PASSWORD" && err != nil {
 				t.Errorf("hint recommends OMAC_SERVE_PASSWORD, but it is rejected: %v", err)
 			}

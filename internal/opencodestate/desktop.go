@@ -1,0 +1,62 @@
+// Package opencodestate updates the local OpenCode Desktop app's saved
+// state, so `omac serve --for-opencode-desktop` can list its server there.
+package opencodestate
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+// desktopAppIDs are the Desktop's release channels; each keeps its own
+// data directory.
+var desktopAppIDs = []string{"ai.opencode.desktop", "ai.opencode.desktop.beta"}
+
+// existingDesktopDirs returns every Desktop data directory present on
+// disk, stable channel first, without duplicates.
+func existingDesktopDirs(home string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, appID := range desktopAppIDs {
+		for _, dir := range desktopDataCandidates(home, appID) {
+			if seen[dir] {
+				continue
+			}
+			seen[dir] = true
+			if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+				out = append(out, dir)
+			}
+		}
+	}
+	return out
+}
+
+// desktopDataCandidates lists where the Desktop (an Electron app) may keep
+// its data: Electron's userData, which is ~/Library/Application Support/<id>
+// on macOS and $XDG_CONFIG_HOME (~/.config)/<id> on Linux, plus the XDG data
+// dir of older layouts. Every platform's candidates are listed, so the Stat
+// check in existingDesktopDirs finds the real one on any host and tests stay
+// platform-independent. Most likely first.
+func desktopDataCandidates(home, appID string) []string {
+	dirs := []string{
+		filepath.Join(home, "Library", "Application Support", appID),
+	}
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		dirs = append(dirs, filepath.Join(x, appID))
+	}
+	dirs = append(dirs, filepath.Join(home, ".config", appID))
+	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+		dirs = append(dirs, filepath.Join(x, appID))
+	}
+	return append(dirs, filepath.Join(home, ".local", "share", appID))
+}
+
+// unwrapValue returns the inner JSON when raw is a JSON-encoded string
+// (the Desktop store's common double-encoding), otherwise raw itself.
+func unwrapValue(raw json.RawMessage) []byte {
+	var asString string
+	if json.Unmarshal(raw, &asString) == nil {
+		return []byte(asString)
+	}
+	return raw
+}

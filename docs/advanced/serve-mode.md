@@ -16,12 +16,72 @@ To replace it with the bundled version, review any local edits, then run
 a project-local copy). Restart OpenCode to load the replacement.
 
 :::caution[Experimental]
-Multi-project switching is not yet implemented. Single-project use with `--workdir` works today.
+One `omac serve` cannot follow you between projects. With
+`--for-opencode-desktop`, run one `omac serve` per project.
 :::
 
 See [omac serve](../usage/cli.md#omac-serve) for the command reference. This page covers the practical setup details that don't fit there.
 
-## How to use it today
+## Listing the project in OpenCode Desktop automatically
+
+Run `omac serve` with `--for-opencode-desktop` from the project folder:
+
+```bash
+cd ~/my-project
+omac serve opencode --for-opencode-desktop
+```
+
+omac then serves this one folder, the way `omac start` does, and lists it in
+OpenCode Desktop for you:
+
+1. It picks the first free port from 4096 to 4195 and starts `opencode serve`
+   there, so you can serve several folders at once, one `omac serve` each. To
+   pick the port yourself, pass it after `--` (`-- --port 4100`).
+2. It gives the server a random password, unless you set
+   `OMAC_SERVE_PASSWORD` (see below).
+3. Once the server answers, omac adds it to OpenCode Desktop as
+   `omac: my-project`, with the password and with `~/my-project` as its
+   project. Reload the Desktop window (Cmd+R, or Ctrl+R on Linux) to see it,
+   including the folder's earlier sessions.
+4. When `omac serve` stops, omac removes the server and the folder from
+   OpenCode Desktop again. Reload the Desktop window to see them disappear.
+
+This works with OpenCode 1.x and 2.x, both for the server and for the Desktop
+app. omac edits the Desktop's saved state: the `opencode.global.dat` file of
+Desktop 1.x, or the `drafts.sqlite` database of Desktop 2.x, in the Desktop's
+data folder (`~/Library/Application Support/ai.opencode.desktop` on macOS,
+`~/.config/ai.opencode.desktop` on Linux; the beta app's folder too). Open
+OpenCode Desktop at least once before, so that this state exists.
+
+Things to know:
+
+- Reload the Desktop window soon after omac adds or removes the server. The
+  open window keeps its own copy of the server list and saves it again when
+  you change something in it, which can undo omac's change.
+- If `omac serve` is killed with `kill -9` or the machine crashes, the entry
+  stays. Run `omac desktop cleanup` to remove every entry whose server no
+  longer runs (`--dry-run` only lists them), then reload the Desktop
+  window. The next `omac serve --for-opencode-desktop` on the same port
+  also replaces it.
+- omac never picks a port that a server you added yourself uses in the
+  Desktop, and it only removes the entry with its own password. A port you
+  pass with `-- --port` is refused when it is in use or listed by you.
+- omac lists the server only after it has answered with omac's password and
+  refused a wrong one. Another program that took the port first is not
+  listed. To check, omac sends the password to whatever listens on the port;
+  with the default random password that reveals nothing reusable, but a
+  password you set with `OMAC_SERVE_PASSWORD` should be used only here.
+- Start it in the project's root folder; for a git repository, that is the
+  repository root. OpenCode 2.x treats a repository as one project rooted
+  there, and the sandbox grants only the folder you started in.
+- The server serves only the folder you started it in. If you open another
+  folder on this server in the Desktop, omac refuses to activate it and the
+  sandbox cannot read it; start another `omac serve` there instead.
+- `--for-opencode-desktop` works only with the `opencode` harness. It cannot
+  be combined with `--no-inner` or `--root`, and a `--workdir` naming
+  another folder is rejected.
+
+## Running a server you add yourself
 
 ```bash
 omac serve opencode --workdir ~/my-project

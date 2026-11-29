@@ -12,14 +12,42 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
-// Only the inner server receives the dedicated password, not host sidecars.
-func prepareServeAuthEnv(password string, h config.Harness, plan sandboxPlan, noSandbox bool) (map[string]string, error) {
+// serveAuthSource names where the server password comes from, so the errors
+// of prepareServeAuthEnv tell the user what to change.
+type serveAuthSource struct {
+	name string // starts a sentence
+	undo string // how to stop passing the password, e.g. "unset OMAC_SERVE_PASSWORD"
+	// otherBackend advises what to do when the sandbox backend is not omac's
+	// own; target is the server's password variable.
+	otherBackend func(target string) string
+}
+
+var (
+	passwordFromEnv = serveAuthSource{
+		name: sandboxprofile.ServePasswordEnv,
+		undo: "unset " + sandboxprofile.ServePasswordEnv,
+		otherBackend: func(target string) string {
+			return "Unset " + sandboxprofile.ServePasswordEnv + ", or set " + target + " yourself where that backend runs the server"
+		},
+	}
+	// The Desktop entry carries omac's password, so a password set where
+	// another backend runs the server would lock the Desktop out.
+	passwordFromDesktop = serveAuthSource{
+		name:         "The server password --for-opencode-desktop sets",
+		undo:         "drop --for-opencode-desktop",
+		otherBackend: func(string) string { return "Drop --for-opencode-desktop, or use omac's own sandbox" },
+	}
+)
+
+// prepareServeAuthEnv returns the variables that pass password to the inner
+// server. Only the inner server receives it, not host sidecars.
+func prepareServeAuthEnv(password string, src serveAuthSource, h config.Harness, plan sandboxPlan, noSandbox bool) (map[string]string, error) {
 	if password == "" {
 		return nil, nil
 	}
 	if h.ServerLaunch == nil || h.ServerLaunch.AuthEnvVar == "" {
-		return nil, fmt.Errorf("%s only works with a harness whose server takes a password, and %s has none. Unset %s",
-			sandboxprofile.ServePasswordEnv, h.Name, sandboxprofile.ServePasswordEnv)
+		return nil, fmt.Errorf("%s only works with a harness whose server takes a password, and %s has none. %s",
+			src.name, h.Name, sentence(src.undo))
 	}
 	target := h.ServerLaunch.AuthEnvVar
 	extra := map[string]string{target: password}
@@ -32,22 +60,29 @@ func prepareServeAuthEnv(password string, h config.Harness, plan sandboxPlan, no
 			if plan.Name != "" {
 				runtimeName = fmt.Sprintf("sandbox runtime %q", plan.Name)
 			}
-			return nil, fmt.Errorf("%s only works with the native sandbox backend, and %s uses another one. "+
-				"Unset %s, or set %s yourself where that backend runs the server",
-				sandboxprofile.ServePasswordEnv, runtimeName, sandboxprofile.ServePasswordEnv, target)
+			return nil, fmt.Errorf("%s only works with the native sandbox backend, and %s uses another one. %s",
+				src.name, runtimeName, src.otherBackend(target))
 		}
 		if plan.Policy == nil {
 			return nil, fmt.Errorf("%s needs %s to check its environment.deny_vars, but it could not be loaded: %v. "+
-				"Fix that profile or unset %s", sandboxprofile.ServePasswordEnv, sandboxprofile.ServeAuthProfileName(plan.PolicyRef),
-				plan.PolicyErr, sandboxprofile.ServePasswordEnv)
+				"Fix that profile or %s", src.name, sandboxprofile.ServeAuthProfileName(plan.PolicyRef),
+				plan.PolicyErr, src.undo)
 		}
 		if sandboxprofile.EnvDenied(target, plan.Policy.Environment.DenyVars) {
-			return nil, sandboxprofile.ServeAuthDeniedError(target, plan.PolicyRef)
+			return nil, sandboxprofile.ServeAuthDeniedErrorFrom(src.name, src.undo, target, plan.PolicyRef)
 		}
 		// The supervisor rechecks the final policy, then removes this marker.
 		extra[sandboxprofile.ServeAuthTargetEnv] = target
 	}
 	return extra, nil
+}
+
+// sentence capitalizes the first letter of s.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // addServeAuthEnv adds the variables from prepareServeAuthEnv (the server

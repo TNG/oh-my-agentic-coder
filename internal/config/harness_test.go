@@ -184,6 +184,20 @@ func TestResolveListenPort(t *testing.T) {
 	}
 }
 
+// TestListenPortOverride: omac serve --for-opencode-desktop picks a port
+// only when the argv does not already set a valid one.
+func TestListenPortOverride(t *testing.T) {
+	oc, _ := LookupHarness("opencode")
+	if port, ok := oc.ListenPortOverride([]string{"opencode", "serve", "--port=4095"}); !ok || port != 4095 {
+		t.Errorf("override = %d, %v; want 4095, true", port, ok)
+	}
+	for _, argv := range [][]string{{"opencode", "serve"}, {"opencode", "serve", "--port", "abc"}} {
+		if port, ok := oc.ListenPortOverride(argv); ok {
+			t.Errorf("ListenPortOverride(%v) = %d, true; want no override", argv, port)
+		}
+	}
+}
+
 func TestResolveInnerCmd(t *testing.T) {
 	oc, _ := LookupHarness("opencode")
 	cc, _ := LookupHarness("claude-code")

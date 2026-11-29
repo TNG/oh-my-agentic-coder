@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -900,40 +901,6 @@ func TestRootsEmptyAllowsAny(t *testing.T) {
 	}
 }
 
-func TestResolveDesktopStateDir(t *testing.T) {
-	t.Run("not desktop mode: no injection", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", "/whatever")
-		dir, inject := resolveDesktopStateDir(false)
-		if dir != "" || inject {
-			t.Errorf("resolveDesktopStateDir(false) = (%q, %v), want (\"\", false)", dir, inject)
-		}
-	})
-
-	t.Run("respects an explicit XDG_STATE_HOME (nothing to set)", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", "/custom/state")
-		dir, setEnv := resolveDesktopStateDir(true)
-		if dir != "" || setEnv {
-			t.Errorf("got (%q, %v), want (\"\", false)", dir, setEnv)
-		}
-	})
-
-	t.Run("defaults to the Desktop dir when unset", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("XDG_CONFIG_HOME", "")
-		t.Setenv("XDG_DATA_HOME", "")
-		t.Setenv("XDG_STATE_HOME", "") // empty == unset
-		want := filepath.Join(home, "Library", "Application Support", "ai.opencode.desktop")
-		if err := os.MkdirAll(want, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		dir, setEnv := resolveDesktopStateDir(true)
-		if dir != want || !setEnv {
-			t.Errorf("got (%q, %v), want (%q, true)", dir, setEnv, want)
-		}
-	})
-}
-
 func TestBaseEnvStaticVars(t *testing.T) {
 	s := newServeServerForTest(t)
 	s.controlBase = "http://127.0.0.1:9999"
@@ -1601,5 +1568,66 @@ func TestServeAcceptsSessionReport(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("token=%v: status = %d, want %d (body=%s)", withToken, rec.Code, want, rec.Body.String())
 		}
+	}
+}
+
+func postDeactivate(t *testing.T, s *serveServer, dir string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/__omac__/deactivate", strings.NewReader(`{"dir":`+strconv.Quote(dir)+`}`))
+	addServeTestToken(req)
+	rec := httptest.NewRecorder()
+	s.controlMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("deactivate status = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// A --for-opencode-desktop serve keeps its folder when the plugin asks to
+// deactivate it (the folder's last session was deleted); other serves still
+// tear the folder down.
+func TestServeDeactivateKeepsPinnedDir(t *testing.T) {
+	for _, pinned := range []bool{true, false} {
+		s := newServeServerForTest(t)
+		wd, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageSkillWithSecret(t, wd, "slack")
+		if pinned {
+			s.pinnedDir = wd
+		}
+		if _, err := s.activate(wd); err != nil {
+			t.Fatal(err)
+		}
+		postDeactivate(t, s, wd)
+		s.mu.RLock()
+		_, active := s.dirs[wd]
+		s.mu.RUnlock()
+		if active != pinned {
+			t.Errorf("pinned=%v: dir still active = %v", pinned, active)
+		}
+	}
+}
+
+// A --for-opencode-desktop serve activates only its folder: not another
+// folder and not a subfolder, whose skills the launch check did not see.
+func TestServePinnedDirRefusesOtherFolders(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(wd, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.pinnedDir = wd
+	for _, dir := range []string{sub, t.TempDir()} {
+		if _, err := s.activate(dir); err == nil {
+			t.Errorf("activated %s in a serve pinned to %s", dir, wd)
+		}
+	}
+	if _, err := s.activate(wd); err != nil {
+		t.Errorf("pinned folder: %v", err)
 	}
 }

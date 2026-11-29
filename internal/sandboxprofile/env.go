@@ -18,8 +18,14 @@ const ServeAuthTargetEnv = "OMAC_SERVE_AUTH_TARGET"
 // variable (e.g. OPENCODE_SERVER_PASSWORD); profile is the policy profile
 // reference, or "" when unknown. Callers print it after "omac serve:".
 func ServeAuthDeniedError(target, profile string) error {
+	return ServeAuthDeniedErrorFrom(ServePasswordEnv, "unset "+ServePasswordEnv, target, profile)
+}
+
+// ServeAuthDeniedErrorFrom is ServeAuthDeniedError for a password from
+// source, which undo stops (e.g. "unset OMAC_SERVE_PASSWORD").
+func ServeAuthDeniedErrorFrom(source, undo, target, profile string) error {
 	return fmt.Errorf("%s is passed to the server as %s, but %s blocks that variable in environment.deny_vars. "+
-		"Remove the matching entry or unset %s", ServePasswordEnv, target, ServeAuthProfileName(profile), ServePasswordEnv)
+		"Remove the matching entry or %s", source, target, ServeAuthProfileName(profile), undo)
 }
 
 // ServeAuthProfileName is how the OMAC_SERVE_PASSWORD messages name a

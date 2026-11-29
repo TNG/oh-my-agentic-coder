@@ -410,8 +410,7 @@ The harness also reads each skill's `SKILL.md` itself and gives it to the model
 as instructions. The agent can edit those files too, for example to plant
 instructions that every later session would follow. So at every launch, omac
 checks each omac skill in the workdir and in the user-global skill folders.
-Under `omac serve --for-opencode-desktop` it checks every project folder it
-grants the sandbox. An omac skill is a skill folder with an `omac.yaml`, or one
+`omac serve --workdir` adds that folder to the check. An omac skill is a skill folder with an `omac.yaml`, or one
 whose name you have approved before. Harnesses also load skills from folders
 nested inside a skill folder, so omac checks those too: an approved
 `.opencode/skills/slack` moved to `.opencode/skills/team/slack` and edited is

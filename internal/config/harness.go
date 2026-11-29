@@ -987,11 +987,20 @@ func (h Harness) ResolveListenPort(argv []string) int {
 	if h.ServerLaunch == nil || h.ServerLaunch.ListenPort <= 0 {
 		return 0
 	}
-	port := h.ServerLaunch.ListenPort
-	flag := h.ServerLaunch.PortFlag
-	if flag == "" {
+	if port, ok := h.ListenPortOverride(argv); ok {
 		return port
 	}
+	return h.ServerLaunch.ListenPort
+}
+
+// ListenPortOverride returns the port argv sets with the harness's port
+// flag, and whether it sets a valid one (same parsing as ResolveListenPort).
+func (h Harness) ListenPortOverride(argv []string) (int, bool) {
+	if h.ServerLaunch == nil || h.ServerLaunch.PortFlag == "" {
+		return 0, false
+	}
+	flag := h.ServerLaunch.PortFlag
+	port, found := 0, false
 	for i, a := range argv {
 		var raw string
 		switch {
@@ -1003,10 +1012,10 @@ func (h Harness) ResolveListenPort(argv []string) int {
 			continue
 		}
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 65535 {
-			port = n
+			port, found = n, true
 		}
 	}
-	return port
+	return port, found
 }
 
 // ResolveInnerCmd computes the inner command argv for a launch, applying the
