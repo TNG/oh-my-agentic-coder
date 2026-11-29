@@ -1631,3 +1631,25 @@ func TestServePinnedDirRefusesOtherFolders(t *testing.T) {
 		t.Errorf("pinned folder: %v", err)
 	}
 }
+
+// omac serve pre-activates the --workdir / --for-opencode-desktop folder;
+// the one-time dir_token must still go to the first client (the OpenCode
+// plugin), which needs it for the folder's skill variables.
+func TestPreactivationLeavesDirTokenForFirstClient(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	stageSkillWithSecret(t, wd, "slack")
+	if _, err := s.activateDir(wd); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.activate(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok, _ := first["dir_token"].(string); tok == "" {
+		t.Fatalf("first client got no dir_token after pre-activation: %v", first)
+	}
+	if again, _ := s.activate(wd); again["dir_token"] != nil {
+		t.Error("dir_token handed out twice")
+	}
+}

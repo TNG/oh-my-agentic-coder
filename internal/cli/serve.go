@@ -451,7 +451,7 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: --workdir:", err)
 			return ExitMisuse
 		}
-		if _, err := srv.activate(abs); err != nil {
+		if _, err := srv.activateDir(abs); err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve: pre-activate", abs, ":", err)
 			return ExitIOError
 		}
@@ -1399,6 +1399,18 @@ func (s *serveServer) reloadGlobals() error {
 
 // activate brings a directory online (idempotent) and returns its manifest.
 func (s *serveServer) activate(absDir string) (map[string]any, error) {
+	d, err := s.activateDir(absDir)
+	if err != nil {
+		return nil, err
+	}
+	return s.manifestFor(d), nil
+}
+
+// activateDir brings a directory online (idempotent) without building a
+// manifest, so the directory's one-time dir_token is still handed to the
+// first client that activates it. runServe pre-activates with it: had
+// pre-activation taken the token, the OpenCode plugin would never learn it.
+func (s *serveServer) activateDir(absDir string) (*dirState, error) {
 	// Per-dir coalescing (§5.2 step 1): concurrent activate calls for the
 	// same directory serialize here, so only the first does the work and
 	// the rest observe the finished state.
@@ -1414,7 +1426,7 @@ func (s *serveServer) activate(absDir string) (map[string]any, error) {
 		// this dir was first activated is mounted now — no manual reload or
 		// restart needed. Existing healthy skills are left untouched.
 		s.rediscover(existing)
-		return s.manifestFor(existing), nil
+		return existing, nil
 	}
 
 	// Validate it's a real directory.
@@ -1500,7 +1512,7 @@ func (s *serveServer) activate(absDir string) (map[string]any, error) {
 	d.mu.Unlock()
 
 	s.refreshSingleDirAliases()
-	return s.manifestFor(d), nil
+	return d, nil
 }
 
 // rediscover re-scans an already-active directory and brings up workdir-local
