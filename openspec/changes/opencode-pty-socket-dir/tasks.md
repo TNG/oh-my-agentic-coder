@@ -68,6 +68,11 @@ the sandbox. Any setup with the same effect is fine.
 - [x] 4.2 Confirm that the profile audit reports a grant covering it with high
   severity without a new rule. If the audit's path list is not derived from
   the protected paths, add the entry there
+- [x] 4.3 Linux: when the shared folder is missing and a profile grant covers
+  it, create it (mode 0700) before the session starts so that it can be
+  hidden; warn and launch if that fails. Unit tests in
+  `internal/sandboxrun/protected_dir_create_test.go`; checked in the Linux VM
+  with an OpenCode outside the sandbox that starts after the session
 
 ## 5. Tests
 

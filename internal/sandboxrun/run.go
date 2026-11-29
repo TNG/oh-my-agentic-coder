@@ -233,6 +233,10 @@ func Run(opts Options) int {
 	}
 	defer registryCleanup()
 
+	for _, w := range createMissingProtectedDirs(grants, sandboxprofile.PlatformBaseline().CreatedToHide) {
+		fmt.Fprintf(stderr, "omac sandbox: warning: %s\n", w)
+	}
+
 	// Denial markers must outlive argv construction: bwrap reads the
 	// bind sources at launch, so cleanup is deferred until after the
 	// child exits (below), not when BuildChildArgv returns.

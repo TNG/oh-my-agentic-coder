@@ -14,3 +14,19 @@ func TestSharedOpenCodePTYDirIsProtected(t *testing.T) {
 		t.Errorf("override_deny of %s does not remove the protection", dir)
 	}
 }
+
+func TestCreatedToHideIsLinuxOnlyAndAlwaysProtected(t *testing.T) {
+	linux := linuxBaseline()
+	if !slices.Contains(linux.CreatedToHide, SharedOpenCodePTYDir()) {
+		t.Errorf("Linux does not create %s in order to hide it", SharedOpenCodePTYDir())
+	}
+	for _, dir := range linux.CreatedToHide {
+		if !slices.Contains(linux.ProtectedPaths, dir) {
+			t.Errorf("%s is created to be hidden but is not a protected path", dir)
+		}
+	}
+	// macOS blocks by path rule, which holds for a path that does not exist.
+	if got := darwinBaseline().CreatedToHide; len(got) != 0 {
+		t.Errorf("macOS creates %v, want nothing", got)
+	}
+}

@@ -125,6 +125,20 @@ All decisions below were made with the maintainer.
 - **Same behavior on Linux.** Linux does not filter Unix-socket connections,
   so there is no stall today. omac applies the same folder and the same
   protected path there, to keep one code path that the Linux CI exercises.
+- **On Linux omac creates the shared folder when a grant covers it.** Linux
+  hides a protected folder by mounting over it, which needs the folder to
+  exist. `/tmp` is empty after every boot, so without this a session started
+  before the first OpenCode outside the sandbox could reach that OpenCode's
+  helper and run commands as the user (found in review, reproduced in the
+  Linux VM). When the folder is missing and a profile grant covers it, omac
+  creates it with mode 0700 before the session starts and leaves it in place,
+  because an OpenCode outside may be using it by then. The general rule
+  stays: omac does not create paths just to block them. A missing `~/.ssh`,
+  for example, holds no secret. This folder is the exception because another
+  program later places something in it that gives code execution outside the
+  sandbox, and because the gap would reopen at every boot. The list of such
+  folders is `Baseline.CreatedToHide`
+  (`internal/sandboxprofile/baseline.go`) and has this one entry.
 - **All OpenCode versions get the variable.** omac does not check the OpenCode
   version. Versions before 2.3.0 do not use the helper for shell commands, so
   the variable has no effect there. A version check could fail silently and
@@ -244,10 +258,12 @@ must be archived before this change is archived.
   becomes a follow-up issue and the manual check in `tasks.md` stands in.
   Without that test nothing notices if OpenCode renames the variable or moves
   the folder.
-- **Linux hides a protected folder only if it exists at launch.** If a profile
-  grants the real `/tmp` and an unsandboxed OpenCode starts later, its socket
-  folder appears unhidden. This is how Linux protection works for every
-  protected path; `docs/security.md` states it for this one.
+- **Linux hides a protected folder only if it exists at launch.** omac
+  creates the shared folder for that reason (see Decisions). What remains: if
+  the system's clean-up of `/tmp` removes the empty folder during a long
+  session and an OpenCode outside creates it again, the new folder is
+  visible. Every other protected path keeps the general gap: one that is
+  missing at launch and created later is not hidden.
 - **Users of the #520 workaround see a new `omac doctor` finding.** The finding
   is correct and their sessions keep working, but it is a visible change that
   belongs in the release notes.

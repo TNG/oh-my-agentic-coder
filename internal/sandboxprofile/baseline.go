@@ -25,6 +25,13 @@ type Baseline struct {
 	// they catch workdir-relative files the static ProtectedPaths set
 	// cannot.
 	WorkdirProtected []string
+	// CreatedToHide are protected folders that omac creates at launch when
+	// they are missing and a grant covers them. The Linux sandbox hides a
+	// protected folder by mounting over it, which needs the folder to exist.
+	// omac does not create paths just to block them; an entry here is the
+	// exception for a folder where another program later places something
+	// that gives code execution outside the sandbox.
+	CreatedToHide []string
 }
 
 // PlatformBaseline returns the baseline for the current GOOS.
@@ -201,6 +208,9 @@ func linuxBaseline() Baseline {
 			"~/.config/BraveSoftware",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
+		// A helper of an OpenCode outside the sandbox appears here when that
+		// OpenCode starts, which can be after the session did.
+		CreatedToHide: []string{SharedOpenCodePTYDir()},
 	}
 }
 
