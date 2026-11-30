@@ -20,6 +20,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
+	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 )
 
 func mustHarness(t *testing.T, name string) config.Harness {
@@ -337,12 +338,13 @@ func listingServe(t *testing.T, client *http.Client, dir string) (*desktopServe,
 	t.Helper()
 	var stderr bytes.Buffer
 	d := &desktopServe{
-		env:    makeEnv(dir),
-		stderr: &stderr,
-		dir:    dir,
-		client: client,
-		poll:   time.Millisecond,
-		server: opencodestate.DesktopServer{URL: "http://127.0.0.1:4097", Password: "pw", Name: testServerName(dir), Directory: dir},
+		env:        makeEnv(dir),
+		stderr:     &stderr,
+		dir:        dir,
+		client:     client,
+		poll:       time.Millisecond,
+		removeWait: 10 * time.Second,
+		server:     opencodestate.DesktopServer{URL: "http://127.0.0.1:4097", Password: "pw", Name: testServerName(dir), Directory: dir},
 	}
 	return d, &stderr
 }
@@ -463,6 +465,35 @@ func TestDesktopServeStopBeforeServerAnswers(t *testing.T) {
 	d.stop()
 	if data := readFile(t, file); data != "{}" || d.listed {
 		t.Errorf("store changed (listed: %v): %s", d.listed, data)
+	}
+}
+
+// A removal stuck behind another process's lock does not keep omac from
+// exiting: stop gives up after removeWait and says how to clean up.
+func TestDesktopServeStopDoesNotHang(t *testing.T) {
+	file := desktopV1Store(t)
+	dir := t.TempDir()
+	d, stderr := listingServe(t, fakeOpenCode(t, 2, "pw", dir).Client, dir)
+	d.removeWait = 50 * time.Millisecond
+	d.start()
+	waitDone(t, d)
+	locked, release := make(chan struct{}), make(chan struct{})
+	lockDir := registry.GlobalDir()
+	go func() {
+		_ = registry.WithLockAt(lockDir, filepath.Join(lockDir, "opencode-desktop.lock"), func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	d.stop()
+	close(release)
+	if !strings.Contains(stderr.String(), "run omac desktop cleanup") {
+		t.Errorf("stderr = %s", stderr.String())
+	}
+	if !strings.Contains(readFile(t, file), d.server.URL) {
+		t.Error("removed despite the lock")
 	}
 }
 

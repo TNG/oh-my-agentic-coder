@@ -13,7 +13,9 @@ import (
 var desktopAppIDs = []string{"ai.opencode.desktop", "ai.opencode.desktop.beta"}
 
 // existingDesktopDirs returns every Desktop data directory present on
-// disk, stable channel first, without duplicates.
+// disk, stable channel first, without duplicates. A symlink in place of a
+// directory is skipped, so a link planted there cannot point omac's writes
+// at another folder.
 func existingDesktopDirs(home string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -23,7 +25,7 @@ func existingDesktopDirs(home string) []string {
 				continue
 			}
 			seen[dir] = true
-			if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
 				out = append(out, dir)
 			}
 		}
@@ -34,7 +36,7 @@ func existingDesktopDirs(home string) []string {
 // desktopDataCandidates lists where the Desktop (an Electron app) may keep
 // its data: Electron's userData, which is ~/Library/Application Support/<id>
 // on macOS and $XDG_CONFIG_HOME (~/.config)/<id> on Linux, plus the XDG data
-// dir of older layouts. Every platform's candidates are listed, so the Stat
+// dir of older layouts. Every platform's candidates are listed, so the Lstat
 // check in existingDesktopDirs finds the real one on any host and tests stay
 // platform-independent. Most likely first.
 func desktopDataCandidates(home, appID string) []string {

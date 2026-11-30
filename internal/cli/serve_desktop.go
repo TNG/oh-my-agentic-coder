@@ -49,6 +49,9 @@ type desktopServe struct {
 	// quiet is how long the server may answer without reporting the
 	// folder's project before omac says so.
 	quiet time.Duration
+	// removeWait bounds how long stop waits for the removal from the
+	// Desktop, which holds back Ctrl-C meanwhile.
+	removeWait time.Duration
 
 	// mu guards hold, started and stopped: stop runs on the main goroutine
 	// and from a strict-audit failure on any goroutine.
@@ -79,13 +82,14 @@ func newDesktopServe(env *Env, h config.Harness, noInner bool, workdirFlag strin
 		return nil, fmt.Errorf("--for-opencode-desktop serves the folder omac runs in (%s); to serve %s, run omac from there instead of passing --workdir", env.Workdir, workdirFlag)
 	}
 	return &desktopServe{
-		env:    env,
-		stderr: env.Stderr,
-		dir:    env.Workdir,
-		host:   hostOpenCodeServicePorts(h),
-		client: &http.Client{Timeout: 5 * time.Second},
-		poll:   500 * time.Millisecond,
-		quiet:  30 * time.Second,
+		env:        env,
+		stderr:     env.Stderr,
+		dir:        env.Workdir,
+		host:       hostOpenCodeServicePorts(h),
+		client:     &http.Client{Timeout: 5 * time.Second},
+		poll:       500 * time.Millisecond,
+		quiet:      30 * time.Second,
+		removeWait: 10 * time.Second,
 	}, nil
 }
 
@@ -141,7 +145,10 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 	if d == nil {
 		return inner, nil
 	}
-	foreign := opencodestate.ForeignDesktopServers()
+	foreign, err := opencodestate.ForeignDesktopServers()
+	if err != nil {
+		fmt.Fprintln(d.env.Stderr, "omac serve: read the servers listed in OpenCode Desktop:", err)
+	}
 	port, ok := h.ListenPortOverride(inner)
 	if !ok && setsFlag(inner, h.ServerLaunch.PortFlag) {
 		return nil, fmt.Errorf("%s needs a port from 1 to 65535", h.ServerLaunch.PortFlag)
@@ -284,8 +291,10 @@ func (d *desktopServe) register() {
 // stop ends the wait for the server, removes it from the Desktop, and frees
 // a still-reserved port. The removal also runs when listing failed halfway,
 // e.g. after writing one of two stores. Every caller returns only once that
-// is done, so a strict-audit exit on another goroutine cannot end the
-// process mid-removal.
+// is done or removeWait has passed, so a strict-audit exit on another
+// goroutine cannot end the process mid-removal, and a stuck lock cannot
+// keep omac from exiting. Exiting during a removal is safe: both stores
+// write atomically.
 func (d *desktopServe) stop() {
 	if d == nil {
 		return
@@ -302,8 +311,16 @@ func (d *desktopServe) stop() {
 		defer signal.Stop(d.held)
 		d.cancel()
 		<-d.done
-		if err := opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password); err != nil {
-			fmt.Fprintln(d.stderr, "omac serve: remove the server from OpenCode Desktop:", err)
+		removed := make(chan error, 1)
+		go func() { removed <- opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password) }()
+		var err error
+		select {
+		case err = <-removed:
+		case <-time.After(d.removeWait):
+			err = fmt.Errorf("still waiting after %s", d.removeWait)
+		}
+		if err != nil {
+			fmt.Fprintf(d.stderr, "omac serve: could not remove %q from OpenCode Desktop (%v); run omac desktop cleanup later\n", d.server.Name, err)
 			return
 		}
 		if d.listed {

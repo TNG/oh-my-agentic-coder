@@ -152,7 +152,7 @@ func TestDesktopServerJSONFileStore(t *testing.T) {
 	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
 	}
-	if foreign := ForeignDesktopServers(); !foreign["http://example.test:4096"] || foreign[testURL] {
+	if foreign, _ := ForeignDesktopServers(); !foreign["http://example.test:4096"] || foreign[testURL] {
 		t.Errorf("ForeignDesktopServers = %v", foreign)
 	}
 
@@ -369,6 +369,17 @@ func TestServerRecordEdits(t *testing.T) {
 		t.Errorf("removed an entry with another password: %v", rec)
 	}
 
+	// The entry and its history stored under another spelling of the URL
+	// go as well.
+	localhost := "http://localhost:4097"
+	spelled := map[string]any{
+		"list":     []any{entry(localhost, "pw", DesktopServerNamePrefix+"proj")},
+		"projects": map[string]any{localhost: []any{}},
+	}
+	if changed, err := removeServer(spelled, testURL, "pw"); !changed || err != nil || len(spelled["projects"].(map[string]any)) != 0 {
+		t.Errorf("localhost spelling: removeServer = %v, %v; record %v", changed, err, spelled)
+	}
+
 	history := map[string]any{"hostnames": map[string]any{testURL: "mac"}}
 	if changed, err := removeServer(history, testURL, "pw"); changed || err != nil || history["hostnames"].(map[string]any)[testURL] != "mac" {
 		t.Errorf("without an entry: removeServer = %v, %v; record %v", changed, err, history)
@@ -395,13 +406,49 @@ func TestRegisterLeavesStoreUnchanged(t *testing.T) {
 			if err == nil || tc.foreign != errors.Is(err, ErrForeignServer) {
 				t.Errorf("RegisterDesktopServer error = %v", err)
 			}
-			if tc.foreign != ForeignDesktopServers()[testURL] {
-				t.Errorf("ForeignDesktopServers = %v", ForeignDesktopServers())
+			if foreign, err := ForeignDesktopServers(); err != nil || tc.foreign != foreign[testURL] {
+				t.Errorf("ForeignDesktopServers = %v, %v", foreign, err)
 			}
 			_ = RemoveDesktopServer(testURL, "pw")
 			if got, _ := os.ReadFile(file); string(got) != initial {
 				t.Errorf("store changed:\n%s", got)
 			}
 		})
+	}
+}
+
+// A Desktop 1.x file holding null is an empty store, not a crash.
+func TestDesktopServerJSONFileStoreNull(t *testing.T) {
+	file := filepath.Join(desktopHome(t), desktopNamespace)
+	if err := os.WriteFile(file, []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterDesktopServer(testServer("/work/proj")); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := readJSONFileRecord(t, file)
+	assertRegistered(t, rec, "/work/proj")
+}
+
+func TestDecodeRecordRejectsTrailingData(t *testing.T) {
+	for _, raw := range []string{`{"list":[]}}`, `{"list":[]}]`, `{"list":[]} {}`} {
+		if _, err := decodeRecord([]byte(raw)); err == nil {
+			t.Errorf("decodeRecord(%s) accepted trailing data", raw)
+		}
+	}
+	if _, err := decodeRecord([]byte(`{"list":[]}` + "\n")); err != nil {
+		t.Errorf("trailing newline: %v", err)
+	}
+}
+
+// A database omac cannot read stays a store, so the error is reported
+// rather than the Desktop looking absent.
+func TestDesktopServerUnreadableDatabase(t *testing.T) {
+	dir := desktopHome(t)
+	if err := os.WriteFile(filepath.Join(dir, desktopV2Database), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ForeignDesktopServers(); err == nil || !strings.Contains(err.Error(), desktopV2Database) {
+		t.Errorf("ForeignDesktopServers error = %v, want one naming %s", err, desktopV2Database)
 	}
 }

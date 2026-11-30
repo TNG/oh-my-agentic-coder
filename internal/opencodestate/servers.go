@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -121,12 +122,15 @@ func forEachStore(fn func(desktopStore) error) error {
 
 // ForeignDesktopServers returns the URLs (see canonicalServerURL) of servers
 // listed in an installed OpenCode Desktop under a name without
-// DesktopServerNamePrefix, i.e. entries omac did not add.
-func ForeignDesktopServers() map[string]bool {
+// DesktopServerNamePrefix, i.e. entries omac did not add. The error names
+// the stores it could not read; the URLs from the others are still returned.
+func ForeignDesktopServers() (map[string]bool, error) {
 	out := map[string]bool{}
+	var errs []error
 	for _, st := range desktopStores() {
 		rec, err := st.read()
 		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", st, err))
 			continue
 		}
 		list, _ := rec["list"].([]any)
@@ -136,7 +140,7 @@ func ForeignDesktopServers() map[string]bool {
 			}
 		}
 	}
-	return out
+	return out, errors.Join(errs...)
 }
 
 // ListedServer is a server entry omac added to an installed OpenCode
@@ -275,21 +279,21 @@ func removeServer(rec map[string]any, addr, password string) (bool, error) {
 		return false, nil
 	}
 	rec["list"] = kept
-	changed := true
 	for _, entry := range kept {
 		if serverURL(entry) == canonicalServerURL(addr) {
-			return changed, nil
+			return true, nil
 		}
 	}
 	for _, name := range serverScopedFields {
 		if m, ok := rec[name].(map[string]any); ok {
-			if _, ok := m[addr]; ok {
-				delete(m, addr)
-				changed = true
+			for key := range m {
+				if canonicalServerURL(key) == canonicalServerURL(addr) {
+					delete(m, key)
+				}
 			}
 		}
 	}
-	return changed, nil
+	return true, nil
 }
 
 // withoutServer drops the entries for addr from list; with password set,
@@ -398,7 +402,7 @@ func decodeRecord(raw []byte) (map[string]any, error) {
 	if err := dec.Decode(&rec); err != nil {
 		return nil, fmt.Errorf("parse the %q entry: %w", desktopServerKey, err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, fmt.Errorf("parse the %q entry: unexpected data after the record", desktopServerKey)
 	}
 	if rec == nil {
@@ -424,6 +428,9 @@ func (s jsonFileStore) load() (top map[string]json.RawMessage, rec map[string]an
 		if err := json.Unmarshal(raw, &top); err != nil {
 			return nil, nil, false, fmt.Errorf("parse: %w", err)
 		}
+	}
+	if top == nil { // the file holds null
+		top = map[string]json.RawMessage{}
 	}
 	v, ok := top[desktopServerKey]
 	if !ok {
@@ -514,15 +521,20 @@ func openDesktopDB(path string) (*sql.DB, error) {
 	return sql.Open("sqlite", dsn.String())
 }
 
+// hasStateTable reports whether the database has Desktop 2.x's state table.
+// A database it cannot read counts as having one, so the read error shows
+// up where the store is used instead of the store going unnoticed.
 func hasStateTable(path string) bool {
 	db, err := openDesktopDB(path)
 	if err != nil {
-		return false
+		return true
 	}
 	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*desktopBusyTimeout)
+	defer cancel()
 	var n int
-	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'state'`).Scan(&n)
-	return err == nil && n == 1
+	err = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'state'`).Scan(&n)
+	return err != nil || n == 1
 }
 
 const selectServerRecord = `SELECT value FROM state WHERE name = ? AND key = ?`

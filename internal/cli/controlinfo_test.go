@@ -265,33 +265,44 @@ func TestNotifyReloadReachesProcessesServingTheFolder(t *testing.T) {
 		[]string{"127.0.0.1:1111/__omac__/reload-global start-token", "127.0.0.1:2222/__omac__/reload-global serve-token"})
 }
 
-// A stale record of a plain serve (its process is gone but the pid was
-// reused) does not keep the reload from reaching an older plain serve.
-func TestNotifyReloadFallsBackPastStaleRecord(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	if err := writeControlInfo("http://127.0.0.1:1111", "stale-token", nil); err != nil {
-		t.Fatal(err)
-	}
-	older, _ := json.Marshal(controlInfo{ControlBase: "http://127.0.0.1:2222", ControlToken: "serve-token", PID: os.Getpid(), StartedAt: "2020-01-01T00:00:00Z"})
-	if err := os.WriteFile(legacyControlInfoPath(), older, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var hits []string
-	controlTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		hits = append(hits, r.URL.Host)
-		if r.URL.Host == "127.0.0.1:1111" {
-			return nil, errors.New("connection refused")
-		}
-		rec := httptest.NewRecorder()
-		rec.WriteHeader(http.StatusOK)
-		return rec.Result(), nil
-	})
-	t.Cleanup(func() { controlTransport = nil })
-	if ok, msg := notifyReload("/c"); !ok {
-		t.Errorf("not notified: %s", msg)
-	}
-	if !slices.Equal(hits, []string{"127.0.0.1:1111", "127.0.0.1:2222"}) {
-		t.Errorf("requests went to %v", hits)
+// A newer plain serve that is gone (its pid was reused) or does not serve
+// the folder (400) does not keep the reload from reaching an older one.
+func TestNotifyReloadFallsBackPastNewerRecord(t *testing.T) {
+	for name, newer := range map[string]func() (*http.Response, error){
+		"stale record": func() (*http.Response, error) { return nil, errors.New("connection refused") },
+		"other root": func() (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			rec.WriteHeader(http.StatusBadRequest)
+			return rec.Result(), nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			if err := writeControlInfo("http://127.0.0.1:1111", "newer-token", nil); err != nil {
+				t.Fatal(err)
+			}
+			older, _ := json.Marshal(controlInfo{ControlBase: "http://127.0.0.1:2222", ControlToken: "serve-token", PID: os.Getpid(), StartedAt: "2020-01-01T00:00:00Z"})
+			if err := os.WriteFile(legacyControlInfoPath(), older, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var hits []string
+			controlTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				hits = append(hits, r.URL.Host)
+				if r.URL.Host == "127.0.0.1:1111" {
+					return newer()
+				}
+				rec := httptest.NewRecorder()
+				rec.WriteHeader(http.StatusOK)
+				return rec.Result(), nil
+			})
+			t.Cleanup(func() { controlTransport = nil })
+			if ok, msg := notifyReload("/c"); !ok {
+				t.Errorf("not notified: %s", msg)
+			}
+			if !slices.Equal(hits, []string{"127.0.0.1:1111", "127.0.0.1:2222"}) {
+				t.Errorf("requests went to %v", hits)
+			}
+		})
 	}
 }
 

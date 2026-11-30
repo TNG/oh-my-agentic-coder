@@ -28,6 +28,12 @@ func TestExistingDesktopDirs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".config", "ai.opencode.desktop"), nil, 0o600); err != nil {
 		t.Fatal(err) // a file, not a data dir
 	}
+	if err := os.MkdirAll(filepath.Join(home, ".local", "share"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(home, ".local", "share", "ai.opencode.desktop")); err != nil {
+		t.Fatal(err) // a link to a folder, not a data dir
+	}
 	if got := existingDesktopDirs(home); !reflect.DeepEqual(got, want) {
 		t.Errorf("existingDesktopDirs = %v, want %v", got, want)
 	}

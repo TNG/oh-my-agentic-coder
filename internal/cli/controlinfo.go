@@ -291,7 +291,7 @@ func notifyReload(absDir string) (notified bool, reason string) {
 		for _, ci := range servingAnyFolder(infos) {
 			status, err := reload(ci)
 			outcomes = append(outcomes, reloadOutcome{ci, status, err})
-			if err == nil {
+			if err == nil && status/100 == 2 {
 				break // the newest live one; older records are stale or a second serve
 			}
 		}
