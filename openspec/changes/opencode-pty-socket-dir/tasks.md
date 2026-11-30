@@ -71,8 +71,10 @@ the sandbox. Any setup with the same effect is fine.
 - [x] 4.3 Linux: when the shared folder is missing and a profile grant covers
   it, create it (mode 0700) before the session starts so that it can be
   hidden; warn and launch if that fails. Unit tests in
-  `internal/sandboxrun/protected_dir_create_test.go`; checked in the Linux VM
-  with an OpenCode outside the sandbox that starts after the session
+  `internal/sandboxrun/protected_dir_create_test.go`, launch and real-sandbox
+  tests in `internal/sandboxrun/protected_dir_create_linux_test.go`; checked
+  in the Linux VM with an OpenCode outside the sandbox that starts after the
+  session
 
 ## 5. Tests
 
@@ -144,8 +146,8 @@ End to end:
   folder (read, write and connect, OpenCode harness only, with the reason)
 - [x] 7.2 `docs/security.md`, access table: one row for the shared
   `/tmp/opencode-pty-<uid>` (blocked, with the reason, `override_deny` as the
-  way to lift it, and the Linux limit that the folder is hidden only if it
-  exists at launch)
+  way to lift it, and that on Linux omac creates the folder when a profile
+  grants `/tmp`)
 - [x] 7.3 `docs/advanced/nono.md`: the fix does not cover the nono backend;
   nono users point OpenCode at a folder of their own with
   `OPENCODE_PTY_SOCKET_DIR` and grant that folder, not the shared one
