@@ -1,6 +1,8 @@
 package sandboxprofile
 
 import (
+	"fmt"
+	"os"
 	"runtime"
 )
 
@@ -23,6 +25,21 @@ type Baseline struct {
 	// they catch workdir-relative files the static ProtectedPaths set
 	// cannot.
 	WorkdirProtected []string
+	// CreatedToHide are protected folders that omac creates at launch when
+	// they are missing and a grant covers them. The Linux sandbox hides a
+	// protected folder by mounting over it, which needs the folder to exist.
+	// omac does not create paths just to block them; an entry here is the
+	// exception for a folder where another program later places something
+	// that gives code execution outside the sandbox.
+	CreatedToHide []HiddenDir
+}
+
+// HiddenDir is a protected folder that omac creates so that it can be hidden.
+type HiddenDir struct {
+	Path string
+	// Risk ends the warning that omac prints when it cannot create the
+	// folder: what a session gains if the folder appears later.
+	Risk string
 }
 
 // PlatformBaseline returns the baseline for the current GOOS.
@@ -31,6 +48,14 @@ func PlatformBaseline() Baseline {
 		return darwinBaseline()
 	}
 	return linuxBaseline()
+}
+
+// SharedOpenCodePTYDir is the folder where every OpenCode process of the
+// current user puts the socket of its shell helper. Both baselines protect
+// it: those helpers run outside the sandbox and run commands for any client
+// holding a token the session can read.
+func SharedOpenCodePTYDir() string {
+	return fmt.Sprintf("/tmp/opencode-pty-%d", os.Getuid())
 }
 
 // protectedCommon is the cross-platform protected-path set (nono's
@@ -133,6 +158,7 @@ func darwinBaseline() Baseline {
 		ProtectedPaths: append(protectedCommon(),
 			// container sockets: root-equivalent host access if reachable
 			"/var/run/docker.sock",
+			SharedOpenCodePTYDir(),
 			// keychains / password stores
 			"~/Library/Keychains",
 			"/Library/Keychains",
@@ -177,6 +203,7 @@ func linuxBaseline() Baseline {
 			// (no symlink resolution).
 			"/var/run/docker.sock",
 			"/run/docker.sock",
+			SharedOpenCodePTYDir(),
 			// keyring / password stores
 			"~/.password-store",
 			"~/.local/share/keyrings",
@@ -189,6 +216,12 @@ func linuxBaseline() Baseline {
 			"~/.config/BraveSoftware",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
+		// A helper of an OpenCode outside the sandbox appears here when that
+		// OpenCode starts, which can be after the session did.
+		CreatedToHide: []HiddenDir{{
+			Path: SharedOpenCodePTYDir(),
+			Risk: "An OpenCode outside the sandbox keeps its shell helper there; if one starts while this session runs, the agent can use it to run commands outside the sandbox.",
+		}},
 	}
 }
 
