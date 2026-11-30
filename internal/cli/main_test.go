@@ -37,6 +37,11 @@ func TestMain(m *testing.M) {
 	if isSandboxRunCapture() {
 		captureSandboxRun()
 	}
+	// A launch test whose native profile reaches exec runs {{self}}, which is
+	// this test binary; without this exit it would rerun the whole suite.
+	if len(os.Args) > 1 && os.Args[1] == "sandbox" {
+		os.Exit(97)
+	}
 	keyring.MockInit()
 	clearHarnessHomeEnvs()
 	os.Exit(runWithTestPTYSocketParent(m))
