@@ -81,6 +81,20 @@ Things to know:
   be combined with `--no-inner` or `--root`, and a `--workdir` naming
   another folder is rejected.
 
+### If you used `--for-opencode-desktop` before
+
+Earlier omac versions served every OpenCode Desktop project from one
+`omac serve` and let the sandbox read and write all of them. Now:
+
+- One `omac serve` serves one folder. Run one per project, each from its
+  project folder.
+- omac adds the server to OpenCode Desktop itself. If you added
+  `http://localhost:4096` there by hand, omac treats that entry as yours: it
+  never touches it and starts its own servers on other ports. Remove the old
+  entry in the Desktop once you no longer need it.
+- The server no longer shares OpenCode Desktop's data folder, and the sandbox
+  cannot read it: it holds the passwords of every server the Desktop lists.
+
 ## Running a server you add yourself
 
 ```bash
@@ -139,10 +153,14 @@ omac serve opencode --workdir ~/my-project -- --port 4095
 
 omac reads that `--port` value and opens the same port in the sandbox, so the server can bind it and its own plugins can call back into it over loopback. You do not need a separate `--open-port` flag for the harness server itself.
 
-## Start order matters
+## Start order for a server you add yourself
 
-Start `omac serve` **before** opening OpenCode Desktop. If you open Desktop first and then start `omac serve`, Desktop fails to load configured models and must be restarted. This is a known issue ([#252](https://github.com/TNG/oh-my-agentic-coder/issues/252)).
+When you add the server to OpenCode Desktop yourself, start `omac serve` **before** opening OpenCode Desktop. If you open Desktop first and then start `omac serve`, Desktop fails to load configured models and must be restarted. This is a known issue ([#252](https://github.com/TNG/oh-my-agentic-coder/issues/252)).
+
+With `--for-opencode-desktop`, open Desktop first instead: reloading its window after omac lists the server is enough.
 
 ## Switching projects
 
-When you switch to a different project in OpenCode Desktop, omac is not notified — Desktop does not yet call omac's activation API. Skills from the new project will not be active. The workaround is to restart `omac serve --workdir` pointing at the new project.
+With `--for-opencode-desktop`, every project has its own `omac serve` and its own entry in OpenCode Desktop, so open the project under its `omac: <folder>` entry.
+
+On a server you add yourself, omac is not notified when you switch to a different project in OpenCode Desktop, because Desktop does not yet call omac's activation API. Skills from the new project will not be active. The workaround is to restart `omac serve --workdir` pointing at the new project.

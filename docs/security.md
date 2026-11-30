@@ -339,6 +339,7 @@ can and cannot access.
 | `~/.npmrc` | **blocked**; registry addresses can be shared as a stripped copy | Usually holds an access token. See [Private package registries](./configuration.md#private-package-registries) |
 | The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses its own private `service.json` in the per-launch temp dir instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of both dirs stays read + write. On Linux the file is masked when it exists at launch |
 | `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
+| OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
 | `~/.config/omac` (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
@@ -410,8 +411,8 @@ The harness also reads each skill's `SKILL.md` itself and gives it to the model
 as instructions. The agent can edit those files too, for example to plant
 instructions that every later session would follow. So at every launch, omac
 checks each omac skill in the workdir and in the user-global skill folders.
-`omac serve --workdir` adds that folder to the check. An omac skill is a skill folder with an `omac.yaml`, or one
-whose name you have approved before. Harnesses also load skills from folders
+`omac serve --workdir` also checks the folder it names. An omac skill is a
+skill folder with an `omac.yaml`, or one whose name you have approved before. Harnesses also load skills from folders
 nested inside a skill folder, so omac checks those too: an approved
 `.opencode/skills/slack` moved to `.opencode/skills/team/slack` and edited is
 still hidden. omac hides the whole skill folder from the sandbox for that

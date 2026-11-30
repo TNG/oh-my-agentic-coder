@@ -129,6 +129,14 @@ Requests without a valid token receive `401 Unauthorized`. Read-only endpoints (
 | `GET` | `/__omac__/dirs` | none | List active dirs and their states. |
 | `GET` | `/__omac__/global` | none | Global skills and their `/__global__/<mount>` URLs. |
 
+### Finding the running processes
+
+Every running omac process, `omac start` and `omac serve` alike, writes a control record to `~/.config/omac/serve-control/<pid>.json` (mode 0600): its control URL, its token and the folders it serves. A plain `omac serve` records no folders, meaning it accepts any. The process removes its record on exit, and every new process prunes the records of processes that are gone. Commands such as `omac register` read the records to ask for a reload: every process that names the folder, otherwise the newest plain `omac serve` that accepts it. The single `serve-control.json` written by older omac versions is still read, never written.
+
+### One folder under `--for-opencode-desktop`
+
+With `--for-opencode-desktop`, serve is pinned to the folder it starts in. It activates that folder at startup, `/__omac__/activate` refuses any other folder, and `/__omac__/deactivate` keeps it.
+
 ---
 
 ## Security and isolation
