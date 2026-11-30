@@ -352,11 +352,14 @@ func (d *desktopServe) waitForProject(ctx context.Context) (string, error) {
 // "prj_…" in 2.x, "global" for folders outside a repository.
 var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
-// projectProbe is what one round of openCodeProjectID found.
+// projectProbe is what one round of openCodeProjectID found. Only
+// probeNoAnswer and probeNotOurs are certain enough for omac desktop cleanup
+// to remove an entry.
 type projectProbe int
 
 const (
-	probeNoAnswer  projectProbe = iota // nothing listens yet
+	probeNoAnswer  projectProbe = iota // the connection is refused: nothing listens
+	probeUnclear                       // a timeout, a reset or a server error
 	probeNoProject                     // the server answers but reports no project (yet)
 	probeNotOurs                       // the server refuses omac's password, or accepts a wrong one
 	probeFound
@@ -381,26 +384,34 @@ func openCodeProjectID(ctx context.Context, client *http.Client, s opencodestate
 			target += "?" + url.Values{p.folderParam: {s.Directory}}.Encode()
 		}
 		status, body, err := getWithPassword(ctx, client, target, s.Password)
-		if err != nil {
-			return "", result
-		}
 		switch {
+		case err != nil && result == probeNoAnswer && errors.Is(err, syscall.ECONNREFUSED):
+			return "", probeNoAnswer
+		case err != nil:
+			return "", probeUnclear
 		case status == http.StatusUnauthorized || status == http.StatusForbidden:
 			return "", probeNotOurs
-		case status == http.StatusOK:
-			if id := projectIDIn(body); id != "" {
-				if !refusesWrongPassword(ctx, client, target, s.Password) {
-					return "", probeNotOurs
-				}
-				if !projectIDPattern.MatchString(id) {
-					// The answer comes from the sandboxed server; only an ID of
-					// OpenCode's shape goes into the Desktop's state.
-					id = ""
-				}
-				return id, probeFound
-			}
+		case status >= http.StatusInternalServerError:
+			result = probeUnclear
+			continue
 		}
-		result = probeNoProject
+		if id := projectIDIn(body); status == http.StatusOK && id != "" {
+			refused, err := refusesWrongPassword(ctx, client, target, s.Password)
+			switch {
+			case err != nil:
+				return "", probeUnclear
+			case !refused:
+				return "", probeNotOurs
+			case !projectIDPattern.MatchString(id):
+				// The answer comes from the sandboxed server; only an ID of
+				// OpenCode's shape goes into the Desktop's state.
+				id = ""
+			}
+			return id, probeFound
+		}
+		if result != probeUnclear {
+			result = probeNoProject
+		}
 	}
 	return "", result
 }
@@ -425,10 +436,17 @@ func projectIDIn(body []byte) string {
 
 // refusesWrongPassword reports whether target, which accepted password,
 // refuses a different one, i.e. the server enforces password. An OpenCode
-// server started without a password (1.x) accepts any.
-func refusesWrongPassword(ctx context.Context, client *http.Client, target, password string) bool {
+// server started without a password (1.x) accepts any. An error means the
+// check gave no answer.
+func refusesWrongPassword(ctx context.Context, client *http.Client, target, password string) (bool, error) {
 	status, _, err := getWithPassword(ctx, client, target, password+"-wrong")
-	return err == nil && (status == http.StatusUnauthorized || status == http.StatusForbidden)
+	switch {
+	case err != nil:
+		return false, err
+	case status >= http.StatusInternalServerError:
+		return false, fmt.Errorf("status %d", status)
+	}
+	return status == http.StatusUnauthorized || status == http.StatusForbidden, nil
 }
 
 // getWithPassword GETs target with OpenCode's basic-auth user and password.

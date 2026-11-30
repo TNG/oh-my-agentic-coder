@@ -2,8 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -195,6 +197,9 @@ type fakeServer struct {
 
 func (f *fakeServer) Close() { f.down.Store(true) }
 
+// errConnRefused is what a client gets when nothing listens on a port.
+var errConnRefused = &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
+
 type handlerTransport struct {
 	f *fakeServer
 	h http.Handler
@@ -202,7 +207,7 @@ type handlerTransport struct {
 
 func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if t.f.down.Load() {
-		return nil, errors.New("connection refused")
+		return nil, errConnRefused
 	}
 	rec := httptest.NewRecorder()
 	t.h.ServeHTTP(rec, r)
@@ -210,13 +215,18 @@ func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // fakeOpenCode answers like an OpenCode server of the given major version
-// (0: one that never reports a project, 9: one reporting a malformed ID)
+// (0: one that never reports a project, 5: one that fails with 503, 9: one
+// reporting a malformed ID)
 // that knows dir ("": its own folder, asked for without a folder) as project
 // prj_dir and checks password ("": no password check, as OpenCode 1.x
 // without one).
 func fakeOpenCode(t *testing.T, major int, password, dir string) *fakeServer {
 	t.Helper()
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if major == 5 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if major == 2 && !strings.HasPrefix(r.URL.Path, "/api/") {
 			_, _ = w.Write([]byte("<!doctype html>")) // 2.x serves its web app here, before asking for the password
 			return
@@ -265,6 +275,7 @@ func TestOpenCodeProjectID(t *testing.T) {
 		{"no project reported", 0, "/w", "pw", "pw", false, "", probeNoProject},
 		{"malformed ID is dropped", 9, "/w", "pw", "pw", false, "", probeFound},
 		{"nothing listening", 2, "/w", "pw", "pw", true, "", probeNoAnswer},
+		{"server error", 5, "/w", "pw", "pw", false, "", probeUnclear},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -275,6 +286,29 @@ func TestOpenCodeProjectID(t *testing.T) {
 			s := opencodestate.DesktopServer{URL: srv.URL, Password: tc.password, Directory: tc.dir}
 			if id, got := openCodeProjectID(t.Context(), srv.Client, s); id != tc.wantID || got != tc.want {
 				t.Errorf("openCodeProjectID = %q, %v; want %q, %v", id, got, tc.wantID, tc.want)
+			}
+		})
+	}
+}
+
+// A request that gets no answer, other than a refused connection, says
+// nothing about whose server it is: the probe is unclear, not "not ours".
+func TestOpenCodeProjectIDUnclear(t *testing.T) {
+	srv := fakeOpenCode(t, 2, "pw", "/w")
+	s := opencodestate.DesktopServer{URL: srv.URL, Password: "pw", Directory: "/w"}
+	for name, fail := range map[string]func(r *http.Request) bool{
+		"first request times out":        func(*http.Request) bool { return true },
+		"wrong-password check times out": func(r *http.Request) bool { _, pw, _ := r.BasicAuth(); return pw != "pw" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if fail(r) {
+					return nil, context.DeadlineExceeded
+				}
+				return srv.Client.Transport.RoundTrip(r)
+			})}
+			if _, got := openCodeProjectID(t.Context(), client, s); got != probeUnclear {
+				t.Errorf("openCodeProjectID = %v, want probeUnclear", got)
 			}
 		})
 	}
@@ -374,6 +408,27 @@ func TestDesktopServeSkipsOtherServer(t *testing.T) {
 	}
 }
 
+// A wrong-password check that fails once does not stop the listing: the
+// server is listed on a later try.
+func TestDesktopServeListsAfterFailedCheck(t *testing.T) {
+	file := desktopV1Store(t)
+	dir := t.TempDir()
+	srv := fakeOpenCode(t, 2, "pw", dir)
+	var failed atomic.Bool
+	d, stderr := listingServe(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if _, pw, _ := r.BasicAuth(); pw != "pw" && failed.CompareAndSwap(false, true) {
+			return nil, context.DeadlineExceeded
+		}
+		return srv.Client.Transport.RoundTrip(r)
+	})}, dir)
+	d.start()
+	waitDone(t, d)
+	defer d.stop()
+	if !failed.Load() || !strings.Contains(readFile(t, file), d.server.URL) {
+		t.Errorf("not listed after one failed check (failed: %v); stderr:\n%s", failed.Load(), stderr.String())
+	}
+}
+
 // A server that answers but never reports the folder's project is not
 // listed, and omac says why once.
 func TestDesktopServeWaitsForProject(t *testing.T) {
@@ -401,7 +456,7 @@ func TestDesktopServeStopBeforeServerAnswers(t *testing.T) {
 		case probed <- struct{}{}:
 		default:
 		}
-		return nil, errors.New("connection refused")
+		return nil, errConnRefused
 	})}, "/x")
 	d.start()
 	<-probed

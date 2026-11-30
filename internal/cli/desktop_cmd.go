@@ -40,8 +40,9 @@ Usage:
 
 cleanup removes the servers omac serve --for-opencode-desktop listed in
 OpenCode Desktop whose omac serve no longer runs, e.g. after kill -9 or a
-crash. A server is kept while it answers with the password omac gave it.
-Entries you added yourself are never touched. --dry-run only reports.
+crash: nothing answers on its port, or another program does. A server that
+answers slowly or with an error is kept. Entries you added yourself are
+never touched. --dry-run only reports.
 Reload the Desktop window afterwards.`)
 }
 
@@ -69,10 +70,10 @@ func runDesktopCleanup(args []string, env *Env) int {
 }
 
 // cleanupDesktopServers removes the omac entries in OpenCode Desktop whose
-// server no longer proves it is the OpenCode server omac started (see
-// openCodeProjectID): nothing answers, or another program took the port.
-// With dryRun it only reports. Removal matches the entry's own password, so
-// a server that started meanwhile under a new password keeps its entry.
+// server is certainly gone (see openCodeProjectID): nothing answers, or
+// another program took the port. With dryRun it only reports. Removal
+// matches the entry's own password, so a server that started meanwhile
+// under a new password keeps its entry.
 func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool, out io.Writer) error {
 	servers, err := opencodestate.OmacDesktopServers()
 	if len(servers) == 0 {
@@ -83,12 +84,22 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 	}
 	removed := 0
 	for _, s := range servers {
-		if _, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password}); res == probeFound {
+		_, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
+		var reason string
+		switch res {
+		case probeFound:
 			fmt.Fprintf(out, "kept     %q (%s): running\n", s.Name, s.URL)
 			continue
+		case probeUnclear, probeNoProject:
+			fmt.Fprintf(out, "kept     %q (%s): something answers there, but not clearly enough to tell whether it is omac's server; run cleanup again later\n", s.Name, s.URL)
+			continue
+		case probeNoAnswer:
+			reason = "nothing answers there"
+		case probeNotOurs:
+			reason = "another program answers there"
 		}
 		if dryRun {
-			fmt.Fprintf(out, "stale    %q (%s): no omac server answers\n", s.Name, s.URL)
+			fmt.Fprintf(out, "stale    %q (%s): %s\n", s.Name, s.URL, reason)
 			continue
 		}
 		if rerr := opencodestate.RemoveDesktopServer(s.URL, s.Password); rerr != nil {
@@ -96,7 +107,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 			continue
 		}
 		removed++
-		fmt.Fprintf(out, "removed  %q (%s): no omac server answers\n", s.Name, s.URL)
+		fmt.Fprintf(out, "removed  %q (%s): %s\n", s.Name, s.URL, reason)
 	}
 	if removed > 0 {
 		fmt.Fprintln(out, "Reload the OpenCode Desktop window (Cmd+R, or Ctrl+R on Linux) to see the change.")
