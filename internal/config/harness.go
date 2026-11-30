@@ -987,7 +987,7 @@ func (h Harness) ResolveListenPort(argv []string) int {
 	if h.ServerLaunch == nil || h.ServerLaunch.ListenPort <= 0 {
 		return 0
 	}
-	if port, ok := h.ListenPortOverride(argv); ok {
+	if port, ok, _ := h.ListenPortOverride(argv); ok {
 		return port
 	}
 	return h.ServerLaunch.ListenPort
@@ -995,18 +995,24 @@ func (h Harness) ResolveListenPort(argv []string) int {
 
 // ListenPortOverride returns the port argv sets with the harness's port
 // flag, and whether it sets a valid one (same parsing as ResolveListenPort).
-func (h Harness) ListenPortOverride(argv []string) (int, bool) {
+// The error reports a port flag without a valid port.
+func (h Harness) ListenPortOverride(argv []string) (int, bool, error) {
 	if h.ServerLaunch == nil || h.ServerLaunch.PortFlag == "" {
-		return 0, false
+		return 0, false, nil
 	}
 	flag := h.ServerLaunch.PortFlag
-	port, found := 0, false
+	port, found, seen := 0, false, false
 	for i, a := range argv {
 		var raw string
 		switch {
-		case a == flag && i+1 < len(argv):
+		case a == flag:
+			seen = true
+			if i+1 == len(argv) {
+				continue
+			}
 			raw = argv[i+1]
 		case strings.HasPrefix(a, flag+"="):
+			seen = true
 			raw = strings.TrimPrefix(a, flag+"=")
 		default:
 			continue
@@ -1015,7 +1021,10 @@ func (h Harness) ListenPortOverride(argv []string) (int, bool) {
 			port, found = n, true
 		}
 	}
-	return port, found
+	if seen && !found {
+		return 0, false, fmt.Errorf("%s needs a port from 1 to 65535", flag)
+	}
+	return port, found, nil
 }
 
 // ResolveInnerCmd computes the inner command argv for a launch, applying the

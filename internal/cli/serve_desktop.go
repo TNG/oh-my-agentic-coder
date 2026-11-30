@@ -149,9 +149,9 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 	if err != nil {
 		fmt.Fprintln(d.env.Stderr, "omac serve: read the servers listed in OpenCode Desktop:", err)
 	}
-	port, ok := h.ListenPortOverride(inner)
-	if !ok && setsFlag(inner, h.ServerLaunch.PortFlag) {
-		return nil, fmt.Errorf("%s needs a port from 1 to 65535", h.ServerLaunch.PortFlag)
+	port, ok, err := h.ListenPortOverride(inner)
+	if err != nil {
+		return nil, err
 	}
 	if ok {
 		if err := d.reserveGivenPort(port, foreign); err != nil {
@@ -173,16 +173,6 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 	}
 	fmt.Fprintf(d.env.Stdout, "omac serve: OpenCode server for %s on %s\n", d.dir, desktopServerURL(d.port))
 	return inner, nil
-}
-
-// setsFlag reports whether argv sets flag, as "flag value" or "flag=value".
-func setsFlag(argv []string, flag string) bool {
-	for _, a := range argv {
-		if a == flag || strings.HasPrefix(a, flag+"=") {
-			return true
-		}
-	}
-	return false
 }
 
 // reserveGivenPort checks and binds a port the user passed to the server.

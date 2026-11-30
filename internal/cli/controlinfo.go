@@ -99,29 +99,23 @@ func writeControlInfo(controlBase, controlToken string, dirs []string) error {
 		return err
 	}
 	pruneControlInfos(dir)
-	tmp := p + ".tmp"
-	// O_EXCL: fail if a symlink is already in place at the staging path so
-	// an attacker cannot redirect the write into another file. Remove any
-	// leftover staging file first (e.g. from a previous crash).
-	_ = os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.CreateTemp(dir, ".staging-*")
 	if err != nil {
 		return err
 	}
+	defer os.Remove(f.Name())
 	if _, err := f.Write(data); err != nil {
 		f.Close()
-		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, p)
+	return os.Rename(f.Name(), p)
 }
 
-// pruneControlInfos removes the records, and leftover staging files, of
-// processes that are gone, and the legacy record once its process is.
+// pruneControlInfos removes the records of processes that are gone, and the
+// legacy record once its process is.
 func pruneControlInfos(dir string) {
 	if p := legacyControlInfoPath(); p != "" {
 		if data, err := os.ReadFile(p); err == nil {
@@ -136,7 +130,7 @@ func pruneControlInfos(dir string) {
 		return
 	}
 	for _, e := range entries {
-		pid, ok := recordPID(strings.TrimSuffix(e.Name(), ".tmp"))
+		pid, ok := recordPID(e.Name())
 		if ok && !pidLiveAndOwned(pid) {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}
@@ -264,19 +258,11 @@ func isLoopbackURL(rawURL string) bool {
 // when no omac process is running; callers print nothing for it.
 const noRunningOmac = "no running omac process detected"
 
-// notifyReload best-effort asks the running omac processes that serve
-// absDir to reload it, so a skill just installed/registered/edited there is
-// picked up without a restart: every process that names absDir among its
-// folders, or, when none does, the newest reachable process that serves any
-// folder (a plain omac serve), as when omac kept a single record. So a plain
-// serve that has absDir active is not reloaded while an omac start or a
-// desktop serve names it; its plugin refreshes the folder on the next turn
-// anyway. Errors are
-// swallowed and surfaced only via the boolean and the message; this must
-// never fail a CLI command whose primary on-disk work already succeeded.
-//
-// notified is true when at least one reload POST returned 2xx; reason
-// carries a short human-readable status either way.
+// notifyReload asks the running omac processes that serve absDir to reload
+// it: every process that names absDir among its folders, or, when none
+// does, the newest plain omac serve that accepts it. It never fails:
+// notified is true when a reload POST returned 2xx, and reason says what
+// happened either way.
 func notifyReload(absDir string) (notified bool, reason string) {
 	infos := readControlInfos()
 	body, _ := json.Marshal(map[string]string{"dir": absDir})

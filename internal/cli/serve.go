@@ -687,7 +687,7 @@ func runServe(args []string, env *Env) int {
 	// Run the inner command (opencode serve) in the sandbox, with the
 	// control plane already serving. ExecWithReady blocks until the child
 	// exits; the deferred Desktop removal and facade/supervisor/control
-	// teardown then run (§5.3).
+	// teardown then run.
 	desktop.releasePort()
 	code, err := sandbox.ExecWithReady(argv, extra, func() {
 		if verbose {

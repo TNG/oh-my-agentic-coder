@@ -125,7 +125,7 @@ func TestDesktopServePassword(t *testing.T) {
 func TestPickDesktopServePort(t *testing.T) {
 	first, hold, err := pickDesktopServePort(nil, nil)
 	if err != nil {
-		t.Skip("no free port in the desktop range on this host:", err)
+		t.Fatal(err)
 	}
 	defer hold.Close()
 	if first < desktopServePortFirst || first > desktopServePortLast {
@@ -153,7 +153,7 @@ func TestDesktopServePrepareInner(t *testing.T) {
 	d := newServe()
 	inner, err := d.prepareInner([]string{"opencode", "serve"}, oc, "pw")
 	if err != nil {
-		t.Skip("no free port in the desktop range on this host:", err)
+		t.Fatal(err)
 	}
 	if want := []string{"opencode", "serve", "--port", strconv.Itoa(d.port)}; !slices.Equal(inner, want) || d.hold == nil {
 		t.Errorf("inner = %v (held: %v), want %v", inner, d.hold != nil, want)
@@ -178,6 +178,25 @@ func TestDesktopServePrepareInner(t *testing.T) {
 	for _, args := range [][]string{{"--port", strconv.Itoa(given)}, {"--port", "0"}, {"--port=x"}} {
 		if _, err := newServe().prepareInner(append([]string{"opencode", "serve"}, args...), oc, "pw"); err == nil {
 			t.Errorf("prepareInner accepted %v", args)
+		}
+	}
+}
+
+// A port the user passes is refused when it is the host OpenCode service's
+// or someone else's Desktop entry uses it, and the message names the fix.
+func TestReserveGivenPortRefusesTakenPorts(t *testing.T) {
+	d := &desktopServe{host: map[int]string{4150: "is the port of the OpenCode service on this host"}}
+	for _, tc := range []struct {
+		port    int
+		foreign map[string]bool
+		want    string
+	}{
+		{4150, nil, "OpenCode service"},
+		{4151, map[string]bool{desktopServerURL(4151): true}, "omac did not add"},
+	} {
+		err := d.reserveGivenPort(tc.port, tc.foreign)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "-- --port") || d.hold != nil {
+			t.Errorf("reserveGivenPort(%d) = %v (held: %v)", tc.port, err, d.hold != nil)
 		}
 	}
 }
