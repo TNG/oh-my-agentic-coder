@@ -36,7 +36,7 @@
 - [x] 3.3 Dedupe `(root, name)` and keep the atomic `0600` write.
 - [x] 3.4 Merge additive preferences with the latest on-disk state under a
       shared lock in `prefs.Save`, so concurrent sessions keep each other's
-      exceptions and `suppress_plugin_warning`.
+      exceptions.
 - [x] 3.5 Tests: round-trip, dedupe, sibling root, wrong name, symlinked root,
       missing prefs file, concurrent saves.
 

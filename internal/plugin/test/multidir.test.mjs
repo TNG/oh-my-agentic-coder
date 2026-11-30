@@ -55,7 +55,7 @@ function fixture(t, enabled = true, opts = {}) {
   const manifests = new Map()
   // Directories that have already received a dir_token, mirroring serve.go's
   // emit-once contract: only the first /activate response carries the token.
-  const emitted = new Set()
+  const emitted = new Set(opts.tokenTaken ?? [])
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (url, options) => {
     assert.equal(options.headers["X-Omac-Control-Token"], "control-token")
@@ -347,3 +347,20 @@ test("v2: unload cancels an in-flight control-plane fetch promptly", async (t) =
   assert.ok(elapsed < 500, `unload took ${elapsed}ms; it should cancel the fetch promptly`)
   await pending
 })
+
+for (const version of [1, 2]) {
+  // omac serve --workdir / --for-opencode-desktop used to take the one-time
+  // dir_token in its own pre-activation, and every shell command then failed
+  // once a workdir skill was ready (envIdent(undefined) threw).
+  test(`v${version}: a ready skill without a dir_token keeps the shell working`, async (t) => {
+    const state = fixture(t, true, { tokenTaken: ["/app"] })
+    state.sessions.set("s", "/app")
+    const api = await adapter(t, version, state)
+    await api.event("session.created", "s", "/app")
+    const env = await api.shell("s", "/app")
+    assert.equal(env.OMAC_DEMO_BASE, "http://skill.test/app")
+    assert.equal(env.OMAC_G_SHARED_BASE, "http://global.test")
+    assert.deepEqual(Object.keys(env).filter(k => k.startsWith("OMAC_D_")), [])
+    await api.dispose?.()
+  })
+}

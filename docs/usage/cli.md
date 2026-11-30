@@ -39,21 +39,23 @@ For all flags: `omac start --help`.
 
 ### omac serve
 
-Use this instead of `omac start` when running **OpenCode Desktop**. Unlike `omac start`, which handles one project at a time and requires a restart to switch projects, `omac serve` is designed to stay running and serve multiple projects. Use `--workdir` to specify which project to activate at startup — automatic project switching from OpenCode Desktop is not yet implemented.
+Use this instead of `omac start` when running **OpenCode Desktop**. With `--for-opencode-desktop`, it serves the folder you start it in and lists it in OpenCode Desktop while it runs; run one per project. Without it, you add the server to OpenCode Desktop yourself. It can then serve several projects, and `--workdir` picks the one to activate at startup, since OpenCode Desktop does not yet tell omac when you switch projects.
 
 ```bash
 omac serve
 omac serve --workdir ~/my-project
+cd ~/my-project && omac serve --for-opencode-desktop
 ```
 
 | Flag | Default | Description                                                                                                                                                                                                                                    |
 |---|---|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--workdir <dir>` | — | Activate this directory immediately at startup, so skills are ready as soon as OpenCode Desktop connects. Without this flag, no skills will be active — OpenCode Desktop does not yet automatically tell omac which project is currently open. |
+| `--workdir <dir>` | — | Activate this directory immediately at startup, so skills are ready as soon as a client connects. Without it, a directory is activated when a client (the OpenCode plugin, or a hook of another harness) asks for it. With `--for-opencode-desktop`, `--workdir` must name the current folder. |
 | `--root <dir>` | — | Only allow directories under this path to be activated (repeatable). For example, `--root ~/work --root ~/personal` restricts activation to those two trees. If not set, any directory can be activated.                                       |
+| `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server and folder in OpenCode Desktop (1.x and 2.x) until `omac serve` stops. See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
 
 | Environment variable | Description |
 |---|---|
-| `OMAC_SERVE_PASSWORD` | Password for the OpenCode server that `omac serve` starts. Needs omac's own sandbox (or `--no-sandbox`) and can't be combined with `--no-inner`. Without it, OpenCode 2.x picks a new random password on every start, and OpenCode 1.x runs the server without a password. See [Serve mode](../advanced/serve-mode.md#how-to-use-it-today). |
+| `OMAC_SERVE_PASSWORD` | Password for the OpenCode server that `omac serve` starts. Needs omac's own sandbox (or `--no-sandbox`) and can't be combined with `--no-inner`. Without it, `--for-opencode-desktop` gives the server a random password; otherwise OpenCode 2.x picks a new random password on every start, and OpenCode 1.x runs the server without a password. See [Serve mode](../advanced/serve-mode.md#running-a-server-you-add-yourself). |
 
 #### OpenCode v2 project discovery on macOS
 
@@ -217,6 +219,15 @@ The cache stores downloaded packages (npm, pip, cargo, etc.) between sessions, i
 ```bash
 omac cache clear        # remove the cache for the current scope
 omac cache clear --all  # remove all caches not currently in use
+```
+
+### omac desktop
+
+Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; entries you added yourself are never touched. Reload the Desktop window afterwards.
+
+```bash
+omac desktop cleanup            # remove stale entries
+omac desktop cleanup --dry-run  # only show which entries are stale
 ```
 
 ### omac provenance

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -900,40 +901,6 @@ func TestRootsEmptyAllowsAny(t *testing.T) {
 	}
 }
 
-func TestResolveDesktopStateDir(t *testing.T) {
-	t.Run("not desktop mode: no injection", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", "/whatever")
-		dir, inject := resolveDesktopStateDir(false)
-		if dir != "" || inject {
-			t.Errorf("resolveDesktopStateDir(false) = (%q, %v), want (\"\", false)", dir, inject)
-		}
-	})
-
-	t.Run("respects an explicit XDG_STATE_HOME (nothing to set)", func(t *testing.T) {
-		t.Setenv("XDG_STATE_HOME", "/custom/state")
-		dir, setEnv := resolveDesktopStateDir(true)
-		if dir != "" || setEnv {
-			t.Errorf("got (%q, %v), want (\"\", false)", dir, setEnv)
-		}
-	})
-
-	t.Run("defaults to the Desktop dir when unset", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv("HOME", home)
-		t.Setenv("XDG_CONFIG_HOME", "")
-		t.Setenv("XDG_DATA_HOME", "")
-		t.Setenv("XDG_STATE_HOME", "") // empty == unset
-		want := filepath.Join(home, "Library", "Application Support", "ai.opencode.desktop")
-		if err := os.MkdirAll(want, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		dir, setEnv := resolveDesktopStateDir(true)
-		if dir != want || !setEnv {
-			t.Errorf("got (%q, %v), want (%q, true)", dir, setEnv, want)
-		}
-	})
-}
-
 func TestBaseEnvStaticVars(t *testing.T) {
 	s := newServeServerForTest(t)
 	s.controlBase = "http://127.0.0.1:9999"
@@ -1578,5 +1545,111 @@ func TestInjectSandboxDenies(t *testing.T) {
 	}
 	if got := injectSandboxDenies(in, nil, native); !equalStrings(got, in) {
 		t.Errorf("no deny paths must be a no-op: %v", got)
+	}
+}
+
+// The OpenCode plugin reports each session to POST /__omac__/session in
+// both modes; serve must accept it (behind the control token) instead of
+// answering 404.
+func TestServeAcceptsSessionReport(t *testing.T) {
+	s := newServeServerForTest(t)
+	mux := s.controlMux()
+	for _, withToken := range []bool{true, false} {
+		req := httptest.NewRequest("POST", "/__omac__/session", strings.NewReader(`{"session":"ses_1"}`))
+		if withToken {
+			addServeTestToken(req)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		want := http.StatusOK
+		if !withToken {
+			want = http.StatusUnauthorized
+		}
+		if rec.Code != want {
+			t.Errorf("token=%v: status = %d, want %d (body=%s)", withToken, rec.Code, want, rec.Body.String())
+		}
+	}
+}
+
+func postDeactivate(t *testing.T, s *serveServer, dir string) {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/__omac__/deactivate", strings.NewReader(`{"dir":`+strconv.Quote(dir)+`}`))
+	addServeTestToken(req)
+	rec := httptest.NewRecorder()
+	s.controlMux().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("deactivate status = %d (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// A --for-opencode-desktop serve keeps its folder when the plugin asks to
+// deactivate it (the folder's last session was deleted); other serves still
+// tear the folder down.
+func TestServeDeactivateKeepsPinnedDir(t *testing.T) {
+	for _, pinned := range []bool{true, false} {
+		s := newServeServerForTest(t)
+		wd, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stageSkillWithSecret(t, wd, "slack")
+		if pinned {
+			s.pinnedDir = wd
+		}
+		if _, err := s.activate(wd); err != nil {
+			t.Fatal(err)
+		}
+		postDeactivate(t, s, wd)
+		s.mu.RLock()
+		_, active := s.dirs[wd]
+		s.mu.RUnlock()
+		if active != pinned {
+			t.Errorf("pinned=%v: dir still active = %v", pinned, active)
+		}
+	}
+}
+
+// A --for-opencode-desktop serve activates only its folder: not another
+// folder and not a subfolder, whose skills the launch check did not see.
+func TestServePinnedDirRefusesOtherFolders(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(wd, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.pinnedDir = wd
+	for _, dir := range []string{sub, t.TempDir()} {
+		if _, err := s.activate(dir); err == nil {
+			t.Errorf("activated %s in a serve pinned to %s", dir, wd)
+		}
+	}
+	if _, err := s.activate(wd); err != nil {
+		t.Errorf("pinned folder: %v", err)
+	}
+}
+
+// omac serve pre-activates the --workdir / --for-opencode-desktop folder;
+// the one-time dir_token must still go to the first client (the OpenCode
+// plugin), which needs it for the folder's skill variables.
+func TestPreactivationLeavesDirTokenForFirstClient(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	stageSkillWithSecret(t, wd, "slack")
+	if _, err := s.activateDir(wd); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.activate(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok, _ := first["dir_token"].(string); tok == "" {
+		t.Fatalf("first client got no dir_token after pre-activation: %v", first)
+	}
+	if again, _ := s.activate(wd); again["dir_token"] != nil {
+		t.Error("dir_token handed out twice")
 	}
 }

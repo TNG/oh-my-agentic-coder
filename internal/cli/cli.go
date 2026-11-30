@@ -151,6 +151,7 @@ func commands() map[string]Command {
 		"manifest":   {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest},
 		"approvals":  {Name: "approvals", Short: "List and revoke stored sidecar endpoint approvals.", Run: runApprovals},
 		"cache":      {Name: "cache", Short: "Manage the tool cache (clear [--all]).", Run: runCache},
+		"desktop":    {Name: "desktop", Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).", Run: runDesktop},
 		"version":    {Name: "version", Short: "Print version.", Run: runVersion},
 	}
 }
@@ -188,6 +189,7 @@ Subcommands:
   manifest     Render the skills manifest from activate-response JSON.
   approvals    List and revoke stored sidecar endpoint approvals (list|revoke <id>).
   cache        Manage the tool cache: omac cache clear [--all].
+  desktop      Remove stale omac servers from OpenCode Desktop: omac desktop cleanup [--dry-run].
   version      Print version.
 
 Harness selection (start/serve):

@@ -124,8 +124,7 @@ mode `0600`, and SHALL NOT be writable by the sandboxed agent.
 ### Requirement: Concurrent sessions merge preferences
 
 Saving exceptions SHALL merge with the latest on-disk state under a shared file
-lock, so one session cannot remove another session's exception or re-enable a
-suppressed plugin warning.
+lock, so one session cannot remove another session's exception.
 
 #### Scenario: Two sessions save at the same time
 

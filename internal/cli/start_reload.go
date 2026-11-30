@@ -147,7 +147,7 @@ func startControlPlane(r *startReloader) (controlURL string, closeFn func(), ok 
 			fmt.Fprintln(r.env.Stderr, "omac start: control server:", err)
 		}
 	}()
-	_ = writeControlInfo(controlURL, token)
+	_ = writeControlInfo(controlURL, token, []string{r.env.Workdir})
 	return controlURL, func() {
 		srv.Close()
 		removeControlInfo()

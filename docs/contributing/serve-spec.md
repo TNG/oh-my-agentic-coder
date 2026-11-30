@@ -28,7 +28,7 @@ A directory moves through these states from the moment it is first requested:
 ```
 unknown ──activate request──▶ activating ──all skills healthy──▶ active
                                   │                                 │
-                                  │ skill missing a secret          │ closed or idle too long
+                                  │ skill missing a secret          │ deactivate request
                                   ▼                                 ▼
                              active (partial)                  deactivating ─▶ unknown
 ```
@@ -70,9 +70,8 @@ When a directory is activated, omac returns a **manifest** — a JSON document l
   "skills": [
     { "name": "slack", "scope": "workdir", "state": "ready",
       "base": "http://127.0.0.1:51823/a17f…d3/slack" },
-    { "name": "email", "scope": "workdir", "state": "pending_credentials",
-      "missing": ["EMAIL_API_KEY"],
-      "fix": ["omac secrets set email EMAIL_API_KEY"] },
+    { "name": "email", "scope": "workdir", "state": "pending-credentials",
+      "missing": ["EMAIL_API_KEY"] },
     { "name": "weather", "scope": "global", "state": "ready",
       "base": "http://127.0.0.1:51823/__global__/weather" }
   ]
@@ -123,11 +122,20 @@ Requests without a valid token receive `401 Unauthorized`. Read-only endpoints (
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `POST` | `/__omac__/activate` | required | Body `{"dir": "/abs/path"}`. Activates (or returns existing) dir. Response = [manifest](#manifest). `dir_token` only in first response. |
-| `POST` | `/__omac__/deactivate` | required | Body `{"dir": "/abs/path"}`. Tears down sidecars and routes. |
+| `POST` | `/__omac__/deactivate` | required | Body `{"dir": "/abs/path"}`. Tears down sidecars and routes. Under `--for-opencode-desktop` the served folder is kept (`"status": "kept"`). |
 | `POST` | `/__omac__/reload` | required | Body `{"dir": "/abs/path"}`. Re-resolves secrets; promotes `pending-credentials` skills to active. |
 | `POST` | `/__omac__/reload-global` | required | Re-activates the global skill layer (after `omac register --global`). |
+| `POST` | `/__omac__/session` | required | Body `{"session": "<id>"}`. The OpenCode plugin reports each session; `omac start` uses it for its resume hint, serve accepts and ignores it. |
 | `GET` | `/__omac__/dirs` | none | List active dirs and their states. |
 | `GET` | `/__omac__/global` | none | Global skills and their `/__global__/<mount>` URLs. |
+
+### Finding the running processes
+
+Every running omac process, `omac start` and `omac serve` alike, writes a control record to `~/.config/omac/serve-control/<pid>.json` (mode 0600): its control URL, its token and the folders it serves. A plain `omac serve` records no folders, meaning it accepts any. The process removes its record on exit, and every new process prunes the records of processes that are gone. Commands such as `omac register` read the records to ask for a reload: every process that names the folder, otherwise the newest plain `omac serve` that accepts it. The single `serve-control.json` written by older omac versions is still read, never written.
+
+### One folder under `--for-opencode-desktop`
+
+With `--for-opencode-desktop`, serve is pinned to the folder it starts in. It activates that folder at startup, `/__omac__/activate` refuses any other folder, and `/__omac__/deactivate` keeps it.
 
 ---
 
@@ -155,5 +163,5 @@ Where the serve-mode implementation stands. ✅ = shipped, ⏳ = not yet.
 | Runtime-mutable routing & sidecars | ✅ | Skill routes and sidecar processes can be added and removed *while the server runs* — the foundation that lets directories be activated and deactivated on the fly. |
 | `omac serve` command | ✅ | The long-running server itself: it loads the user-global skills at startup, serves the control-plane API alongside the harness, and can auto-activate one directory (`--workdir`). |
 | Auto-register + manifest | ✅ | A directory's skills are registered automatically on first activation; a skill missing a secret returns an actionable error instead of failing silently; activation returns the [manifest](#manifest). |
-| OpenCode Desktop integration | ⏳ | Skills activating automatically as you open or switch projects in OpenCode Desktop. omac's side is done; the gap is in OpenCode Desktop, which doesn't yet tell omac when you switch projects. Workaround: restart `omac serve --workdir` at the new project. |
+| OpenCode Desktop integration | ✅ | `omac serve --for-opencode-desktop` serves one folder per process and lists it in OpenCode Desktop while it runs; run one per project. See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
 | Hardening & polish | ⏳ | Still to come: shutting down directories left idle too long (to free their sidecars); binding a dir token to the session that created it, so a process that merely learns a token still cannot use it; per-sidecar OS confinement ([L3](#security-and-isolation)); and `omac doctor` support for serve. |

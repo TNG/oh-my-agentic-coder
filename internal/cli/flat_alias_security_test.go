@@ -238,3 +238,96 @@ func TestSecurityFlatAliasGoneDuringSecondDirActivation(t *testing.T) {
 		t.Error("A's namespaced route should still exist after deactivating B")
 	}
 }
+
+// refreshSingleDirAliases must not install a flat alias once a second
+// directory is visible. It runs at the end of every activate and
+// deactivate, so it can race a second directory's activation; a refresh
+// that checked the directory count and installed the aliases outside s.mu
+// left the first directory's token-less alias routeable during the rest of
+// the second activation.
+func TestSecurityFlatAliasRefreshRacingSecondDirActivation(t *testing.T) {
+	s := newServeServerForTest(t)
+	dirA := t.TempDir()
+	stageSkillWithSecret(t, dirA, "alpha")
+	manifestA, err := s.activate(dirA)
+	if err != nil {
+		t.Fatalf("activate A: %v", err)
+	}
+	promoteToReady(t, s, dirA, "alpha", manifestA["dir_token"].(string), 50003)
+
+	dirB := t.TempDir()
+	stageManySkills(t, dirB, 30)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var violations int
+	wg.Add(2)
+	go func() { // keeps refreshing, as a concurrent activate/deactivate would
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				s.refreshSingleDirAliases()
+				runtime.Gosched()
+			}
+		}
+	}()
+	go func() { // samples the invariant under s.mu, so a sample is consistent
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			s.mu.Lock()
+			if len(s.dirs) >= 2 && s.facade.HasRoute("", "alpha") {
+				violations++
+			}
+			s.mu.Unlock()
+			runtime.Gosched()
+		}
+	}()
+	if _, err := s.activate(dirB); err != nil {
+		t.Fatalf("activate B: %v", err)
+	}
+	close(stop)
+	wg.Wait()
+	if violations > 0 {
+		t.Errorf("flat alias routeable %d times while two dirs were active", violations)
+	}
+}
+
+// A skill that becomes ready on a later rediscover gets its flat alias
+// while its directory is the only active one, and not otherwise.
+func TestAliasIfSoleDir(t *testing.T) {
+	s := newServeServerForTest(t)
+	dirA := t.TempDir()
+	stageSkillWithSecret(t, dirA, "alpha")
+	manifestA, err := s.activate(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.RLock()
+	d := s.dirs[dirA]
+	s.mu.RUnlock()
+	sr := d.Skills["alpha"]
+	sr.State = facade.RouteReady
+	s.facade.AddRoute(facade.Route{Mount: "alpha", Namespace: manifestA["dir_token"].(string), UpstreamPort: 50004, Skill: "alpha", Owner: "alpha", State: facade.RouteReady})
+
+	s.aliasIfSoleDir(d, sr)
+	if !s.facade.HasRoute("", "alpha") {
+		t.Fatal("sole active dir: flat alias missing")
+	}
+
+	dirB := t.TempDir()
+	if _, err := s.activate(dirB); err != nil {
+		t.Fatal(err)
+	}
+	s.aliasIfSoleDir(d, sr)
+	if s.facade.HasRoute("", "alpha") {
+		t.Error("two active dirs: flat alias must not be added")
+	}
+}

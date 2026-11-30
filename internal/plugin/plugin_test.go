@@ -53,9 +53,8 @@ func TestInstallIntoEmptyWorkdir(t *testing.T) {
 	if string(data) != string(MultiDirSource()) {
 		t.Error("installed content differs from embedded source")
 	}
-	ok, err := IsMultiDirInstalled(wd, bridge)
-	if err != nil || !ok {
-		t.Errorf("IsMultiDirInstalled = %v, %v; want true, nil", ok, err)
+	if res.Path != MultiDirPath(wd, bridge) {
+		t.Errorf("installed at %s, want %s", res.Path, MultiDirPath(wd, bridge))
 	}
 }
 
@@ -103,17 +102,6 @@ func TestInstallRefusesToClobberWithoutForce(t *testing.T) {
 	}
 }
 
-func TestIsMultiDirInstalledFalseWhenAbsent(t *testing.T) {
-	wd := t.TempDir()
-	ok, err := IsMultiDirInstalled(wd, bridge)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if ok {
-		t.Error("should report not installed in an empty workdir")
-	}
-}
-
 func TestInstallMultiDirIn_AbsoluteDir(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "opencode", "plugins")
 	res, err := InstallMultiDirIn(dir, false)
@@ -123,9 +111,8 @@ func TestInstallMultiDirIn_AbsoluteDir(t *testing.T) {
 	if res.Path != filepath.Join(dir, MultiDirFileName) {
 		t.Errorf("path = %q, want under %q", res.Path, dir)
 	}
-	ok, err := IsMultiDirInstalledIn(dir)
-	if err != nil || !ok {
-		t.Errorf("IsMultiDirInstalledIn = %v, %v; want true, nil", ok, err)
+	if _, err := os.Stat(res.Path); err != nil {
+		t.Errorf("plugin not written: %v", err)
 	}
 }
 

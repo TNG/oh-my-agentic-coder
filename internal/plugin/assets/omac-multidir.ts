@@ -375,7 +375,9 @@ async function createBridge(
       if (sk.scope === "global") {
         env[globalEnvName(sk.mount)] = sk.base
       } else {
-        env[dirEnvName(m.dir_token, sk.mount)] = sk.base
+        // A client that did not see the first activation has no dir_token;
+        // the flat name still reaches the skill.
+        if (m.dir_token) env[dirEnvName(m.dir_token, sk.mount)] = sk.base
         env[`OMAC_${envIdent(sk.mount)}_BASE`] = sk.base
       }
     }

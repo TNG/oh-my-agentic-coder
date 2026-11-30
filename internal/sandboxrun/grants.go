@@ -734,9 +734,8 @@ func pathFormDenies(deny []string, notices io.Writer) []string {
 
 // denyScanConcurrency bounds how many folders walkGlobMatches reads in
 // parallel, across all roots. The walks are I/O-bound (readdir/lstat), so
-// overlapping them across the many granted roots — every project folder under
-// --for-opencode-desktop, plus large cache/toolchain dirs like
-// ~/Library/Caches, ~/go and ~/.cargo — cuts launch time substantially
+// overlapping them across the many granted roots — large cache/toolchain
+// dirs like ~/Library/Caches, ~/go and ~/.cargo — cuts launch time substantially
 // without changing the result set. Clamped to a sensible range.
 var denyScanConcurrency = clampInt(runtime.NumCPU(), 4, 16)
 

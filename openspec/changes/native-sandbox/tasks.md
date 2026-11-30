@@ -57,10 +57,10 @@
 
 - [x] 9.1 Move profile resolution to ~/.config/omac/sandbox-profiles/; first-start scaffolding of pretty-printed default.json; drop compiled-in fallback once the file exists
 - [x] 9.2 Move learned page policy to sibling <name>.pages.json (pretty-printed); migrate path resolution in run.go
-- [x] 9.3 `omac serve --for-opencode-desktop`: read OpenCode project worktrees (storage JSON, opencode.db fallback), grant existing worktrees rw via --allow flags, skip "/", log the grant list
+- [x] 9.3 `omac serve --for-opencode-desktop`: serve the launch folder only, on a free port from 4096 to 4195 with a password; list the server and folder in OpenCode Desktop 1.x/2.x while it runs (replaces the earlier grant of every OpenCode worktree)
 - [x] 9.4 `--learn` mode for start+serve: unrestricted fs sandbox variant, fd-sampling recorder, aggregation (dedupe/collapse, exclude granted+baseline+protected), end-of-session y/n prompt, pretty-printed profile rewrite
 - [x] 9.5 Pretty-print all JSON omac writes; timestamped/aligned log format for sandbox.log and diagnostics
-- [x] 9.6 Tests: scaffolding, pages file round-trip, desktop worktree extraction, learn aggregation/exclusions, profile rewrite, log format
+- [x] 9.6 Tests: scaffolding, pages file round-trip, learn aggregation/exclusions, profile rewrite, log format
 
 ## 8. Documentation and finalization
 

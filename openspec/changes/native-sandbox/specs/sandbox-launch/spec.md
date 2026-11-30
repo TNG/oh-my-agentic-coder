@@ -115,28 +115,20 @@ The default cache scope SHALL be `workdir` so that each workdir gets its own iso
 - **WHEN** `~/.cargo/credentials` exists on disk and the profile grants something under `~/.cargo`
 - **THEN** doctor warns that an isolated `CARGO_HOME` will not pick it up, and never reads the file
 
-### Requirement: OpenCode Desktop folder grants
-`omac serve` SHALL accept a `--for-opencode-desktop` flag. When set, omac SHALL read the project worktrees recorded in the local OpenCode state and grant each existing worktree directory read+write in the sandbox, in addition to the profile's grants. All three OpenCode project stores SHALL be merged, since they drift apart: the JSON storage files under `~/.local/share/opencode/storage/project/`, the `opencode.db` SQLite `project.worktree` column, and the Desktop app's own store (`opencode.global.dat` in the `ai.opencode.desktop` / `ai.opencode.desktop.beta` application data directories) — folders opened in the Desktop UI may exist only in the latter. Within the Desktop store both the saved project list (key `globalSync.project`) and the directories of currently open tabs/windows (key `layout.page`, field `lastProjectSession`) SHALL be harvested, since an open tab is not necessarily a saved project. The pseudo-project with worktree `/` MUST be ignored. Worktrees nested inside another recorded worktree SHALL be collapsed into the ancestor (granting the parent already covers the child); path-prefix siblings (e.g. `/a/proj` and `/a/proj-2`) MUST NOT be collapsed. The list of granted worktrees SHALL be logged at startup.
+### Requirement: OpenCode Desktop server for one folder
+`omac serve` SHALL accept a `--for-opencode-desktop` flag. When set, omac SHALL serve only the folder it was started in, with the same sandbox grants as `omac start` there, and SHALL pre-activate that folder's skills. No other folder SHALL be activatable in that serve process. omac SHALL start the OpenCode server on the first free loopback port from 4096 to 4195, skipping ports that a server entry not added by omac uses in OpenCode Desktop, unless the harness arguments set a port. The server SHALL get `OMAC_SERVE_PASSWORD` as its password, or a random one when that is unset. Once the server answers, omac SHALL list it in every installed OpenCode Desktop (1.x: `opencode.global.dat`; 2.x: the `state` table of `drafts.sqlite`, in the `ai.opencode.desktop` / `ai.opencode.desktop.beta` data directories) under the name `omac: <folder name>`, with its password, with the folder as its project, and with the server's project ID for the folder when the server reports one. When `omac serve` stops, omac SHALL remove that entry and everything stored under its URL, but only an entry carrying its own password. omac SHALL NOT grant the Desktop's data directory to the sandbox. The flag SHALL be rejected for other harnesses, with `--no-inner`, with `--root`, and with a `--workdir` naming another folder.
 
-#### Scenario: Desktop projects granted
-- **WHEN** `omac serve --for-opencode-desktop` starts and the OpenCode state lists worktrees `/a` and `/b` (both existing) plus the global `/` record
-- **THEN** the sandboxed harness can read and write `/a` and `/b`, and `/` is not granted
+#### Scenario: Server listed and removed
+- **WHEN** `omac serve opencode --for-opencode-desktop` runs in `/a/proj` and port 4096 is taken
+- **THEN** OpenCode serves `/a/proj` on port 4097, OpenCode Desktop lists `omac: proj` at `http://127.0.0.1:4097` with `/a/proj` after a window reload, and the entry is gone after `omac serve` stops
 
-#### Scenario: Currently open Desktop tab granted
-- **WHEN** a folder is open as a Desktop tab (present in `layout.page.lastProjectSession`) but is not in the saved `globalSync.project` list
-- **THEN** that folder is still granted read+write
+#### Scenario: User's own server entry kept
+- **WHEN** the user listed `http://127.0.0.1:4096` in OpenCode Desktop themselves and nothing listens there
+- **THEN** omac does not pick port 4096 and never changes or removes that entry
 
-#### Scenario: Stale worktree skipped
-- **WHEN** a recorded worktree no longer exists on disk
-- **THEN** it is skipped with a notice and the launch proceeds
-
-#### Scenario: Nested worktree collapsed
-- **WHEN** the OpenCode state lists both `/a/proj` and `/a/proj/sub/module`
-- **THEN** only `/a/proj` is granted (the subdirectory is covered by the parent), while an unrelated `/a/proj-2` remains granted separately
-
-#### Scenario: Newly opened folder outside grants
-- **WHEN** the desktop opens a folder that was not in the OpenCode state at launch time
-- **THEN** the folder is not accessible in the running sandbox (kernel sandboxes cannot grow); omac surfaces a log line advising a restart (or learn mode)
+#### Scenario: Other folder refused
+- **WHEN** the Desktop, or an `omac register` in another folder, asks this serve to activate `/b`
+- **THEN** activation is refused and `/b` is not accessible in the sandbox
 
 ### Requirement: Learn mode
 `omac start` and `omac serve` SHALL accept a `--learn` flag. In learn mode the sandbox SHALL NOT restrict filesystem access (network filtering and env filtering remain active), and omac SHALL record every directory the inner process opens outside the already-granted set. At session end omac SHALL present the recorded folders and ask the user whether to append them to the active profile's `filesystem.allow` list; on confirmation the profile file is rewritten pretty-printed with the additions.

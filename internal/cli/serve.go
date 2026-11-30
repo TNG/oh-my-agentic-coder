@@ -27,7 +27,6 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/keychain"
-	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -81,7 +80,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		ephemeralCache    = fs.Bool("ephemeral-cache", false, "Use a per-launch cache instead of the persistent cache.")
 		cacheScopeFlag    = fs.String("cache-scope", "", "Persistent cache scope: global, config, or workdir. Overrides config (default: workdir).")
 		verbose           = fs.Bool("verbose", false, "Verbose lifecycle logging.")
-		forDesktop        = fs.Bool("for-opencode-desktop", false, "Grant every project worktree from the local OpenCode state (Desktop projects) read+write in the sandbox.")
+		forDesktop        = fs.Bool("for-opencode-desktop", false, "Serve the current folder like 'omac start' on a free port from 4096 to 4195, list the server and folder in OpenCode Desktop, and remove them when serve stops.")
 		learn             = fs.Bool("learn", false, "Learn mode: do not restrict filesystem access; record folders used and offer to add them to the sandbox profile at session end.")
 		auditLog          = fs.String("audit-log", "", "Path to the audit log (default: persistent central location). Overrides config.")
 		noAudit           = fs.Bool("no-audit", false, "Disable the security audit trail.")
@@ -206,6 +205,18 @@ func runServe(args []string, env *Env) int {
 		return ExitMisuse
 	}
 
+	var desktop *desktopServe
+	if forDesktop {
+		var misuse error
+		if desktop, misuse = newDesktopServe(env, harness, noInner, workdir, roots); misuse != nil {
+			fmt.Fprintln(env.Stderr, "omac serve:", misuse)
+			return ExitMisuse
+		}
+		// Pre-activate the served folder so its skills are ready as soon as
+		// the Desktop connects.
+		workdir = desktop.folder()
+	}
+
 	lc, cfgPath, err := config.LoadLauncher(env.Workdir)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve: launcher config:", err)
@@ -222,9 +233,14 @@ func runServe(args []string, env *Env) int {
 	}
 	profName := plan.Name
 	prof := plan.Launcher
+	password, passwordSource, err := desktop.resolvePassword(password)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "omac serve:", err)
+		return ExitIOError
+	}
 	var authExtra map[string]string
 	if !noInner {
-		authExtra, err = prepareServeAuthEnv(password, harness, plan, noSandbox)
+		authExtra, err = prepareServeAuthEnv(password, passwordSource, harness, plan, noSandbox)
 		if err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve:", err)
 			return ExitConfigInvalid
@@ -273,29 +289,6 @@ func runServe(args []string, env *Env) int {
 	if noAudit && auditStrict {
 		fmt.Fprintln(env.Stderr, "omac serve: --no-audit cannot be combined with --audit-strict")
 		return ExitMisuse
-	}
-
-	// --for-opencode-desktop: the OpenCode Desktop app runs opencode with
-	// XDG_STATE_HOME pointing at its own data dir (auth, credentials,
-	// config), and both omac's desktop provisioning AND the inner
-	// opencode must resolve state against that same store. When the
-	// Desktop launches omac it exports XDG_STATE_HOME for us; a manual
-	// `omac serve --for-opencode-desktop` from a shell does not, so the
-	// inner reads an empty state dir, providers resolve without
-	// credentials, and opencode's /config/providers 500s (which clients
-	// like `opencode attach` report as an opaque "Unexpected server
-	// error"). Set it in omac's OWN environment when unset so it both
-	// drives our provisioning and is inherited by the sandboxed child;
-	// an explicit value is respected. The dir is granted read+write in
-	// the sandbox in the --for-opencode-desktop block below.
-	if dir, set := resolveDesktopStateDir(forDesktop); set {
-		if err := os.Setenv("XDG_STATE_HOME", dir); err != nil {
-			fmt.Fprintln(env.Stderr, "omac serve: --for-opencode-desktop: set XDG_STATE_HOME:", err)
-			return ExitIOError
-		}
-		if verbose {
-			fmt.Fprintf(env.Stderr, "[verbose] --for-opencode-desktop: XDG_STATE_HOME=%s\n", dir)
-		}
 	}
 
 	rtDir, err := createRuntimeDirServe(env.Workdir)
@@ -410,6 +403,7 @@ func runServe(args []string, env *Env) int {
 		skipSecretPattern: skipSecretPattern,
 		verbose:           verbose,
 		roots:             absRoots,
+		pinnedDir:         desktop.folder(),
 		dirs:              map[string]*dirState{},
 		byToken:           map[string]*dirState{},
 		global:            map[string]*skillRoute{},
@@ -457,7 +451,7 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: --workdir:", err)
 			return ExitMisuse
 		}
-		if _, err := srv.activate(abs); err != nil {
+		if _, err := srv.activateDir(abs); err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve: pre-activate", abs, ":", err)
 			return ExitIOError
 		}
@@ -472,9 +466,9 @@ func runServe(args []string, env *Env) int {
 	controlURL := fmt.Sprintf("http://%s", cln.Addr().String())
 	srv.controlBase = controlURL
 	// Publish the control URL and token so other omac CLI invocations (register,
-	// deregister, secrets, config) can notify this running serve to reload a
+	// deregister, secrets) can notify this running serve to reload a
 	// directory after they change on-disk state. Best-effort.
-	if err := writeControlInfo(controlURL, controlToken); err != nil && verbose {
+	if err := writeControlInfo(controlURL, controlToken, desktop.servedDirs()); err != nil && verbose {
 		fmt.Fprintln(env.Stderr, "[verbose] could not write control-info file:", err)
 	}
 	defer removeControlInfo()
@@ -510,16 +504,6 @@ func runServe(args []string, env *Env) int {
 		return ExitOK
 	}
 
-	// Warn (once) when the harness's client-side bridge plugin is missing
-	// from this workdir: without it, OpenCode Desktop won't talk to the
-	// control plane and skills won't surface. The user may continue, abort,
-	// or silence the warning permanently. Aborting returns before any inner
-	// command is launched.
-	if proceed := warnPluginMissing(env, harness); !proceed {
-		fmt.Fprintln(env.Stderr, "omac serve: aborted by user (plugin not installed)")
-		return ExitOK
-	}
-
 	// Idempotently provision omac's built-in skills for this harness so they
 	// are available with no separate setup step. Quiet when already current;
 	// never blocks the launch.
@@ -552,6 +536,14 @@ func runServe(args []string, env *Env) int {
 	if len(innerArgs) > 0 {
 		inner = append(inner, innerArgs...)
 	}
+	// --for-opencode-desktop: serve on a free port near OpenCode's default,
+	// so several folders can be served at once, and list the server in
+	// OpenCode Desktop while it runs.
+	if inner, err = desktop.prepareInner(inner, harness, password); err != nil {
+		fmt.Fprintln(env.Stderr, "omac serve:", err)
+		return ExitIOError
+	}
+	defer desktop.stop()
 
 	// Extra env injected into the inner process (§5.1 step 7). The
 	// per-skill OMAC_G_*/OMAC_D_* vars are added on top by serve as routes
@@ -610,25 +602,10 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: sandbox argv:", err)
 			return ExitConfigInvalid
 		}
-		// --for-opencode-desktop grants every project worktree OpenCode
-		// knows about (below). Read the list once, here, so the skill check
-		// covers exactly the projects the sandbox is granted.
-		var desktopWorktrees []string
-		if forDesktop {
-			worktrees, skipped, derr := opencodestate.Worktrees()
-			if derr != nil {
-				fmt.Fprintln(env.Stderr, "omac serve: --for-opencode-desktop:", derr)
-				return ExitIOError
-			}
-			for _, s := range skipped {
-				fmt.Fprintf(env.Stderr, "omac serve: skipping OpenCode worktree %s (%s)\n", s.Path, s.Reason)
-			}
-			desktopWorktrees = worktrees
-		}
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until
 		// restart (see docs/security.md).
-		argv = injectUntrustedSkillDenies(argv, env.Stderr, "omac serve", prof, serveSkillWorkdirs(env.Workdir, workdir, desktopWorktrees)...)
+		argv = injectUntrustedSkillDenies(argv, env.Stderr, "omac serve", prof, serveSkillWorkdirs(env.Workdir, workdir)...)
 		if cacheScope != nil {
 			argv = injectSandboxFlag(argv, "--allow", cacheScope.Dir)
 		}
@@ -654,30 +631,6 @@ func runServe(args []string, env *Env) int {
 			argv = injectSandboxFlag(argv, "--audit-log", ap)
 			argv = injectSandboxFlag(argv, "--audit-run-id", auditor.RunID())
 			argv = injectSandboxFlag(argv, "--audit-mode", string(auditCfg.Mode))
-		}
-		// --for-opencode-desktop: grant every project worktree OpenCode
-		// knows about. The kernel sandbox cannot grow after launch, so
-		// folders opened for the first time during this session still
-		// need a restart (or --learn).
-		if forDesktop {
-			if len(desktopWorktrees) == 0 {
-				fmt.Fprintln(env.Stderr, "omac serve: --for-opencode-desktop: no OpenCode projects found")
-			} else {
-				fmt.Fprintf(env.Stderr, "omac serve: granting %d OpenCode project folder(s):\n", len(desktopWorktrees))
-				for _, wt := range desktopWorktrees {
-					fmt.Fprintf(env.Stderr, "  r+w %s\n", wt)
-					argv = injectSandboxFlag(argv, "--allow", wt)
-				}
-			}
-			// Grant the Desktop's shared state dir (XDG_STATE_HOME, set
-			// above) read+write so the inner opencode can read the
-			// Desktop's auth/config there. The default profile already
-			// lists it; granting here keeps it working under trimmed
-			// custom profiles too.
-			if dir := os.Getenv("XDG_STATE_HOME"); dir != "" {
-				fmt.Fprintf(env.Stderr, "  r+w %s (shared Desktop state)\n", dir)
-				argv = injectSandboxFlag(argv, "--allow", dir)
-			}
 		}
 		// --learn: pass through to the built-in sandbox, which lifts
 		// filesystem restrictions and records folder usage.
@@ -711,11 +664,6 @@ func runServe(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, w)
 	}
 
-	// Run the inner command (opencode serve) in the sandbox, with the
-	// control plane already serving. ExecWithReady blocks until the child
-	// exits; the deferred facade/supervisor/control teardown then runs
-	// (§5.3). The onReady hook is where any post-launch work would go; the
-	// control plane is already up, so it's a no-op marker here.
 	// Wire the strict-mode fatal handler now that sup/facade/control exist.
 	// os.Exit skips the deferred cleanups, so it repeats those that matter.
 	auditFatal = func(ferr error) {
@@ -725,6 +673,7 @@ func runServe(args []string, env *Env) int {
 		httpSrv.Close()
 		ptyDir.Close()
 		_ = os.RemoveAll(sandboxTmp)
+		desktop.stop()
 		os.Exit(ExitIOError)
 	}
 	sandboxed := !noSandbox && !noInner
@@ -735,10 +684,16 @@ func runServe(args []string, env *Env) int {
 	auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, backend))
 	auditor.Emit(audit.InnerExec(argv, profName, sandboxed))
 
+	// Run the inner command (opencode serve) in the sandbox, with the
+	// control plane already serving. ExecWithReady blocks until the child
+	// exits; the deferred Desktop removal and facade/supervisor/control
+	// teardown then run.
+	desktop.releasePort()
 	code, err := sandbox.ExecWithReady(argv, extra, func() {
 		if verbose {
 			fmt.Fprintln(env.Stderr, "[verbose] inner command started; control plane live")
 		}
+		desktop.start()
 	})
 	auditor.Emit(audit.SessionStop(code))
 	watch.report(verbose, func(format string, args ...any) {
@@ -749,31 +704,6 @@ func runServe(args []string, env *Env) int {
 		return ExitSandboxAbnormal
 	}
 	return code
-}
-
-// resolveDesktopStateDir decides the XDG_STATE_HOME to use under
-// --for-opencode-desktop, so omac and the inner opencode share the
-// Desktop app's auth/config/state (see the call site). It returns the
-// directory and whether omac should set it in its own environment.
-//
-//   - not desktop mode               -> ("", false)
-//   - XDG_STATE_HOME set (non-empty)  -> ("", false): already set (the
-//     Desktop exports it for its children); respect it, nothing to do.
-//   - XDG_STATE_HOME empty/unset      -> (Desktop data dir, true): default
-//     it, covering a manual `omac serve --for-opencode-desktop` from a
-//     shell that didn't inherit it.
-//   - empty/unset, no dir resolvable  -> ("", false)
-func resolveDesktopStateDir(forDesktop bool) (dir string, setEnv bool) {
-	if !forDesktop {
-		return "", false
-	}
-	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
-		return "", false
-	}
-	if d := opencodestate.DesktopStateDir(); d != "" {
-		return d, true
-	}
-	return "", false
 }
 
 // controlPortOf returns the port the control-plane listener is bound to,
@@ -934,15 +864,15 @@ func injectSandboxDirs(argv []string, dirs []string) []string {
 }
 
 // serveSkillWorkdirs returns the project folders whose skills omac serve
-// checks at launch: the launch dir, --workdir, and the project worktrees
-// granted under --for-opencode-desktop. A project the sandbox can read but
-// the check skipped would keep tampered SKILL.md instructions visible.
-func serveSkillWorkdirs(launchDir, workdirFlag string, desktopWorktrees []string) []string {
+// checks at launch: the launch dir and --workdir. A project the sandbox can
+// read but the check skipped would keep tampered SKILL.md instructions
+// visible.
+func serveSkillWorkdirs(launchDir, workdirFlag string) []string {
 	out := []string{launchDir}
 	if abs, err := filepath.Abs(workdirFlag); workdirFlag != "" && err == nil {
 		out = append(out, abs)
 	}
-	return append(out, desktopWorktrees...)
+	return out
 }
 
 // injectSandboxDenies splices --deny flags for each harness-declared path the
@@ -1188,7 +1118,13 @@ type serveServer struct {
 	skipSecretPattern bool
 	verbose           bool
 	roots             []string // §5.4 Option B; empty = allow any directory
-	cacheEnv          map[string]string
+	// pinnedDir is the folder a --for-opencode-desktop serve is for. No
+	// other folder, not even a subfolder, can be activated, and a
+	// deactivate request for it is ignored: the OpenCode plugin sends one
+	// when the folder's last session is deleted, and the folder must stay
+	// served. Reload still restarts its skills. Empty in other modes.
+	pinnedDir string
+	cacheEnv  map[string]string
 
 	mu      sync.RWMutex
 	dirs    map[string]*dirState   // abs dir -> state
@@ -1463,6 +1399,18 @@ func (s *serveServer) reloadGlobals() error {
 
 // activate brings a directory online (idempotent) and returns its manifest.
 func (s *serveServer) activate(absDir string) (map[string]any, error) {
+	d, err := s.activateDir(absDir)
+	if err != nil {
+		return nil, err
+	}
+	return s.manifestFor(d), nil
+}
+
+// activateDir brings a directory online (idempotent) without building a
+// manifest, so the directory's one-time dir_token is still handed to the
+// first client that activates it. runServe pre-activates with it: had
+// pre-activation taken the token, the OpenCode plugin would never learn it.
+func (s *serveServer) activateDir(absDir string) (*dirState, error) {
 	// Per-dir coalescing (§5.2 step 1): concurrent activate calls for the
 	// same directory serialize here, so only the first does the work and
 	// the rest observe the finished state.
@@ -1478,12 +1426,15 @@ func (s *serveServer) activate(absDir string) (map[string]any, error) {
 		// this dir was first activated is mounted now — no manual reload or
 		// restart needed. Existing healthy skills are left untouched.
 		s.rediscover(existing)
-		return s.manifestFor(existing), nil
+		return existing, nil
 	}
 
 	// Validate it's a real directory.
 	if info, err := os.Stat(absDir); err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("not a directory: %s", absDir)
+	}
+	if s.pinnedDir != "" && absDir != s.pinnedDir {
+		return nil, fmt.Errorf("this omac serve serves only %s", s.pinnedDir)
 	}
 	// Enforce the pre-declared roots policy (§5.4 Option B).
 	if !s.dirAllowed(absDir) {
@@ -1561,7 +1512,7 @@ func (s *serveServer) activate(absDir string) (map[string]any, error) {
 	d.mu.Unlock()
 
 	s.refreshSingleDirAliases()
-	return s.manifestFor(d), nil
+	return d, nil
 }
 
 // rediscover re-scans an already-active directory and brings up workdir-local
@@ -1631,6 +1582,7 @@ func (s *serveServer) rediscover(d *dirState) {
 		d.mu.Lock()
 		d.Skills[sr.Mount] = sr
 		d.mu.Unlock()
+		s.aliasIfSoleDir(d, sr)
 	}
 
 	// Recompute aggregate state.
@@ -2023,43 +1975,64 @@ func (s *serveServer) installRoute(sr *skillRoute, port int) {
 // The aliases are pure facade routes that reuse the per-dir sidecar's
 // upstream port; they spawn nothing. Global skills are never aliased flat
 // (they already live under the stable /__global__/ namespace).
+//
+// s.mu is held (read) from the directory count to the last alias: activate
+// clears the aliases and inserts a second directory under s.mu (write), so
+// no alias can be added once a second directory is visible.
 func (s *serveServer) refreshSingleDirAliases() {
 	s.mu.RLock()
-	dirCount := len(s.dirs)
-	var only *dirState
-	for _, d := range s.dirs {
-		only = d
-	}
-	s.mu.RUnlock()
-
-	// Always clear any stale flat aliases first.
+	defer s.mu.RUnlock()
 	s.clearFlatAliases()
-
-	if dirCount != 1 || only == nil {
+	only := s.soleDirLocked()
+	if only == nil {
 		return
 	}
 	only.mu.Lock()
 	defer only.mu.Unlock()
 	for _, sr := range only.Skills {
-		if sr.State != facade.RouteReady {
-			continue
-		}
-		// Mirror the namespaced route as a flat one. We re-resolve the
-		// upstream by reading the namespaced route's port from the facade
-		// via a fresh AddRoute that copies the upstream; since we don't
-		// retain the port in skillRoute, look it up through the facade.
-		port := s.facade.UpstreamPort(sr.Namespace, sr.Mount)
-		if port == 0 {
-			continue
-		}
-		s.facade.AddRoute(sr.flatAliasRoute(port))
-		s.flatAliasMu.Lock()
-		if s.flatAliases == nil {
-			s.flatAliases = map[string]struct{}{}
-		}
-		s.flatAliases[sr.Mount] = struct{}{}
-		s.flatAliasMu.Unlock()
+		s.addFlatAliasLocked(sr)
 	}
+}
+
+// aliasIfSoleDir adds the flat alias for sr, a skill of d that just became
+// ready, while d is the only active directory. rediscover uses it so a skill
+// that becomes ready mid-session gets its alias without churning the others.
+func (s *serveServer) aliasIfSoleDir(d *dirState, sr *skillRoute) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.soleDirLocked() == d {
+		s.addFlatAliasLocked(sr)
+	}
+}
+
+// soleDirLocked returns the only active directory, or nil. Caller holds s.mu.
+func (s *serveServer) soleDirLocked() *dirState {
+	if len(s.dirs) != 1 {
+		return nil
+	}
+	for _, d := range s.dirs {
+		return d
+	}
+	return nil
+}
+
+// addFlatAliasLocked mirrors sr's namespaced route as a flat one when sr is
+// ready, reusing the upstream port the facade holds for it. Caller holds s.mu.
+func (s *serveServer) addFlatAliasLocked(sr *skillRoute) {
+	if sr.State != facade.RouteReady {
+		return
+	}
+	port := s.facade.UpstreamPort(sr.Namespace, sr.Mount)
+	if port == 0 {
+		return
+	}
+	s.facade.AddRoute(sr.flatAliasRoute(port))
+	s.flatAliasMu.Lock()
+	if s.flatAliases == nil {
+		s.flatAliases = map[string]struct{}{}
+	}
+	s.flatAliases[sr.Mount] = struct{}{}
+	s.flatAliasMu.Unlock()
 }
 
 func (s *serveServer) clearFlatAliases() {
@@ -2153,6 +2126,7 @@ func (s *serveServer) controlMux() *http.ServeMux {
 	mux.HandleFunc("/__omac__/deactivate", s.requireControlToken(s.handleDeactivate))
 	mux.HandleFunc("/__omac__/reload", s.requireControlToken(s.handleReload))
 	mux.HandleFunc("/__omac__/reload-global", s.requireControlToken(s.handleReloadGlobal))
+	mux.HandleFunc("/__omac__/session", s.requireControlToken(handleSessionReport))
 	mux.HandleFunc("/__omac__/dirs", s.handleDirs)
 	mux.HandleFunc("/__omac__/global", s.handleGlobal)
 	return mux
@@ -2226,9 +2200,25 @@ func (s *serveServer) handleDeactivate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if abs == s.pinnedDir {
+		s.aud().Emit(audit.ControlMutation("deactivate", abs, "kept: the folder this serve is for"))
+		writeJSON(w, http.StatusOK, map[string]string{"status": "kept", "dir": abs})
+		return
+	}
 	s.deactivate(abs)
 	s.aud().Emit(audit.ControlMutation("deactivate", abs, "ok"))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deactivated", "dir": abs})
+}
+
+// handleSessionReport accepts the session ID the OpenCode plugin reports
+// (POST /__omac__/session) and discards it: serve prints no resume hint, so
+// it has no use for it, but answering keeps the plugin from logging a 404.
+func handleSessionReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *serveServer) handleReload(w http.ResponseWriter, r *http.Request) {
