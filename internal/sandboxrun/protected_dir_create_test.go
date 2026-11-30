@@ -32,7 +32,7 @@ func TestCreateMissingProtectedDirs(t *testing.T) {
 				g.ProtectedPaths = []string{dir}
 			}
 
-			if warnings := createMissingProtectedDirs(g, []string{dir}); len(warnings) != 0 {
+			if warnings := createMissingProtectedDirs(g, []sandboxprofile.HiddenDir{{Path: dir, Risk: "The agent can then do X."}}); len(warnings) != 0 {
 				t.Fatalf("unexpected warnings: %v", warnings)
 			}
 
@@ -55,7 +55,7 @@ func TestCreateMissingProtectedDirsLeavesExistingFolderAlone(t *testing.T) {
 	}
 	g := &Grants{AllowPaths: []string{parent}, ProtectedPaths: []string{dir}}
 
-	if warnings := createMissingProtectedDirs(g, []string{dir}); len(warnings) != 0 {
+	if warnings := createMissingProtectedDirs(g, []sandboxprofile.HiddenDir{{Path: dir, Risk: "The agent can then do X."}}); len(warnings) != 0 {
 		t.Fatalf("unexpected warnings: %v", warnings)
 	}
 
@@ -76,10 +76,11 @@ func TestCreateMissingProtectedDirsWarnsWhenItCannotCreate(t *testing.T) {
 	dir := filepath.Join(parent, "helper")
 	g := &Grants{ReadPaths: []string{parent}, ProtectedPaths: []string{dir}}
 
-	warnings := createMissingProtectedDirs(g, []string{dir})
+	warnings := createMissingProtectedDirs(g, []sandboxprofile.HiddenDir{{Path: dir, Risk: "The agent can then do X."}})
 
-	if len(warnings) != 1 || !strings.Contains(warnings[0], dir) || !strings.Contains(warnings[0], "not hidden") {
-		t.Errorf("warnings = %q, want one that names %s and says it is not hidden", warnings, dir)
+	want := "could not create " + dir + " (permission denied), so omac cannot block it. The agent can then do X. To avoid this, remove the grant that covers it from your profile."
+	if len(warnings) != 1 || warnings[0] != want {
+		t.Errorf("warnings = %q\nwant one: %q", warnings, want)
 	}
 }
 
@@ -104,7 +105,7 @@ func TestBwrapMasksProtectedDirCreatedAtLaunch(t *testing.T) {
 		t.Fatal("a missing protected folder is masked; this test no longer shows the gap it guards")
 	}
 
-	createMissingProtectedDirs(g, []string{dir})
+	createMissingProtectedDirs(g, []sandboxprofile.HiddenDir{{Path: dir, Risk: "The agent can then do X."}})
 	after, err := BuildBwrapArgv(g, []string{"x"})
 	if err != nil {
 		t.Fatal(err)

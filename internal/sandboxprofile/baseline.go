@@ -31,7 +31,15 @@ type Baseline struct {
 	// omac does not create paths just to block them; an entry here is the
 	// exception for a folder where another program later places something
 	// that gives code execution outside the sandbox.
-	CreatedToHide []string
+	CreatedToHide []HiddenDir
+}
+
+// HiddenDir is a protected folder that omac creates so that it can be hidden.
+type HiddenDir struct {
+	Path string
+	// Risk ends the warning that omac prints when it cannot create the
+	// folder: what a session gains if the folder appears later.
+	Risk string
 }
 
 // PlatformBaseline returns the baseline for the current GOOS.
@@ -210,7 +218,10 @@ func linuxBaseline() Baseline {
 		WorkdirProtected: workdirProtectedCommon(),
 		// A helper of an OpenCode outside the sandbox appears here when that
 		// OpenCode starts, which can be after the session did.
-		CreatedToHide: []string{SharedOpenCodePTYDir()},
+		CreatedToHide: []HiddenDir{{
+			Path: SharedOpenCodePTYDir(),
+			Risk: "An OpenCode outside the sandbox keeps its shell helper there; if one starts while this session runs, the agent can use it to run commands outside the sandbox.",
+		}},
 	}
 }
 

@@ -17,12 +17,15 @@ func TestSharedOpenCodePTYDirIsProtected(t *testing.T) {
 
 func TestCreatedToHideIsLinuxOnlyAndAlwaysProtected(t *testing.T) {
 	linux := linuxBaseline()
-	if !slices.Contains(linux.CreatedToHide, SharedOpenCodePTYDir()) {
+	if !slices.ContainsFunc(linux.CreatedToHide, func(d HiddenDir) bool { return d.Path == SharedOpenCodePTYDir() }) {
 		t.Errorf("Linux does not create %s in order to hide it", SharedOpenCodePTYDir())
 	}
 	for _, dir := range linux.CreatedToHide {
-		if !slices.Contains(linux.ProtectedPaths, dir) {
-			t.Errorf("%s is created to be hidden but is not a protected path", dir)
+		if !slices.Contains(linux.ProtectedPaths, dir.Path) {
+			t.Errorf("%s is created to be hidden but is not a protected path", dir.Path)
+		}
+		if dir.Risk == "" {
+			t.Errorf("%s has no risk text for the warning", dir.Path)
 		}
 	}
 	// macOS blocks by path rule, which holds for a path that does not exist.
