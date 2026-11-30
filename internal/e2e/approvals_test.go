@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // The approvals E2E tests drive the compiled omac binary: `omac register`
@@ -103,11 +105,7 @@ func newApprovalsEnv(t *testing.T) *approvalsEnv {
 	}
 	e := &approvalsEnv{t: t, omacBin: buildOmac(t), home: lingeringDir(t), fakeBin: t.TempDir(), dialog: t.TempDir(), records: t.TempDir()}
 	e.auditLog = filepath.Join(t.TempDir(), "audit.jsonl")
-	e.sidecar = filepath.Join(t.TempDir(), "approvals-sidecar")
-	build := exec.Command("go", "build", "-o", e.sidecar, "./testdata/approvals-sidecar")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build sidecar: %v\n%s", err, out)
-	}
+	e.sidecar = testbuild.Binary(t, testbuild.Build{Package: "./testdata/approvals-sidecar", Name: "approvals-sidecar"})
 	for name, body := range map[string]string{"zenity": fakeZenity, "notify-send": fakeNotifySend} {
 		if err := os.WriteFile(filepath.Join(e.fakeBin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)

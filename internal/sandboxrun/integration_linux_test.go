@@ -18,6 +18,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // skipOrFailCI skips locally but fails in CI (GITHUB_ACTIONS=true), so a
@@ -433,12 +434,7 @@ func TestIntegrationStage2LandlockPorts(t *testing.T) {
 
 	// Build the omac binary: stage2 must be a real `omac sandbox stage2`
 	// invocation (the test binary cannot stand in for it).
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", omac, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
+	omac := testbuild.Omac(t)
 
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
@@ -510,12 +506,7 @@ func TestIntegrationStage2LandlockPortRange(t *testing.T) {
 
 	// Build the omac binary: stage2 must be a real `omac sandbox stage2`
 	// invocation (the test binary cannot stand in for it).
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", omac, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
+	omac := testbuild.Omac(t)
 
 	wd := t.TempDir()
 	p, err := sandboxprofile.Parse([]byte(fmt.Sprintf(

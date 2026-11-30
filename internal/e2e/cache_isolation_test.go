@@ -34,6 +34,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
@@ -1000,13 +1001,7 @@ func main() {
 	if err := os.WriteFile(filepath.Join(helperDir, "main.go"), []byte(helperSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	helperPath := filepath.Join(helperDir, "hold-lock")
-	buildCmd := exec.Command("go", "build", "-buildvcs=false", "-o", helperPath, ".")
-	buildCmd.Dir = helperDir
-	buildCmd.Env = os.Environ()
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("build hold-lock helper: %v\n%s", err, out)
-	}
+	helperPath := testbuild.Binary(t, testbuild.Build{Package: ".", Name: "hold-lock", Dir: helperDir})
 
 	// Start the helper with HOME=home so it computes the same cache root.
 	holdReader, holdWriter, err := os.Pipe()

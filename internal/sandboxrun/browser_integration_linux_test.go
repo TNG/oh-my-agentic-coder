@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // findChromiumForTest locates a Chromium/Chrome binary for hermetic sandbox
@@ -94,12 +95,7 @@ func TestIntegrationBrowserHeadlessLocalPage(t *testing.T) {
 	url := fmt.Sprintf("http://127.0.0.1:%d/", port)
 
 	// Build omac with the real host env before any HOME override.
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", omac, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
+	omac := testbuild.Omac(t)
 
 	wd := t.TempDir()
 	userData := filepath.Join(wd, "chrome-profile")

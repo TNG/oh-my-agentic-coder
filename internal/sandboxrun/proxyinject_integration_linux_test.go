@@ -19,6 +19,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // These integration tests prove that a *real tool* run inside a filtered
@@ -139,13 +140,7 @@ func startHermeticProxy(t *testing.T) (*netproxy.Server, *proxyDecisions) {
 // `omac sandbox stage2` invocation (the test binary cannot stand in).
 func buildOmacBinary(t *testing.T) string {
 	t.Helper()
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", omac, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
-	return omac
+	return testbuild.Omac(t)
 }
 
 // ambientPoison is prepended to the child's inherited environment so the

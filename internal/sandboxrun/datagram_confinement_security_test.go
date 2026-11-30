@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 	"golang.org/x/sys/unix"
 )
 
@@ -95,13 +96,7 @@ func firstNonLoopbackIPv4(t *testing.T) string {
 // stand in for it.
 func buildOmac(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", bin, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
-	return bin
+	return testbuild.Omac(t)
 }
 
 // TestSecurityDatagramEgressConfined asserts that filtered mode stops a
