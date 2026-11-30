@@ -1,0 +1,25 @@
+# test-binary-builds
+
+## ADDED Requirements
+
+### Requirement: Tests build helper binaries without VCS stamping
+Every test in this repository that compiles a Go binary SHALL do so through `internal/testbuild`, which SHALL pass `-buildvcs=false` to `go build`. A test build SHALL succeed whether or not `git` works in the checkout, so that test results do not depend on how or where the repository was checked out or which user runs the tests.
+
+#### Scenario: git fails in the checkout
+- **WHEN** a test builds `omac` through `testbuild.Omac` and the first `git` on `PATH` exits with status 128
+- **THEN** the build succeeds
+
+#### Scenario: Approvals tests on WSL2
+- **WHEN** "E2E: full" runs the `TestE2EApprovals*` tests on a WSL2 leg
+- **THEN** none of them fails with `error obtaining VCS status`
+
+### Requirement: Guard against direct go build calls in tests
+A test in `internal/testbuild` SHALL read every Go file in the repository as text, regardless of build tags, and SHALL fail if a non-comment line outside `internal/testbuild` calls `exec.Command` or `exec.CommandContext` with the literal program `go` followed by the literal subcommand `build` or `install`. The failure SHALL name each offending `file:line` and the helper to use instead. The guard SHALL run in the default `go test ./...`, without extra build tags.
+
+#### Scenario: New direct build call
+- **WHEN** a pull request adds `exec.Command("go", "build", "-o", bin, "./cmd/omac")` to a file tagged `//go:build linux`
+- **THEN** `go test ./...` fails on macOS and on Linux, and the message names that file and line
+
+#### Scenario: Guard cannot pass silently
+- **WHEN** the guard's matcher runs on a source snippet that contains a direct `go build` call
+- **THEN** it reports exactly one hit
