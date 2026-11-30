@@ -403,7 +403,7 @@ func TestDesktopServeSkipsOtherServer(t *testing.T) {
 			if data := readFile(t, file); data != "{}" {
 				t.Errorf("listed another server: %s", data)
 			}
-			if !strings.Contains(stderr.String(), "is not the OpenCode server omac started") {
+			if !strings.Contains(stderr.String(), "another program answers on") {
 				t.Errorf("stderr = %s", stderr.String())
 			}
 		})

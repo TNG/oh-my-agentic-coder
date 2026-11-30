@@ -188,20 +188,25 @@ func setsFlag(argv []string, flag string) bool {
 // reserveGivenPort checks and binds a port the user passed to the server.
 func (d *desktopServe) reserveGivenPort(port int, foreign map[string]bool) error {
 	if foreign[desktopServerURL(port)] {
-		return fmt.Errorf("OpenCode Desktop already lists a server at %s that omac did not add; pass another --port", desktopServerURL(port))
+		return fmt.Errorf("OpenCode Desktop already lists a server at %s that omac did not add; %s", desktopServerURL(port), anotherPortHint(port))
 	}
 	if reason, ok := d.host[port]; ok {
-		return fmt.Errorf("port %d %s; pass another --port", port, reason)
+		return fmt.Errorf("port %d %s; %s", port, reason, anotherPortHint(port))
 	}
 	if portAnswers(port) {
-		return fmt.Errorf("port %d is already in use; pass another --port", port)
+		return fmt.Errorf("port %d is already in use; %s", port, anotherPortHint(port))
 	}
 	hold, err := net.Listen("tcp", loopbackAddr(port))
 	if err != nil {
-		return fmt.Errorf("cannot use port %d (%v); pass another --port", port, err)
+		return fmt.Errorf("cannot use port %d (%v); %s", port, err, anotherPortHint(port))
 	}
 	d.port, d.hold = port, hold
 	return nil
+}
+
+// anotherPortHint tells how to pass the server a port other than port.
+func anotherPortHint(port int) string {
+	return fmt.Sprintf(`pick another port after "--", e.g. omac serve --for-opencode-desktop -- --port %d`, port+1)
 }
 
 // pickDesktopServePort binds the first port in the desktop range that is
@@ -218,7 +223,8 @@ func pickDesktopServePort(foreign map[string]bool, host map[int]string) (int, ne
 			return port, hold, nil
 		}
 	}
-	return 0, nil, fmt.Errorf("no free port for the OpenCode server between %d and %d", desktopServePortFirst, desktopServePortLast)
+	return 0, nil, fmt.Errorf(`no free port for the OpenCode server between %d and %d; stop an omac serve you no longer need, or pick a port outside that range after "--", e.g. omac serve --for-opencode-desktop -- --port %d`,
+		desktopServePortFirst, desktopServePortLast, desktopServePortLast+5)
 }
 
 func desktopServerURL(port int) string {
@@ -262,7 +268,7 @@ func (d *desktopServe) start() {
 		id, err := d.waitForProject(ctx)
 		switch {
 		case errors.Is(err, errNotOurServer):
-			fmt.Fprintf(d.stderr, "omac serve: the server at %s is not the OpenCode server omac started (it does not enforce omac's password); not listing it in OpenCode Desktop\n", d.server.URL)
+			fmt.Fprintf(d.stderr, "omac serve: another program answers on %s, so omac's OpenCode server probably could not start there. Nothing was added to OpenCode Desktop. Stop that program, or %s\n", d.server.URL, anotherPortHint(d.port))
 			return
 		case err != nil:
 			return
@@ -279,7 +285,7 @@ func (d *desktopServe) register() {
 	}
 	if len(written) == 0 {
 		if err == nil {
-			fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve\n", d.server.URL)
+			fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)
 		}
 		return
 	}
