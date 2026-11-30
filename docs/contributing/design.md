@@ -8,7 +8,9 @@ description: The WHY behind omac's architecture
 Larger decisions with the options that were considered are recorded as ADRs (architecture decision records):
 
 - [ADR 0001: Optional consent per sidecar route](../adr/0001-optional-route-consent.md)
-- [ADR 0002: External execution through skill sidecars](../adr/0002-external-execution-through-skill-sidecars.md)
+- [ADR 0002: VM-based execution is kept as a sidecar feature, outside omac's core](../adr/0002-vm-execution-outside-core.md)
+
+An ADR records one decision, and its title names that decision. Give each option the reason it was rejected, and make the record readable on its own: a future reader should not need the linked pull request or issue to know what was decided and why.
 
 ### OS sandbox primitives, not a custom layer
 
