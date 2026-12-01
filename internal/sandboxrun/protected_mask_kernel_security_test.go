@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // TestSecurityProtectedPathMaskedUnderRootGrantAtKernelLevel is the
@@ -18,7 +20,7 @@ import (
 func TestSecurityProtectedPathMaskedUnderRootGrantAtKernelLevel(t *testing.T) {
 	requireWorkingBwrap(t)
 
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	home := t.TempDir()
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {

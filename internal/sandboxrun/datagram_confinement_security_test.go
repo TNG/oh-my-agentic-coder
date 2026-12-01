@@ -91,14 +91,6 @@ func firstNonLoopbackIPv4(t *testing.T) string {
 	return ""
 }
 
-// buildOmac compiles the real binary, which stage 2 must be: applying the
-// Landlock rules is the omac binary's own job and the test binary cannot
-// stand in for it.
-func buildOmac(t *testing.T) string {
-	t.Helper()
-	return testbuild.Omac(t)
-}
-
 // TestSecurityDatagramEgressConfined asserts that filtered mode stops a
 // datagram leaving the sandbox, as it stops a TCP connection.
 func TestSecurityDatagramEgressConfined(t *testing.T) {
@@ -126,7 +118,7 @@ func TestSecurityDatagramEgressConfined(t *testing.T) {
 	defer tcpLn.Close()
 	tcpPort := tcpLn.Addr().(*net.TCPAddr).Port
 
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
@@ -202,7 +194,7 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	if err != nil {
 		t.Fatalf("locate test binary: %v", err)
 	}
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},

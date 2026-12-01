@@ -136,13 +136,6 @@ func startHermeticProxy(t *testing.T) (*netproxy.Server, *proxyDecisions) {
 	return srv, dec
 }
 
-// buildOmacBinary compiles the real omac binary; stage2 must be a genuine
-// `omac sandbox stage2` invocation (the test binary cannot stand in).
-func buildOmacBinary(t *testing.T) string {
-	t.Helper()
-	return testbuild.Omac(t)
-}
-
 // ambientPoison is prepended to the child's inherited environment so the
 // tests exercise omac's real env layering rather than assuming it. Each entry
 // would break routing if it survived: JAVA_TOOL_OPTIONS is on the
@@ -259,7 +252,7 @@ func TestIntegrationCurlThroughOmacProxy(t *testing.T) {
 	defer upstream.Close()
 	port := upstreamPort(t, upstream.URL)
 
-	omac := buildOmacBinary(t)
+	omac := testbuild.Omac(t)
 	proxy, dec := startHermeticProxy(t)
 	env := injectedEnv(t, proxy)
 
@@ -313,7 +306,7 @@ func TestIntegrationNodeFetchThroughOmacProxy(t *testing.T) {
 	defer upstream.Close()
 	port := upstreamPort(t, upstream.URL)
 
-	omac := buildOmacBinary(t)
+	omac := testbuild.Omac(t)
 	proxy, dec := startHermeticProxy(t)
 
 	// Inject the real node family, so the var under test is the one the
@@ -444,7 +437,7 @@ func TestIntegrationJVMThroughOmacProxy(t *testing.T) {
 	defer upstream.Close()
 	port := upstreamPort(t, upstream.URL)
 
-	omac := buildOmacBinary(t)
+	omac := testbuild.Omac(t)
 	proxy, dec := startHermeticProxy(t)
 	env := injectedEnv(t, proxy, sandboxprofile.ProxyInjectJVM)
 
