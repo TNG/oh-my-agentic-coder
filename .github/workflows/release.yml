@@ -176,10 +176,12 @@ jobs:
           SKAINET_TOKEN: ${{ secrets.TRUSTEDTOKENS_TOKEN }}
           SKAINET_INTERNAL: https://api.trustedtokens.eu/v1
           # Read by scripts/probe-model.sh below. The summarizer keeps its own
-          # default instead of the opencode E2E pin: switching that pin to
-          # DeepSeek-V4.1-Flash emptied the v0.14.0 and v0.15.0 summaries (#551),
-          # while GLM-5.3 wrote the v0.13.1 one.
+          # model and fallback instead of the opencode E2E pin and chain: with
+          # that pin on DeepSeek-V4.1-Flash, the v0.14.0 and v0.15.0 summaries
+          # came back empty (#551). "auto" lets the gateway pick a model when
+          # GLM-5.3 is not served.
           E2E_MODEL: ${{ github.event.inputs.model || 'zai-org/GLM-5.3' }}
+          E2E_MODEL_FALLBACK: auto
         run: |
           if [ -z "$SLACK_WEBHOOK_URL" ]; then
             echo "SLACK_RELEASE_WEBHOOK not set — skipping Slack notification"
@@ -257,8 +259,10 @@ jobs:
                 -H 'X-Separate-Reasoning: 1' -H 'X-User-Agent: omac-ci' \
                 --data "$req" || true)
               llm_json=$(printf '%s' "$resp" | jq -r '.choices[0].message.content // empty' 2>/dev/null || true)
+              answered_by=$(printf '%s' "$resp" | jq -r '.model // empty' 2>/dev/null || true)
+              model=${answered_by:-$model}
               if [ -n "$llm_json" ]; then
-                echo "LLM thread summary received"
+                echo "LLM thread summary received from $model"
               else
                 echo "::warning::LLM returned no content — falling back to commit bullets (resp head: $(printf '%s' "$resp" | head -c 200))"
               fi
@@ -357,16 +361,24 @@ jobs:
               raw = os.environ.get("LLM", "").strip()
               if not raw:
                   return None
+
+              def unusable(reason):
+                  # stdout is the Slack payload, so the annotation goes to stderr.
+                  head = re.sub(r"\s+", " ", raw)[:200]
+                  print(f"::warning::LLM reply unusable ({reason}) — falling back to commit bullets (head: {head})",
+                        file=sys.stderr)
+                  return None
+
               raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
               m = re.search(r"\{.*\}", raw, re.S)   # tolerate code fences / prose
               if not m:
-                  return None
+                  return unusable("no JSON object")
               try:
                   d = json.loads(m.group(0))
-              except Exception:
-                  return None
+              except Exception as e:
+                  return unusable(f"invalid JSON: {e}")
               if not isinstance(d, dict):
-                  return None
+                  return unusable("JSON is not an object")
               return {
                   "features": cap_bullets(d.get("features") or []) or "(none)",
                   "fixes":    cap_bullets(d.get("fixes") or []) or "(none)",

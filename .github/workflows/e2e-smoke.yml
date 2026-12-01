@@ -1074,10 +1074,12 @@ jobs:
           ctx=$(head -c 6000 failure-context.txt)
           sys="You are a CI assistant for the omac project. In at most 3 short sentences, state exactly what went wrong in these harness compatibility logs: name the harness, OS, and the specific flag or error message when present. Use the failing stage(s) stated in each '=== ... ===' header verbatim — do NOT infer or rename the stage. Output only the summary: no preamble, no fixes, and no chain-of-thought or <think> tags."
           payload=$(jq -n --arg m "$model" --arg s "$sys" --arg u "$ctx" \
-            '{model:$m,temperature:0.2,max_tokens:220,messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
-          # X-Separate-Reasoning routes GLM's reasoning to a separate field so it
-          # stays out of message.content (same header the codex/pi configs use).
-          resp=$(curl -sS --max-time 60 "$SKAINET_INTERNAL/chat/completions" \
+            '{model:$m,temperature:0.2,max_tokens:4000,messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
+          # X-Separate-Reasoning routes the model's reasoning to a separate field
+          # so it stays out of message.content (same header the codex/pi configs
+          # use). The reasoning still counts toward max_tokens, so the budget is
+          # far above the 3-sentence answer (#551).
+          resp=$(curl -sS --max-time 120 "$SKAINET_INTERNAL/chat/completions" \
             -H "Authorization: Bearer $SKAINET_TOKEN" -H 'Content-Type: application/json' \
             -H 'X-Separate-Reasoning: 1' -H 'X-User-Agent: omac-ci' \
             --data "$payload" || true)
@@ -1092,7 +1094,7 @@ jobs:
             echo "model=$model" >> "$GITHUB_OUTPUT"
             echo "AI summary (model: $model):"; cat failure-summary.txt
           else
-            echo "no summary returned (resp head: $(printf '%s' "$resp" | head -c 300))"
+            echo "::warning::no AI failure summary returned (resp head: $(printf '%s' "$resp" | head -c 300))"
           fi
 
       - name: Update the tracking-issue dashboard
