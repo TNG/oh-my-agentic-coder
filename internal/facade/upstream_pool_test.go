@@ -221,6 +221,11 @@ func newBusySidecar(t *testing.T) *busySidecar {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	})
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		if !headerHasToken(r.Header.Get("Connection"), "upgrade") ||
+			!strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			http.Error(w, "missing websocket handshake headers", http.StatusBadRequest)
+			return
+		}
 		c, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			return

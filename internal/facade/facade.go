@@ -1201,6 +1201,11 @@ func (f *Facade) proxyUpgrade(w http.ResponseWriter, r *http.Request, route *Rou
 	for _, h := range hopByHopHeaders {
 		clone.Header.Del(h)
 	}
+	// Connection and Upgrade are hop-by-hop for ordinary proxies, but on
+	// this path they *are* the handshake (RFC 9110 §7.8 / RFC 6455 §4.1).
+	// Strip other hop-by-hop tokens, then restore exactly these two.
+	clone.Header.Set("Connection", "Upgrade")
+	clone.Header.Set("Upgrade", r.Header.Get("Upgrade"))
 	clone.Header.Set("X-Forwarded-Prefix", "/"+route.key())
 	if err := clone.Write(upConn); err != nil {
 		if capped != nil && capped.exceeded {
@@ -1257,7 +1262,8 @@ func (f *Facade) proxyUpgrade(w http.ResponseWriter, r *http.Request, route *Rou
 	}
 	defer f.untrackUpgrade(route, tracked)
 
-	// Forward the 101 response (stripped of hop-by-hop headers) to the client.
+	// Forward the 101 response. Strip hop-by-hop headers, then restore
+	// Connection/Upgrade so strict clients accept the handshake.
 	respOut := &strings.Builder{}
 	respOut.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
 	for k, vs := range upResp.Header {
@@ -1275,6 +1281,12 @@ func (f *Facade) proxyUpgrade(w http.ResponseWriter, r *http.Request, route *Rou
 			respOut.WriteString(k + ": " + v + "\r\n")
 		}
 	}
+	respOut.WriteString("Connection: Upgrade\r\n")
+	upgrade := upResp.Header.Get("Upgrade")
+	if upgrade == "" {
+		upgrade = r.Header.Get("Upgrade")
+	}
+	respOut.WriteString("Upgrade: " + upgrade + "\r\n")
 	respOut.WriteString("\r\n")
 	if _, err := io.WriteString(clientConn, respOut.String()); err != nil {
 		return

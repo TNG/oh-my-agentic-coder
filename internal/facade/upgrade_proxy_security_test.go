@@ -1,11 +1,13 @@
 package facade
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
 	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
+	"golang.org/x/net/websocket"
 )
 
 // The Upgrade path.
@@ -44,8 +47,10 @@ type fakeSidecar struct {
 	received bytes.Buffer
 }
 
-// startSidecar listens on loopback. reply is written to each accepted
-// connection before reading begins; empty means answer nothing at all.
+// startSidecar listens on loopback, reads each HTTP request, then writes
+// reply. When reply is a 101 Switching Protocols response it answers 101
+// only if the request carries Upgrade: websocket and a Connection token of
+// upgrade; otherwise it answers 400. Empty reply means answer nothing.
 // startSidecar probes loopback with the skip variant because non-security
 // tests use it too. A TestSecurity* caller must call sectest first, so a
 // missing capability fails instead of skipping.
@@ -67,13 +72,34 @@ func startSidecar(t *testing.T, reply string) *fakeSidecar {
 			}
 			go func(c net.Conn) {
 				defer c.Close()
-				if s.reply != "" {
-					_, _ = io.WriteString(c, s.reply)
-				}
 				_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+				br := bufio.NewReader(c)
+				req, err := http.ReadRequest(br)
+				if err != nil {
+					return
+				}
+				body, _ := io.ReadAll(req.Body)
+				_ = req.Body.Close()
+				req.Body = io.NopCloser(bytes.NewReader(body))
+				var dump bytes.Buffer
+				_ = req.Write(&dump)
+				s.mu.Lock()
+				s.received.Write(dump.Bytes())
+				s.mu.Unlock()
+
+				out := s.reply
+				if out != "" && strings.HasPrefix(out, "HTTP/1.1 101") {
+					if !headerHasToken(req.Header.Get("Connection"), "upgrade") ||
+						!strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
+						out = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+					}
+				}
+				if out != "" {
+					_, _ = io.WriteString(c, out)
+				}
 				buf := make([]byte, 4096)
 				for {
-					n, err := c.Read(buf)
+					n, err := br.Read(buf)
 					if n > 0 {
 						s.mu.Lock()
 						s.received.Write(buf[:n])
@@ -233,5 +259,102 @@ func TestSecurityUpgradeProxyRequiresSwitchingProtocols(t *testing.T) {
 
 	if strings.Contains(s.saw(), probe) {
 		t.Errorf("raw bytes %q reached the sidecar although it never answered 101: the facade is an on-demand TCP tunnel to a port the sandbox is not allowed to reach", probe)
+	}
+}
+
+// TestUpgradeForwardsHandshakeHeaders asserts that proxyUpgrade restores
+// Connection and Upgrade on the request it writes to the sidecar after
+// stripping hop-by-hop headers. Without them a real WebSocket server
+// rejects the handshake.
+func TestUpgradeForwardsHandshakeHeaders(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
+
+	s := startSidecar(t, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+	port := startFacade(t, s, 0)
+	c := dialFacade(t, port, "GET /skill/live/7 HTTP/1.1\r\n"+
+		"Host: facade\r\n"+
+		"Connection: keep-alive, Upgrade\r\n"+
+		"Upgrade: websocket\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"+
+		"Sec-WebSocket-Version: 13\r\n"+
+		"\r\n")
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatalf("read facade response: %v", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status %d, want 101 (%s); sidecar saw:\n%s", resp.StatusCode, bytes.TrimSpace(body), s.saw())
+	}
+	if !headerHasToken(resp.Header.Get("Connection"), "upgrade") {
+		t.Errorf("facade 101 missing Connection: Upgrade; got %q", resp.Header.Get("Connection"))
+	}
+	if !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") {
+		t.Errorf("facade 101 missing Upgrade: websocket; got %q", resp.Header.Get("Upgrade"))
+	}
+
+	saw := s.saw()
+	if !strings.Contains(strings.ToLower(saw), "upgrade: websocket") {
+		t.Errorf("sidecar request missing Upgrade: websocket:\n%s", saw)
+	}
+	if !strings.Contains(strings.ToLower(saw), "connection: upgrade") {
+		t.Errorf("sidecar request missing Connection: Upgrade:\n%s", saw)
+	}
+	if strings.Contains(strings.ToLower(saw), "keep-alive") {
+		t.Errorf("sidecar request still carries keep-alive (other hop-by-hop tokens should stay stripped):\n%s", saw)
+	}
+}
+
+// TestWebSocketEchoThroughFacade drives a real golang.org/x/net/websocket
+// server behind the facade: handshake plus one echoed text frame.
+func TestWebSocketEchoThroughFacade(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	mux := http.NewServeMux()
+	mux.Handle("/echo", websocket.Handler(func(ws *websocket.Conn) {
+		var msg string
+		if err := websocket.Message.Receive(ws, &msg); err != nil {
+			return
+		}
+		_ = websocket.Message.Send(ws, msg)
+	}))
+	srv := &http.Server{Handler: mux}
+	t.Cleanup(func() { _ = srv.Close() })
+	go func() { _ = srv.Serve(ln) }()
+
+	f := New("", "127.0.0.1:0", []Route{{
+		Mount:        "skill",
+		UpstreamPort: ln.Addr().(*net.TCPAddr).Port,
+		State:        RouteReady,
+	}}, 0, time.Minute, "", "test")
+	if err := f.Start(context.Background()); err != nil {
+		t.Fatalf("facade start: %v", err)
+	}
+	t.Cleanup(func() { f.Close() })
+
+	origin := "http://127.0.0.1"
+	url := fmt.Sprintf("ws://127.0.0.1:%d/skill/echo", f.TCPPort())
+	ws, err := websocket.Dial(url, "", origin)
+	if err != nil {
+		t.Fatalf("websocket dial through facade: %v", err)
+	}
+	t.Cleanup(func() { _ = ws.Close() })
+
+	const payload = "omac-ws-echo"
+	if err := websocket.Message.Send(ws, payload); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	var got string
+	if err := websocket.Message.Receive(ws, &got); err != nil {
+		t.Fatalf("receive: %v", err)
+	}
+	if got != payload {
+		t.Errorf("echoed %q, want %q", got, payload)
 	}
 }
