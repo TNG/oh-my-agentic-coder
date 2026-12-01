@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Guard the release workflow's Slack notification policy."""
+"""Guard the release workflow: Slack notification policy, LLM summary request, tag pinning."""
 
+import json
 import os
 import re
 import subprocess
@@ -155,9 +156,94 @@ def main() -> int:
 
     print("release notify condition skips prerelease tag pushes")
 
+    check_summary_request(notify)
+    print("release summary has its own model, room for reasoning, and warns on fallback")
+
     check_release_tags(goreleaser)
     print("release tag pinning picks the pushed tag and the previous final tag")
     return 0
+
+
+MIN_SUMMARY_MAX_TOKENS = 8000
+
+
+def check_summary_request(notify: str) -> None:
+    """Guard the LLM release summary against the failures in #551."""
+    budget = re.search(r"^\s*summary_max_tokens=(\d+)\s*$", notify, re.M)
+    if not budget:
+        raise SystemExit("release notify job must set summary_max_tokens=<n>")
+    if int(budget.group(1)) < MIN_SUMMARY_MAX_TOKENS:
+        raise SystemExit(
+            f"summary_max_tokens={budget.group(1)} leaves a reasoning model no room "
+            f"to answer; use at least {MIN_SUMMARY_MAX_TOKENS}"
+        )
+    for wiring in ('--argjson max_tokens "$summary_max_tokens"', "max_tokens:$max_tokens"):
+        if wiring not in notify:
+            raise SystemExit(
+                f"release summary request must contain {wiring!r}, "
+                "so summary_max_tokens is the budget that is sent"
+            )
+    literal = re.search(r"""max_(?:completion_)?tokens["']?\s*:\s*\d+""", notify)
+    if literal:
+        raise SystemExit(
+            f"release summary request hard-codes {literal.group(0)}; "
+            "pass $summary_max_tokens instead"
+        )
+    if not re.search(
+        r"^\s*E2E_MODEL:\s*\$\{\{\s*github\.event\.inputs\.model\s*\|\|\s*'[^']+'\s*\}\}\s*$",
+        notify,
+        re.M,
+    ):
+        raise SystemExit(
+            "release notify job must give E2E_MODEL its own default model, "
+            "so an E2E model pin change cannot silently change the release summary"
+        )
+    if not re.search(r"^\s*E2E_MODEL_FALLBACK:\s*auto\s*$", notify, re.M):
+        raise SystemExit(
+            "release notify job must set E2E_MODEL_FALLBACK to auto, "
+            "so the E2E fallback chain cannot take over the release summary"
+        )
+    if "model=${answered_by:-$model}" not in notify:
+        raise SystemExit(
+            "release summary must credit the model that answered, "
+            "so a fallback to auto shows which model wrote the summary"
+        )
+    if "::warning::LLM returned no content" not in notify:
+        raise SystemExit(
+            "release summary fallback on an empty reply must emit a ::warning:: annotation"
+        )
+    check_unusable_reply_warns(notify)
+
+
+def check_unusable_reply_warns(notify: str) -> None:
+    payload_script = re.search(r"<<'PY'\n(.*?)\n\s*PY\n", notify, re.S)
+    if not payload_script:
+        raise SystemExit("release notify job has no Slack payload script")
+    result = subprocess.run(
+        [sys.executable, "-", ":tada:", "v1.2.3", "minor", "https://example.invalid/v1.2.3"],
+        input=textwrap.dedent(payload_script.group(1)),
+        env={**os.environ, "BODY": "", "LLM": "Here are the highlights.", "MODEL": "m"},
+        capture_output=True,
+        text=True,
+    )
+    try:
+        payload = json.loads(result.stdout)
+    except ValueError:
+        payload = None
+    if result.returncode != 0 or not isinstance(payload, dict):
+        raise SystemExit(
+            "release Slack payload must stay valid JSON on an unparsable LLM reply; "
+            f"got stdout {result.stdout!r}, stderr {result.stderr!r}"
+        )
+    if not result.stderr.startswith("::warning::"):
+        raise SystemExit(
+            "release summary fallback on an unparsable reply must emit a "
+            f"::warning:: annotation on stderr; got {result.stderr!r}"
+        )
+    if "Summarized by" in payload.get("footer", ""):
+        raise SystemExit(
+            "release Slack footer must not credit a model when the LLM reply was unusable"
+        )
 
 
 def git(repo: Path, *args: str) -> str:

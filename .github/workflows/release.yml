@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       model:
-        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Leave empty for the opencode pin in internal/e2e/versions.go. Whatever is resolved still goes through the gateway probe, so the -TEE variant flip and the fallback chain apply"
+        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Defaults to 'zai-org/GLM-5.3' with a fallback to 'auto'."
         type: string
         default: ''
 
@@ -175,9 +175,11 @@ jobs:
           # into user-facing highlights. Absent -> deterministic commit bullets.
           SKAINET_TOKEN: ${{ secrets.TRUSTEDTOKENS_TOKEN }}
           SKAINET_INTERNAL: https://api.trustedtokens.eu/v1
-          # Read by scripts/probe-model.sh below. Empty on a tag push (the
-          # normal path), so a real release starts from the committed pin.
-          E2E_MODEL: ${{ github.event.inputs.model }}
+          # Read by scripts/probe-model.sh below. The summarizer has its own
+          # model and fallback, independent of the opencode E2E pin and chain.
+          # "auto" lets the gateway pick a model when GLM-5.3 is not served.
+          E2E_MODEL: ${{ github.event.inputs.model || 'zai-org/GLM-5.3' }}
+          E2E_MODEL_FALLBACK: auto
         run: |
           if [ -z "$SLACK_WEBHOOK_URL" ]; then
             echo "SLACK_RELEASE_WEBHOOK not set — skipping Slack notification"
@@ -231,17 +233,21 @@ jobs:
             if [ -n "$commits" ]; then
               # probe-model.sh, not resolve-model.sh: the gateway serves one
               # name variant at a time and flips without notice (#184), so the
-              # committed pin alone would 422 and silently drop the release
+              # default name alone would 422 and silently drop the release
               # notes back to raw commit bullets. The probe flips the -TEE
-              # suffix and falls back a family if it must.
+              # suffix and falls back to "auto" if it must.
               # `|| true` because a release must never fail on its optional
               # summarizer: an empty model leaves llm_json empty below and the
               # deterministic commit bullets take over.
               model=$(scripts/probe-model.sh opencode || true)
               sys="You are the release-notes editor for oh-my-agentic-coder (omac), a CLI that runs coding agents in a sandbox. Below are the raw git commit messages for one release. Rewrite them into concise, user-facing highlights grouped into features (new capabilities) and fixes (bugs resolved). Write for end users: state what they can now do and why it matters. IGNORE anything only project developers care about: PR/issue numbers like (#123), commit SHAs, author or co-author trailers, internal refactors, and test/ci/build/chore changes. Drop internal module and scope names. Merge related commits into one bullet. Output ONLY minified JSON of the form {\"features\":[\"...\"],\"fixes\":[\"...\"]} with at most 6 items per group, each under 140 characters and starting with a capital letter. Use an empty array for a group with nothing user-facing. No preamble, no explanation, no chain-of-thought, no <think> tags."
+              # The model's reasoning counts toward max_tokens; X-Separate-Reasoning
+              # only moves it out of message.content. The answer itself needs
+              # about 600 tokens.
+              summary_max_tokens=16000
               req=$(jq -n --arg m "$model" --arg s "$sys" --arg u "$commits" \
-                '{model:$m,temperature:0.2,max_tokens:1500,messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
-              # X-Separate-Reasoning routes model reasoning out of message.content.
+                --argjson max_tokens "$summary_max_tokens" \
+                '{model:$m,temperature:0.2,max_tokens:$max_tokens,messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
               # Generous timeout: release notes aren't latency-sensitive, and
               # the selected model reasoning over a full release can take a while. Better a
               # slow, good summary than falling back to raw dev-facing bullets.
@@ -250,10 +256,16 @@ jobs:
                 -H 'X-Separate-Reasoning: 1' -H 'X-User-Agent: omac-ci' \
                 --data "$req" || true)
               llm_json=$(printf '%s' "$resp" | jq -r '.choices[0].message.content // empty' 2>/dev/null || true)
-              if [ -n "$llm_json" ]; then
-                echo "LLM thread summary received"
+              answered_by=$(printf '%s' "$resp" | jq -r '.model // empty' 2>/dev/null || true)
+              model=${answered_by:-$model}
+              finish=$(printf '%s' "$resp" | jq -r '(.choices[0].finish_reason // .error.message // empty) | tostring | gsub("\\s+"; " ")' 2>/dev/null || true)
+              if [ "$finish" = "length" ]; then
+                echo "::warning::LLM reply was cut off after $summary_max_tokens tokens (finish_reason: length) — raise summary_max_tokens. Commit bullets are used unless the partial reply still parses"
+              elif [ -n "$llm_json" ]; then
+                echo "LLM thread summary received from $model"
               else
-                echo "LLM returned no content — falling back to commit bullets (resp head: $(printf '%s' "$resp" | head -c 200))"
+                resp_head=$(printf '%s' "${resp:0:200}" | tr -s '[:space:]' ' ')
+                echo "::warning::LLM returned no content (finish_reason: ${finish:-none, the request failed or timed out}) — falling back to commit bullets (resp head: $resp_head)"
               fi
             fi
           else
@@ -350,16 +362,24 @@ jobs:
               raw = os.environ.get("LLM", "").strip()
               if not raw:
                   return None
+
+              def unusable(reason):
+                  # stdout is the Slack payload, so the annotation goes to stderr.
+                  head = re.sub(r"\s+", " ", raw)[:200]
+                  print(f"::warning::LLM reply unusable ({reason}) — falling back to commit bullets (head: {head})",
+                        file=sys.stderr)
+                  return None
+
               raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
               m = re.search(r"\{.*\}", raw, re.S)   # tolerate code fences / prose
               if not m:
-                  return None
+                  return unusable("no JSON object")
               try:
                   d = json.loads(m.group(0))
-              except Exception:
-                  return None
+              except Exception as e:
+                  return unusable(f"invalid JSON: {e}")
               if not isinstance(d, dict):
-                  return None
+                  return unusable("JSON is not an object")
               return {
                   "features": cap_bullets(d.get("features") or []) or "(none)",
                   "fixes":    cap_bullets(d.get("fixes") or []) or "(none)",
