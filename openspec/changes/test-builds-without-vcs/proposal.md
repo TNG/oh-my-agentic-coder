@@ -27,8 +27,11 @@ against a checkout on the Windows drive that belongs to another user. Git
 refuses to work in such a repository ("dubious ownership") and exits with
 128. The PR-CI WSL2 job (`.github/workflows/ci.yml`) uses the same kind of
 checkout but runs as `root`, and its plain `go build` calls work. The
-ownership detail is inferred from the job setup; the log hides git's own
-message.
+"E2E: drift" workflow (`.github/workflows/e2e-smoke.yml`) has a WSL2 job set
+up the same way; its log shows git's own message:
+`fatal: detected dubious ownership in repository at '/mnt/d/a/oh-my-agentic-coder/oh-my-agentic-coder'`.
+There, `git describe` fails and the compatibility matrix records the version
+of every WSL2 `omac@main` row as `main@`.
 
 The failure reproduces on any machine. With a fake `git` that exits 128
 first on `PATH`, `go build ./internal/e2e/testdata/approvals-sidecar` fails
@@ -89,8 +92,8 @@ developer running them from such a checkout, for example a WSL setup on
   starts `go build` or `go install` through `exec.Command` or
   `exec.CommandContext`. It runs in the default `go test ./...`, so every
   PR runs it.
-- The E2E WSL2 job makes `git` accept its checkout with
-  `git config --global --add safe.directory "$PWD"`.
+- The WSL2 jobs of "E2E: full" and "E2E: drift" make `git` accept their
+  checkout with `git config --global --add safe.directory "$PWD"`.
 - `internal/ciguard/doc.go` stops claiming that its tests need the `vuln`
   build tag. None of its files has a build tag.
 
@@ -104,8 +107,8 @@ Made by the person working on this change during review of the spec:
 **One pull request for the fix, the migration and the guard.** The failure
 does not block a release, so nothing waits on a one-line quick fix.
 
-**Fix `git` in the E2E WSL2 job too.** The job then no longer runs tests in
-a checkout where `git` fails. The helper's regression test with a fake
+**Fix `git` in the WSL2 jobs too.** They then no longer run tests in a
+checkout where `git` fails. The helper's regression test with a fake
 `git` (task 2.2) becomes the only runtime check and is required.
 
 **The guard lives in `internal/testbuild`.** The rule and the helper it
@@ -148,8 +151,11 @@ None.
 ## Impact
 
 - New: `internal/testbuild/` (helpers, regression test, guard).
-- Changed: the twelve call sites listed above, `.github/workflows/e2e.yml`
-  (WSL2 job setup), `internal/ciguard/doc.go`.
+- Changed: the twelve call sites listed above, the `internal/sandboxrun`
+  wrappers `buildOmac` and `buildOmacBinary` (removed; callers use
+  `testbuild.Omac`), the WSL2 job setup in `.github/workflows/e2e.yml` and
+  `.github/workflows/e2e-smoke.yml`, `internal/ciguard/doc.go`,
+  `docs/contributing/testing.md`.
 
 ## Risks
 

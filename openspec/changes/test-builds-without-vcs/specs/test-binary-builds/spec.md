@@ -6,7 +6,7 @@
 Every test in this repository that compiles a Go binary SHALL do so through `internal/testbuild`, which SHALL pass `-buildvcs=false` to `go build`. A test build SHALL succeed whether or not `git` works in the checkout, so that test results do not depend on how or where the repository was checked out or which user runs the tests.
 
 #### Scenario: git fails in the checkout
-- **WHEN** a test builds `omac` through `testbuild.Omac` and the first `git` on `PATH` exits with status 128
+- **WHEN** a test builds a module that has a `.git` directory through `testbuild.Binary`, the first `git` on `PATH` exits with status 128, and `GOFLAGS` is empty
 - **THEN** the build succeeds
 
 #### Scenario: Approvals tests on WSL2
@@ -22,4 +22,4 @@ A test in `internal/testbuild` SHALL read every Go file in the repository as tex
 
 #### Scenario: Guard cannot pass silently
 - **WHEN** the guard's matcher runs on a source snippet that contains a direct `go build` call
-- **THEN** it reports exactly one hit
+- **THEN** it reports each direct `go build` or `go install` call, including `exec.CommandContext` with any context argument, and nothing for comments, `go run` or other programs

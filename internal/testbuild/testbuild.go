@@ -1,6 +1,7 @@
 // Package testbuild compiles Go binaries that tests run as subprocesses.
 // Tests must build through this package rather than calling go build
-// themselves; a guard test in this package enforces that.
+// themselves; a guard test in this package enforces that. Import it only
+// from _test.go files and test fixtures, never from production code.
 package testbuild
 
 import (
