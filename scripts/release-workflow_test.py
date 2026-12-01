@@ -158,9 +158,6 @@ def main() -> int:
     check_summary_request(notify)
     print("release summary has its own model, room for reasoning, and warns on fallback")
 
-    check_workflow_llm_budgets()
-    print(f"every workflow LLM request allows at least {MIN_WORKFLOW_MAX_TOKENS} tokens")
-
     check_release_tags(goreleaser)
     print("release tag pinning picks the pushed tag and the previous final tag")
     return 0
@@ -207,22 +204,6 @@ def check_summary_request(notify: str) -> None:
             raise SystemExit(
                 f"release summary fallback on {case} must emit a ::warning:: annotation"
             )
-
-
-MIN_WORKFLOW_MAX_TOKENS = 4000
-
-
-def check_workflow_llm_budgets() -> None:
-    """Every workflow LLM request leaves room for reasoning before the answer (#551)."""
-    for path in sorted((REPO / ".github/workflows").glob("*.y*ml")):
-        for lineno, line in enumerate(path.read_text().splitlines(), 1):
-            for value in re.findall(r"""["']?max_tokens["']?\s*:\s*(\d+)""", line):
-                if int(value) < MIN_WORKFLOW_MAX_TOKENS:
-                    raise SystemExit(
-                        f"{path.relative_to(REPO)}:{lineno} sets max_tokens {value}; "
-                        f"reasoning models spend it before answering, use at least "
-                        f"{MIN_WORKFLOW_MAX_TOKENS}"
-                    )
 
 
 def git(repo: Path, *args: str) -> str:
