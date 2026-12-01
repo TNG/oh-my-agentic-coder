@@ -155,8 +155,8 @@ def main() -> int:
 
     print("release notify condition skips prerelease tag pushes")
 
-    check_summary_budget(notify)
-    print("release summary leaves room for reasoning and warns on fallback")
+    check_summary_request(notify)
+    print("release summary has its own model, room for reasoning, and warns on fallback")
 
     check_release_tags(goreleaser)
     print("release tag pinning picks the pushed tag and the previous final tag")
@@ -166,8 +166,8 @@ def main() -> int:
 MIN_SUMMARY_MAX_TOKENS = 8000
 
 
-def check_summary_budget(notify: str) -> None:
-    """Reasoning models spend max_tokens before answering (#551)."""
+def check_summary_request(notify: str) -> None:
+    """Guard the LLM release summary against the failures in #551."""
     budget = re.search(r"^\s*summary_max_tokens=(\d+)\s*$", notify, re.M)
     if not budget:
         raise SystemExit("release notify job must set summary_max_tokens=<n>")
@@ -181,6 +181,15 @@ def check_summary_budget(notify: str) -> None:
         raise SystemExit(
             f"release summary request hard-codes {literal.group(0)}; "
             "pass $summary_max_tokens instead"
+        )
+    if not re.search(
+        r"^\s*E2E_MODEL:\s*\$\{\{\s*github\.event\.inputs\.model\s*\|\|\s*'[^']+'\s*\}\}\s*$",
+        notify,
+        re.M,
+    ):
+        raise SystemExit(
+            "release notify job must give E2E_MODEL its own default model, "
+            "so an E2E model pin change cannot silently change the release summary"
         )
     if "::warning::LLM returned no content" not in notify:
         raise SystemExit(

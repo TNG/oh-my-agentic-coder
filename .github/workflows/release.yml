@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       model:
-        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Leave empty for the opencode pin in internal/e2e/versions.go. Whatever is resolved still goes through the gateway probe, so the -TEE variant flip and the fallback chain apply"
+        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Leave empty for the summarizer's own default (zai-org/GLM-5.3, set in the notify job). Whatever is resolved still goes through the gateway probe, so the -TEE variant flip and the fallback chain apply"
         type: string
         default: ''
 
@@ -175,9 +175,11 @@ jobs:
           # into user-facing highlights. Absent -> deterministic commit bullets.
           SKAINET_TOKEN: ${{ secrets.TRUSTEDTOKENS_TOKEN }}
           SKAINET_INTERNAL: https://api.trustedtokens.eu/v1
-          # Read by scripts/probe-model.sh below. Empty on a tag push (the
-          # normal path), so a real release starts from the committed pin.
-          E2E_MODEL: ${{ github.event.inputs.model }}
+          # Read by scripts/probe-model.sh below. The summarizer keeps its own
+          # default instead of the opencode E2E pin: switching that pin to
+          # DeepSeek-V4.1-Flash emptied the v0.14.0 and v0.15.0 summaries (#551),
+          # while GLM-5.3 wrote the v0.13.1 one.
+          E2E_MODEL: ${{ github.event.inputs.model || 'zai-org/GLM-5.3' }}
         run: |
           if [ -z "$SLACK_WEBHOOK_URL" ]; then
             echo "SLACK_RELEASE_WEBHOOK not set — skipping Slack notification"
