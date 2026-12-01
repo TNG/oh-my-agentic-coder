@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       model:
-        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Leave empty for zai-org/GLM-5.3, the summarizer's own default. The model is checked against the gateway first: the -TEE variant flip applies, and if the model is not served the gateway picks one ('auto')"
+        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Defaults to 'zai-org/GLM-5.3' with a fallback to 'auto'."
         type: string
         default: ''
 
