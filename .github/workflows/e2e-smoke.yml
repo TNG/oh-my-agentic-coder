@@ -538,6 +538,12 @@ jobs:
           fi
           WEOF
 
+      - name: Trust the checkout for git
+        # The checkout on the Windows drive belongs to another user than
+        # runner, so git refuses it ("dubious ownership") and exits 128.
+        shell: wsl-bash {0}
+        run: git config --global --add safe.directory "$PWD"
+
       - name: Resolve model
         shell: wsl-bash {0}
         run: |
