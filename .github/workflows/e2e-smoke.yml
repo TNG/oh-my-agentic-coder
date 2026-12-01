@@ -1094,7 +1094,9 @@ jobs:
             echo "model=$model" >> "$GITHUB_OUTPUT"
             echo "AI summary (model: $model):"; cat failure-summary.txt
           else
-            echo "::warning::no AI failure summary returned (resp head: $(printf '%s' "$resp" | head -c 300))"
+            finish=$(printf '%s' "$resp" | jq -r '.choices[0].finish_reason // .error.message // empty' 2>/dev/null || true)
+            resp_head=$(printf '%s' "$resp" | head -c 300 | tr -s '[:space:]' ' ')
+            echo "::warning::no AI failure summary returned (finish_reason: ${finish:-none, the request failed or timed out}; resp head: $resp_head)"
           fi
 
       - name: Update the tracking-issue dashboard

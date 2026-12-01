@@ -261,10 +261,14 @@ jobs:
               llm_json=$(printf '%s' "$resp" | jq -r '.choices[0].message.content // empty' 2>/dev/null || true)
               answered_by=$(printf '%s' "$resp" | jq -r '.model // empty' 2>/dev/null || true)
               model=${answered_by:-$model}
-              if [ -n "$llm_json" ]; then
+              finish=$(printf '%s' "$resp" | jq -r '.choices[0].finish_reason // .error.message // empty' 2>/dev/null || true)
+              if [ "$finish" = "length" ]; then
+                echo "::warning::LLM reply was cut off after $summary_max_tokens tokens (finish_reason: length) — raise summary_max_tokens. Commit bullets are used unless the partial reply still parses"
+              elif [ -n "$llm_json" ]; then
                 echo "LLM thread summary received from $model"
               else
-                echo "::warning::LLM returned no content — falling back to commit bullets (resp head: $(printf '%s' "$resp" | head -c 200))"
+                resp_head=$(printf '%s' "$resp" | head -c 200 | tr -s '[:space:]' ' ')
+                echo "::warning::LLM returned no content (finish_reason: ${finish:-none, the request failed or timed out}) — falling back to commit bullets (resp head: $resp_head)"
               fi
             fi
           else
