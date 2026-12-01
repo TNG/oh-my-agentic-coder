@@ -1087,15 +1087,18 @@ jobs:
           # Belt-and-suspenders: strip any residual <think>…</think> block and
           # leading blank lines the model may still emit inline.
           summary=$(printf '%s' "$summary" | perl -0777 -pe 's{<think>.*?</think>}{}gs; s/\A\s+//' 2>/dev/null || printf '%s' "$summary")
+          finish=$(printf '%s' "$resp" | jq -r '(.choices[0].finish_reason // .error.message // empty) | tostring | gsub("\\s+"; " ")' 2>/dev/null || true)
           if [ -n "$(printf '%s' "$summary" | tr -d '[:space:]')" ]; then
+            if [ "$finish" = "length" ]; then
+              echo "::warning::AI failure summary was cut off at max_tokens (finish_reason: length) and may end mid-sentence — raise max_tokens"
+            fi
             printf '%s\n' "$summary" > failure-summary.txt
             # Credited downstream so a summary is never read as more (or less)
             # authoritative than the model that wrote it warrants.
             echo "model=$model" >> "$GITHUB_OUTPUT"
             echo "AI summary (model: $model):"; cat failure-summary.txt
           else
-            finish=$(printf '%s' "$resp" | jq -r '.choices[0].finish_reason // .error.message // empty' 2>/dev/null || true)
-            resp_head=$(printf '%s' "$resp" | head -c 300 | tr -s '[:space:]' ' ')
+            resp_head=$(printf '%s' "${resp:0:300}" | tr -s '[:space:]' ' ')
             echo "::warning::no AI failure summary returned (finish_reason: ${finish:-none, the request failed or timed out}; resp head: $resp_head)"
           fi
 
