@@ -751,7 +751,7 @@ func TestE2EApprovalsServe(t *testing.T) {
 	if d := e.expectDialogs("websocket", 1); len(d) == 1 && !strings.Contains(d[0].text, "Upgrade:  websocket; the connection stays open") {
 		t.Errorf("websocket dialog:\n%s", d[0].text)
 	}
-	if got := e.sidecarSaw("gated"); len(got) != 1 || got[0].Path != "/live/7" {
+	if got := e.sidecarSaw("gated"); len(got) != 1 || got[0].Path != "/live/7" || got[0].Upgrade != "websocket" {
 		t.Errorf("websocket at the sidecar: %+v", got)
 	}
 

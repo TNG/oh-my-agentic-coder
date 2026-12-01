@@ -3,8 +3,7 @@
 // per request, to the file named by its only argument, so a test can tell
 // which requests the facade forwarded and in which form. A request under
 // /live/ gets a 101 Switching Protocols and the connection is closed after
-// it. It does not require an Upgrade header: the facade does not forward
-// one today.
+// it, but only when the request carries Upgrade: websocket.
 package main
 
 import (
@@ -53,6 +52,10 @@ func main() {
 			mu.Unlock()
 		}
 		if strings.HasPrefix(r.URL.Path, "/live/") {
+			if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+				http.Error(w, "missing Upgrade: websocket", http.StatusBadRequest)
+				return
+			}
 			conn, buf, err := w.(http.Hijacker).Hijack()
 			if err != nil {
 				return
