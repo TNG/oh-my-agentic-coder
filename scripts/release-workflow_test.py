@@ -155,9 +155,37 @@ def main() -> int:
 
     print("release notify condition skips prerelease tag pushes")
 
+    check_summary_budget(notify)
+    print("release summary leaves room for reasoning and warns on fallback")
+
     check_release_tags(goreleaser)
     print("release tag pinning picks the pushed tag and the previous final tag")
     return 0
+
+
+MIN_SUMMARY_MAX_TOKENS = 8000
+
+
+def check_summary_budget(notify: str) -> None:
+    """Reasoning models spend max_tokens before answering (#551)."""
+    budget = re.search(r"^\s*summary_max_tokens=(\d+)\s*$", notify, re.M)
+    if not budget:
+        raise SystemExit("release notify job must set summary_max_tokens=<n>")
+    if int(budget.group(1)) < MIN_SUMMARY_MAX_TOKENS:
+        raise SystemExit(
+            f"summary_max_tokens={budget.group(1)} leaves a reasoning model no room "
+            f"to answer; use at least {MIN_SUMMARY_MAX_TOKENS}"
+        )
+    literal = re.search(r"max_tokens:\s*\d+", notify)
+    if literal:
+        raise SystemExit(
+            f"release summary request hard-codes {literal.group(0)}; "
+            "pass $summary_max_tokens instead"
+        )
+    if "::warning::LLM returned no content" not in notify:
+        raise SystemExit(
+            "release summary fallback must emit a ::warning:: annotation"
+        )
 
 
 def git(repo: Path, *args: str) -> str:

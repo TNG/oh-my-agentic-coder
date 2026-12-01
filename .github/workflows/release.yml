@@ -239,9 +239,14 @@ jobs:
               # deterministic commit bullets take over.
               model=$(scripts/probe-model.sh opencode || true)
               sys="You are the release-notes editor for oh-my-agentic-coder (omac), a CLI that runs coding agents in a sandbox. Below are the raw git commit messages for one release. Rewrite them into concise, user-facing highlights grouped into features (new capabilities) and fixes (bugs resolved). Write for end users: state what they can now do and why it matters. IGNORE anything only project developers care about: PR/issue numbers like (#123), commit SHAs, author or co-author trailers, internal refactors, and test/ci/build/chore changes. Drop internal module and scope names. Merge related commits into one bullet. Output ONLY minified JSON of the form {\"features\":[\"...\"],\"fixes\":[\"...\"]} with at most 6 items per group, each under 140 characters and starting with a capital letter. Use an empty array for a group with nothing user-facing. No preamble, no explanation, no chain-of-thought, no <think> tags."
+              # The model's reasoning counts toward max_tokens; X-Separate-Reasoning
+              # only moves it out of message.content. 1500 tokens ran out before
+              # any answer for v0.14.0 and v0.15.0 (#551), while the answer itself
+              # needs about 600.
+              summary_max_tokens=16000
               req=$(jq -n --arg m "$model" --arg s "$sys" --arg u "$commits" \
-                '{model:$m,temperature:0.2,max_tokens:1500,messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
-              # X-Separate-Reasoning routes model reasoning out of message.content.
+                --argjson max_tokens "$summary_max_tokens" \
+                '{model:$m,temperature:0.2,max_tokens:$max_tokens,messages:[{role:"system",content:$s},{role:"user",content:$u}]}')
               # Generous timeout: release notes aren't latency-sensitive, and
               # the selected model reasoning over a full release can take a while. Better a
               # slow, good summary than falling back to raw dev-facing bullets.
@@ -253,7 +258,7 @@ jobs:
               if [ -n "$llm_json" ]; then
                 echo "LLM thread summary received"
               else
-                echo "LLM returned no content — falling back to commit bullets (resp head: $(printf '%s' "$resp" | head -c 200))"
+                echo "::warning::LLM returned no content — falling back to commit bullets (resp head: $(printf '%s' "$resp" | head -c 200))"
               fi
             fi
           else
