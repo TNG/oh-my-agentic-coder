@@ -5,11 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
-var directGoBuild = regexp.MustCompile(`exec\.Command(Context)?\(\s*(\w+,\s*)?"[^"]*\bgo",\s*"(build|install)"`)
+var directGoBuild = regexp.MustCompile(`exec\.Command(Context)?\([^"\n]*"[^"]*\bgo",\s*"(build|install)"`)
 
 var skippedDirs = map[string]bool{
 	".git":         true,
@@ -69,13 +70,15 @@ func TestDirectGoBuildLinesFindsCalls(t *testing.T) {
 func f() {
 	exec.Command("go", "build", "-o", bin, "./cmd/omac")
 	exec.CommandContext(ctx, "/usr/local/go/bin/go", "install", "./cmd/omac")
+	exec.CommandContext(t.Context(), "go", "build", "./cmd/omac")
+	exec.CommandContext(context.Background(), "go", "install", ".")
 	exec.Command("go", "run", ".")
 	exec.Command("cargo", "build")
 }
 `
 	got := directGoBuildLines(src)
-	want := []int{5, 6}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	want := []int{5, 6, 7, 8}
+	if !slices.Equal(got, want) {
 		t.Errorf("directGoBuildLines = %v, want %v", got, want)
 	}
 }
