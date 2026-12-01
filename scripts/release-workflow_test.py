@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guard the release workflow's Slack notification policy."""
+"""Guard the release workflow: Slack notification policy, LLM summary request, tag pinning."""
 
 import json
 import os

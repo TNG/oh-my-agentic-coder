@@ -1078,7 +1078,7 @@ jobs:
           # X-Separate-Reasoning routes the model's reasoning to a separate field
           # so it stays out of message.content (same header the codex/pi configs
           # use). The reasoning still counts toward max_tokens, so the budget is
-          # far above the 3-sentence answer (#551).
+          # far above the 3-sentence answer.
           resp=$(curl -sS --max-time 120 "$SKAINET_INTERNAL/chat/completions" \
             -H "Authorization: Bearer $SKAINET_TOKEN" -H 'Content-Type: application/json' \
             -H 'X-Separate-Reasoning: 1' -H 'X-User-Agent: omac-ci' \

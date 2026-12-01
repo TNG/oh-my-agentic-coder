@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       model:
-        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Leave empty for the summarizer's own default (zai-org/GLM-5.3, set in the notify job). Whatever is resolved still goes through the gateway probe, so the -TEE variant flip and the fallback chain apply"
+        description: "Model id for the release-notes summarizer, for THIS RUN ONLY. Leave empty for zai-org/GLM-5.3, the summarizer's own default. The model is checked against the gateway first: the -TEE variant flip applies, and if the model is not served the gateway picks one ('auto')"
         type: string
         default: ''
 
@@ -175,11 +175,9 @@ jobs:
           # into user-facing highlights. Absent -> deterministic commit bullets.
           SKAINET_TOKEN: ${{ secrets.TRUSTEDTOKENS_TOKEN }}
           SKAINET_INTERNAL: https://api.trustedtokens.eu/v1
-          # Read by scripts/probe-model.sh below. The summarizer keeps its own
-          # model and fallback instead of the opencode E2E pin and chain: with
-          # that pin on DeepSeek-V4.1-Flash, the v0.14.0 and v0.15.0 summaries
-          # came back empty (#551). "auto" lets the gateway pick a model when
-          # GLM-5.3 is not served.
+          # Read by scripts/probe-model.sh below. The summarizer has its own
+          # model and fallback, independent of the opencode E2E pin and chain.
+          # "auto" lets the gateway pick a model when GLM-5.3 is not served.
           E2E_MODEL: ${{ github.event.inputs.model || 'zai-org/GLM-5.3' }}
           E2E_MODEL_FALLBACK: auto
         run: |
@@ -235,18 +233,17 @@ jobs:
             if [ -n "$commits" ]; then
               # probe-model.sh, not resolve-model.sh: the gateway serves one
               # name variant at a time and flips without notice (#184), so the
-              # committed pin alone would 422 and silently drop the release
+              # default name alone would 422 and silently drop the release
               # notes back to raw commit bullets. The probe flips the -TEE
-              # suffix and falls back a family if it must.
+              # suffix and falls back to "auto" if it must.
               # `|| true` because a release must never fail on its optional
               # summarizer: an empty model leaves llm_json empty below and the
               # deterministic commit bullets take over.
               model=$(scripts/probe-model.sh opencode || true)
               sys="You are the release-notes editor for oh-my-agentic-coder (omac), a CLI that runs coding agents in a sandbox. Below are the raw git commit messages for one release. Rewrite them into concise, user-facing highlights grouped into features (new capabilities) and fixes (bugs resolved). Write for end users: state what they can now do and why it matters. IGNORE anything only project developers care about: PR/issue numbers like (#123), commit SHAs, author or co-author trailers, internal refactors, and test/ci/build/chore changes. Drop internal module and scope names. Merge related commits into one bullet. Output ONLY minified JSON of the form {\"features\":[\"...\"],\"fixes\":[\"...\"]} with at most 6 items per group, each under 140 characters and starting with a capital letter. Use an empty array for a group with nothing user-facing. No preamble, no explanation, no chain-of-thought, no <think> tags."
               # The model's reasoning counts toward max_tokens; X-Separate-Reasoning
-              # only moves it out of message.content. 1500 tokens ran out before
-              # any answer for v0.14.0 and v0.15.0 (#551), while the answer itself
-              # needs about 600.
+              # only moves it out of message.content. The answer itself needs
+              # about 600 tokens.
               summary_max_tokens=16000
               req=$(jq -n --arg m "$model" --arg s "$sys" --arg u "$commits" \
                 --argjson max_tokens "$summary_max_tokens" \
