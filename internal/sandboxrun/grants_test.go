@@ -1224,8 +1224,10 @@ func TestResolveGrantsBaselineEnvProtectedInExplicitGrant(t *testing.T) {
 
 // TestResolveGrantsDenyScanSkipsDependencyDirs covers layer 2: the walk
 // does not descend into known dependency/cache trees, so a node_modules
-// full of files cannot exhaust the entry cap. The deliberate trade-off is
-// that a .env inside a skipped tree stays unmasked.
+// full of files cannot exhaust the entry cap. Every built-in name is
+// exercised, so a name added to denyScanSkipDirNames is covered here by
+// construction. The deliberate trade-off is that a .env inside a skipped
+// tree stays unmasked.
 func TestResolveGrantsDenyScanSkipsDependencyDirs(t *testing.T) {
 	wd := t.TempDir()
 	rootEnv := filepath.Join(wd, ".env")
@@ -1235,11 +1237,15 @@ func TestResolveGrantsDenyScanSkipsDependencyDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, kept)
-	depEnv := filepath.Join(wd, "node_modules", "pkg", ".env")
-	if err := os.MkdirAll(filepath.Dir(depEnv), 0o755); err != nil {
-		t.Fatal(err)
+	skipped := make([]string, 0, len(denyScanSkipDirNames))
+	for name := range denyScanSkipDirNames {
+		depEnv := filepath.Join(wd, name, "pkg", ".env")
+		if err := os.MkdirAll(filepath.Dir(depEnv), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, depEnv)
+		skipped = append(skipped, depEnv)
 	}
-	writeFile(t, depEnv)
 
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
@@ -1253,8 +1259,384 @@ func TestResolveGrantsDenyScanSkipsDependencyDirs(t *testing.T) {
 			t.Errorf(".env outside a skipped tree not protected: %s (%v)", want, g.ProtectedPaths)
 		}
 	}
-	if slices.Contains(g.ProtectedPaths, depEnv) {
-		t.Errorf("dependency-tree .env must be pruned, not descended: %s", depEnv)
+	for _, depEnv := range skipped {
+		if slices.Contains(g.ProtectedPaths, depEnv) {
+			t.Errorf("dependency-tree .env must be pruned, not descended: %s", depEnv)
+		}
+	}
+	// The loop above builds its fixtures from the map, so a removed
+	// entry takes its coverage with it. Pin the load-bearing names,
+	// so a removal fails the suite instead of silently re-opening
+	// the scan-cap bug.
+	for _, name := range []string{"node_modules", ".git", ".conan2", ".m2", ".pnpm-store"} {
+		if !denyScanSkipDirNames[name] {
+			t.Errorf("built-in skip name %q was removed from denyScanSkipDirNames", name)
+		}
+	}
+}
+
+// TestResolveGrantsDenyScanSkipsDirectlyGrantedCacheRoot covers the #540
+// shape: the granted root itself is a skip-named cache tree. The walk
+// checks skipNames only for entries of a folder it already reads, so
+// denyScanRoots drops such a root; walked whole, granting ~/.conan2
+// would hit the entry limit again. The .env directly inside the cache
+// stays readable, like in the nested case above, and the dropped root
+// is announced: a grant that silently loses its .env masking would be
+// indistinguishable from a scan that covers it.
+func TestResolveGrantsDenyScanSkipsDirectlyGrantedCacheRoot(t *testing.T) {
+	setDenyByName(t, false)
+	wd := t.TempDir()
+	cache := filepath.Join(t.TempDir(), ".conan2")
+	writeFiles(t, filepath.Join(cache, "p"), 40)
+	env := writeEnv(t, cache)
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{cache},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, wd, &notices)
+	if err != nil {
+		t.Fatalf("directly granted skip-named cache must not hit the entry limit: %v", err)
+	}
+	if len(g.NameDenyRoots) > 0 {
+		t.Errorf("directly granted skip-named cache must not need the by-name fallback: %v", g.NameDenyRoots)
+	}
+	if slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf(".env directly inside a granted skip-named cache stays readable: %s", env)
+	}
+	want := "omac sandbox: notice: not scanning " + cache + ": .conan2 is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	if !strings.Contains(notices.String(), want) {
+		t.Errorf("dropped grant must be announced: %q", notices.String())
+	}
+}
+
+// The same skip-named cache granted in two lists yields one notice:
+// denyScanRoots deduplicates the dropped roots before announcing them.
+func TestResolveGrantsDenyScanAnnouncesDualGrantOnce(t *testing.T) {
+	setDenyByName(t, false)
+	wd := t.TempDir()
+	cache := filepath.Join(t.TempDir(), ".conan2")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{cache},
+			Allow:    []string{cache},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	if _, err := ResolveGrants(p, wd, &notices); err != nil {
+		t.Fatalf("a cache granted in two lists must not hit the entry limit: %v", err)
+	}
+	if got := strings.Count(notices.String(), "not scanning "); got != 1 {
+		t.Errorf("a twice-granted cache must be announced once, got %d notices: %q", got, notices.String())
+	}
+}
+
+// A workdir whose own name is on the skip list stays a scan root: the
+// skip-name filter runs before the workdir joins, so a checkout named
+// `build` keeps its top-level .env protected.
+func TestResolveGrantsDenyScanScansSkipNamedWorkdir(t *testing.T) {
+	setDenyByName(t, false)
+	wd := filepath.Join(t.TempDir(), "build")
+	if err := os.MkdirAll(wd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := writeEnv(t, wd)
+
+	p := &sandboxprofile.Profile{
+		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)}},
+	}
+	g, err := ResolveGrants(p, wd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf("skip-named workdir must stay a scan root: %v", g.ProtectedPaths)
+	}
+}
+
+// A skip-named workdir that is also granted explicitly is dropped by
+// the skip-name filter without a notice: the workdir join puts the
+// folder back on the scan, so announcing the drop would claim its
+// .env files stay readable while they are masked.
+func TestResolveGrantsDenyScanWorkdirGrantNotAnnounced(t *testing.T) {
+	setDenyByName(t, false)
+	wd := filepath.Join(t.TempDir(), "build")
+	if err := os.MkdirAll(wd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := writeEnv(t, wd)
+
+	p := &sandboxprofile.Profile{
+		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{wd},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, wd, &notices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf("workdir granted explicitly must stay a scan root: %v", g.ProtectedPaths)
+	}
+	if strings.Contains(notices.String(), "not scanning ") {
+		t.Errorf("a grant that is the workdir stays scanned and must not be announced as dropped: %q", notices.String())
+	}
+}
+
+// A skip-named workdir granted under another spelling that names the
+// same folder (a symlink to it, or from it) is not announced either:
+// the guard resolves both sides through pathForms, so the folder is
+// recognized as the workdir however it is spelled. Deleting the guard
+// in favor of literal equality fails both cases.
+func TestResolveGrantsDenyScanWorkdirGrantSymlinkedNotAnnounced(t *testing.T) {
+	setDenyByName(t, false)
+	real := filepath.Join(t.TempDir(), "build")
+	writeFiles(t, filepath.Join(real, "pkg"), 5)
+	writeEnv(t, real)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ workdir, grant string }{
+		{workdir: link, grant: real},
+		{workdir: real, grant: link},
+	} {
+		p := &sandboxprofile.Profile{
+			Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+			Filesystem: sandboxprofile.Filesystem{
+				Read:     []string{tc.grant},
+				DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+			},
+		}
+		var notices strings.Builder
+		g, err := ResolveGrants(p, tc.workdir, &notices)
+		if err != nil {
+			t.Fatalf("workdir %s, grant %s: %v", tc.workdir, tc.grant, err)
+		}
+		if strings.Contains(notices.String(), "not scanning ") {
+			t.Errorf("workdir %s, grant %s: a grant that is the workdir must not be announced: %q", tc.workdir, tc.grant, notices.String())
+		}
+		if !slices.Contains(g.ProtectedPaths, filepath.Join(tc.workdir, ".env")) {
+			t.Errorf("workdir %s, grant %s: the workdir join must keep the folder scanned: %v", tc.workdir, tc.grant, g.ProtectedPaths)
+		}
+	}
+}
+
+// A grant that differs from the process workdir only in letter case
+// names the same folder on macOS's case-insensitive filesystem, so the
+// guard recognizes it by file identity, not by spelling. Where the
+// re-cased spelling does not stat (case-sensitive filesystems), the
+// premise does not hold and the test skips.
+func TestResolveGrantsDenyScanWorkdirGrantCaseVariantNotAnnounced(t *testing.T) {
+	setDenyByName(t, false)
+	real := filepath.Join(t.TempDir(), "build")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeEnv(t, real)
+	wd := filepath.Join(filepath.Dir(real), "Build")
+	if _, err := os.Stat(wd); err != nil {
+		t.Skipf("the re-cased spelling does not stat on this filesystem: %v", err)
+	}
+
+	p := &sandboxprofile.Profile{
+		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{real},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, wd, &notices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(g.ProtectedPaths, filepath.Join(wd, ".env")) {
+		t.Errorf("the workdir join must keep the case-variant folder scanned: %v", g.ProtectedPaths)
+	}
+	if strings.Contains(notices.String(), "not scanning ") {
+		t.Errorf("a grant that names the workdir must not be announced, whatever the case: %q", notices.String())
+	}
+}
+
+// A workdir inside a dropped skip-named grant stays scanned (the workdir
+// join), so the notice must say so: the flat claim would tell someone
+// their checkout's .env files are readable while the scan masks them.
+func TestResolveGrantsDenyScanAnnouncesNestedWorkdirStillScanned(t *testing.T) {
+	setDenyByName(t, false)
+	root := filepath.Join(t.TempDir(), "build")
+	proj := filepath.Join(root, "proj")
+	env := writeEnv(t, proj)
+
+	p := &sandboxprofile.Profile{
+		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{root},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, proj, &notices)
+	if err != nil {
+		t.Fatalf("a grant containing the workdir must not hit the entry limit: %v", err)
+	}
+	if !slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf("the workdir inside a dropped root stays scanned: %v", g.ProtectedPaths)
+	}
+	want := "omac sandbox: notice: not scanning " + root + ": build is on the .env scan's skip list, so this scan does not hide .env files in it (folders inside it that are granted separately, your working directory included, are still scanned); deny them by path if they need hiding\n"
+	if !strings.Contains(notices.String(), want) {
+		t.Errorf("the notice must stay true while the workdir inside is scanned: %q", notices.String())
+	}
+}
+
+// A second grant inside a dropped skip-named root is a scan root of its
+// own, so the notice for the dropped root must carry the same
+// qualifier: the nested grant's .env files stay masked.
+func TestResolveGrantsDenyScanAnnouncesNestedGrantStillScanned(t *testing.T) {
+	setDenyByName(t, false)
+	root := filepath.Join(t.TempDir(), "build")
+	sub := filepath.Join(root, "sub")
+	env := writeEnv(t, sub)
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{root, sub},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, t.TempDir(), &notices)
+	if err != nil {
+		t.Fatalf("a skip-named grant with a nested grant must not hit the entry limit: %v", err)
+	}
+	if !slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf("a grant inside a dropped root stays scanned: %v", g.ProtectedPaths)
+	}
+	want := "omac sandbox: notice: not scanning " + root + ": build is on the .env scan's skip list, so this scan does not hide .env files in it (folders inside it that are granted separately, your working directory included, are still scanned); deny them by path if they need hiding\n"
+	if !strings.Contains(notices.String(), want) {
+		t.Errorf("the notice must stay true while a grant inside is scanned: %q", notices.String())
+	}
+}
+
+// A deny_scan.skip_dir_names entry drops a directly granted root of
+// that name, so the advice the entry-limit refusal gives also works
+// for the granted folder itself, which is announced with the entry's
+// name like a built-in skip name.
+func TestResolveGrantsDenyScanSkipsProfileNamedGrantedRoot(t *testing.T) {
+	setDenyByName(t, false)
+	cache := filepath.Join(t.TempDir(), "build-gradle")
+	writeFiles(t, filepath.Join(cache, "pkg"), 40)
+	env := writeEnv(t, cache)
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{cache},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20), SkipDirNames: []string{"build-gradle"}},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, t.TempDir(), &notices)
+	if err != nil {
+		t.Fatalf("profile skip name must drop a directly granted over-limit root: %v", err)
+	}
+	if len(g.NameDenyRoots) > 0 {
+		t.Errorf("profile skip name must not need the by-name fallback: %v", g.NameDenyRoots)
+	}
+	if slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf(".env inside a root dropped by a profile skip name stays readable: %s", env)
+	}
+	want := "omac sandbox: notice: not scanning " + cache + ": build-gradle is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	if !strings.Contains(notices.String(), want) {
+		t.Errorf("a root dropped by a profile skip name must be announced: %q", notices.String())
+	}
+}
+
+// A granted symlink that resolves into a skip-named tree is dropped by
+// its resolved form, so the #540 refusal cannot return through a
+// symlink such as ~/conan -> ~/.conan2. The notice names the matched
+// basename, not the symlink's own name: only the folder the link
+// points to is on the skip list.
+func TestResolveGrantsDenyScanSkipsSymlinkedSkipNamedRoot(t *testing.T) {
+	setDenyByName(t, false)
+	real := filepath.Join(t.TempDir(), "build")
+	writeFiles(t, filepath.Join(real, "pkg"), 40)
+	env := writeEnv(t, real)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{link},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, t.TempDir(), &notices)
+	if err != nil {
+		t.Fatalf("a symlink into a skip-named tree must not hit the entry limit: %v", err)
+	}
+	if len(g.NameDenyRoots) > 0 {
+		t.Errorf("a symlink into a skip-named tree must not need the by-name fallback: %v", g.NameDenyRoots)
+	}
+	for _, spelling := range []string{env, filepath.Join(link, "pkg", ".env")} {
+		if slices.Contains(g.ProtectedPaths, spelling) {
+			t.Errorf(".env inside a symlinked skip-named tree stays readable: %s", spelling)
+		}
+	}
+	want := "omac sandbox: notice: not scanning " + link + ": build is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	if !strings.Contains(notices.String(), want) {
+		t.Errorf("the notice must name the matched basename, not the symlink's own name: %q", notices.String())
+	}
+}
+
+// A grant spelled with different case than the on-disk folder names the
+// same folder on macOS's case-insensitive filesystem, so the drop must
+// recognize it through the folder's on-disk name: the entry limit is
+// not hit, and the notice names the real spelling. Where the re-cased
+// spelling does not stat (case-sensitive filesystems), the premise
+// does not hold and the test skips.
+func TestResolveGrantsDenyScanSkipsCaseVariantGrantedRoot(t *testing.T) {
+	setDenyByName(t, false)
+	cache := filepath.Join(t.TempDir(), ".conan2")
+	writeFiles(t, filepath.Join(cache, "p"), 40)
+	env := writeEnv(t, cache)
+	misCased := filepath.Join(filepath.Dir(cache), ".CONAN2")
+	if _, err := os.Stat(misCased); err != nil {
+		t.Skipf("the re-cased spelling does not stat on this filesystem: %v", err)
+	}
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{misCased},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	g, err := ResolveGrants(p, t.TempDir(), &notices)
+	if err != nil {
+		t.Fatalf("a grant in another letter case must be dropped, not walked into the entry limit: %v", err)
+	}
+	if slices.Contains(g.ProtectedPaths, env) {
+		t.Errorf(".env inside a case-variant granted cache stays readable: %s", env)
+	}
+	want := "omac sandbox: notice: not scanning " + misCased + ": .conan2 is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	if !strings.Contains(notices.String(), want) {
+		t.Errorf("the notice must name the on-disk spelling, not the grant's: %q", notices.String())
 	}
 }
 

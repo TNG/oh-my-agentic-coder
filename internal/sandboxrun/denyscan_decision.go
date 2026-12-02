@@ -54,7 +54,7 @@ type ProtectedScan struct {
 // re-read, so the matches of all passes are joined.
 func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask ScanAsk) (*ProtectedScan, error) {
 	base := sandboxprofile.PlatformBaseline()
-	roots, err := denyScanRoots(p, workdir)
+	roots, _, err := denyScanRoots(p, workdir)
 	if err != nil {
 		return nil, err
 	}

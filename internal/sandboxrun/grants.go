@@ -187,7 +187,7 @@ func ResolveGrants(p *sandboxprofile.Profile, workdir string, notices io.Writer)
 	}
 	allow = append(allow, unixDirs...)
 
-	denyScan, err := denyScanRoots(p, workdir)
+	denyScan, dropped, err := denyScanRoots(p, workdir)
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +254,22 @@ func ResolveGrants(p *sandboxprofile.Profile, workdir string, notices io.Writer)
 	if notices != nil && len(byName.roots) > 0 {
 		fmt.Fprintf(notices, "omac sandbox: notice: these folders have more than %d entries, so secret files (.env, ...) in them are hidden by name instead of being listed: %s\n",
 			scanParams.limit, strings.Join(byName.roots, ", "))
+	}
+	if notices != nil {
+		for _, d := range dropped {
+			// A root kept on the scan inside the dropped folder (the
+			// workdir join, or another grant) makes the flat claim
+			// false, so qualify the notice in that shape.
+			nested := ""
+			for _, r := range denyScan {
+				if insideFolder(r, d.root) {
+					nested = " (folders inside it that are granted separately, your working directory included, are still scanned)"
+					break
+				}
+			}
+			fmt.Fprintf(notices, "omac sandbox: notice: not scanning %s: %s is on the .env scan's skip list, so this scan does not hide .env files in it%s; deny them by path if they need hiding\n",
+				d.root, filepath.Base(d.matched), nested)
+		}
 	}
 
 	g := &Grants{
@@ -509,6 +525,7 @@ var denyScanSkipDirNames = map[string]bool{
 	".npm":        true,
 	".yarn":       true,
 	".pnpm-store": true,
+	".conan2":     true,
 	// generic build outputs and caches
 	"dist":   true,
 	"build":  true,
@@ -541,22 +558,121 @@ func inDenyScanSkipPath(p string) bool {
 	return false
 }
 
+// droppedRoot is a grant the skip-name filter removed from the .env
+// scan: root as written, and matched, the path form whose basename is
+// on the skip list (the root itself when it matched directly; on macOS
+// a grant in another letter case matches by the folder's on-disk
+// name).
+type droppedRoot struct {
+	root    string
+	matched string
+}
+
 // denyScanRoots returns the roots a basename-glob deny scans: the
 // explicit (non-baseline) grants plus the workdir when granted.
 // Baseline grants are excluded so a deny like ".env" never walks /usr
-// or /lib, and so are grants inside denyScanSkipPaths.
-func denyScanRoots(p *sandboxprofile.Profile, workdir string) ([]string, error) {
+// or /lib, and so are grants inside denyScanSkipPaths. A grant that is
+// itself a skip-named tree is dropped too: the walk checks skipNames
+// only for entries of a folder it already reads, so such a root would
+// be walked whole and could still exhaust the entry cap. On macOS the
+// match also retries the folder's on-disk name, so a grant spelled
+// with different case than the folder is dropped too. The workdir
+// joins after the filter, so a project folder named `build` keeps its
+// top-level .env protected; a grant that is the workdir is dropped but
+// not announced, because the workdir join puts it back on the scan.
+// The second return lists the remaining dropped roots, so callers can
+// announce that the .env scan never reaches them and which skip-list
+// name matched.
+func denyScanRoots(p *sandboxprofile.Profile, workdir string) ([]string, []droppedRoot, error) {
 	roots, err := sandboxprofile.ExpandExisting(
 		append(append(append([]string{}, p.Filesystem.Read...), p.Filesystem.Write...), p.Filesystem.Allow...),
 		nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if p.Workdir.Access != "" && p.Workdir.Access != sandboxprofile.AccessNone {
+	skipNames := denyScanParamsFor(p).skipNames
+	workdirJoins := p.Workdir.Access != "" && p.Workdir.Access != sandboxprofile.AccessNone
+	var dropped []droppedRoot
+	roots = slices.DeleteFunc(roots, func(r string) bool {
+		matched, ok := skipMatchedName(r, skipNames)
+		if !ok {
+			return false
+		}
+		// The workdir join below re-adds this root, so it stays
+		// scanned and its .env files stay masked.
+		if workdirJoins && (rootListed(r, []string{workdir}) || sameFile(r, workdir)) {
+			return true
+		}
+		dropped = append(dropped, droppedRoot{root: r, matched: matched})
+		return true
+	})
+	if workdirJoins {
 		roots = append(roots, workdir)
 	}
 	roots = slices.DeleteFunc(roots, inDenyScanSkipPath)
-	return dedupe(roots), nil
+	return dedupe(roots), dedupeDropped(dropped), nil
+}
+
+// skipMatchedName returns the path form of grant r whose basename is
+// on the skip list, so callers can drop r and name the matched entry
+// in the notice. On macOS it also retries the folder's on-disk name: a
+// grant spelled with different case than the folder names the same
+// folder there but keeps its own spelling, so without the retry the
+// scan would walk the cache whole and refuse on the entry limit while
+// the skip list appears not to match.
+func skipMatchedName(r string, skipNames map[string]bool) (string, bool) {
+	for _, fp := range pathForms(r) {
+		if skipNames[filepath.Base(fp)] {
+			return fp, true
+		}
+	}
+	if runtime.GOOS != "darwin" {
+		return "", false
+	}
+	name, ok := onDiskBase(r)
+	if !ok || !skipNames[name] {
+		return "", false
+	}
+	return filepath.Join(filepath.Dir(r), name), true
+}
+
+// onDiskBase returns the on-disk name of the folder r names when the
+// grant spells its basename with different case. os.Stat echoes the
+// queried spelling, so the parent directory is listed instead. The
+// exact spelling wins: where it exists, r names that folder, not a
+// case variant of a neighbor.
+func onDiskBase(r string) (string, bool) {
+	entries, err := os.ReadDir(filepath.Dir(r))
+	if err != nil {
+		return "", false
+	}
+	base := filepath.Base(r)
+	for _, e := range entries {
+		if e.Name() == base {
+			return "", false
+		}
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), base) {
+			return e.Name(), true
+		}
+	}
+	return "", false
+}
+
+// dedupeDropped keeps one entry per dropped root, in dedupe's order.
+func dedupeDropped(in []droppedRoot) []droppedRoot {
+	seen := make(map[string]bool, len(in))
+	var out []droppedRoot
+	for _, d := range in {
+		if d.root == "" || seen[d.root] {
+			continue
+		}
+		seen[d.root] = true
+		out = append(out, d)
+	}
+	slices.SortFunc(out, func(a, b droppedRoot) int { return strings.Compare(a.root, b.root) })
+	return out
 }
 
 // resolveDenyPaths resolves user deny entries and baseline workdir-protected

@@ -2,6 +2,7 @@ package sandboxrun
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,6 +79,22 @@ func rootListed(root string, list []string) bool {
 		}
 	}
 	return false
+}
+
+// sameFile reports whether a and b name the same file or folder:
+// os.SameFile over both stats, false when either path cannot be
+// stat'ed. Case-variant spellings of one folder compare unequal as
+// strings on macOS's case-insensitive filesystem.
+func sameFile(a, b string) bool {
+	ia, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	ib, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ia, ib)
 }
 
 func newIncompleteScanError(refused []rootScan, limit int64, decided bool, globs, overrideDeny []string) *IncompleteScanError {
