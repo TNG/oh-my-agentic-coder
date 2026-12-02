@@ -160,8 +160,9 @@ Docker can reach.
 On Linux, a grant for a folder inside a protected path makes that folder
 reachable without `override_deny`.
 
-The `.env` / `.envrc` scan covers your working directory (even when its name
-is on the skip list below) and every directory you grant explicitly, but it
+The `.env` / `.envrc` scan covers your working directory, even when its name
+is on the skip list below (unless the profile grants the workdir no access,
+`workdir.access: "none"`), and every directory you grant explicitly, but it
 skips large dependency, build, and cache trees:
 `node_modules`, `.git`, `.hg`, `.svn`, `vendor`, `.venv`, `venv`,
 `__pycache__`, `target`, `dist`, `build`, `out`, the package caches
@@ -170,22 +171,32 @@ skips large dependency, build, and cache trees:
 folder named `Library`, on every platform, not only `~/Library` on macOS).
 Those trees are not where dotenv secrets live, and walking them would make
 launch scale with your whole home directory. A file inside a skipped tree is
-not masked by the scan; keep dotenv files outside such trees, or deny their
-directory by path. This also applies when you grant such a folder directly,
-unless it is your working directory, which the scan always covers. Folders
-inside a skipped tree that you grant separately, your working directory
-included, are still scanned, so a checkout inside a granted `build` folder
-keeps its `.env` files masked. omac prints a `not scanning` notice for every
-granted folder it drops this way. The default profile grants `~/.nvm` and
-`~/.rustup`, and both names are on the skip list, so a launch on a machine
-with nvm or rustup installed prints the notice for each of them.
+not masked by the scan; keep dotenv files outside such trees, or deny the
+file's path with `filesystem.deny`: on Linux this hides a file that exists
+at launch, while one created later in the session stays readable; on macOS
+the deny covers files created later too. This also applies when you grant
+such a folder directly, unless it is your working directory, which the scan
+always covers. Folders inside a skipped tree that you grant separately,
+your working directory included, are still scanned, so a checkout inside a
+granted `build` folder keeps its `.env` files masked. omac prints a `not
+scanning` notice for every granted folder it drops this way. The default
+profile grants `~/.nvm` and `~/.rustup`, and both names are on the skip
+list, so a launch on a machine with nvm or rustup installed prints the
+notice for each of them. During terminal launches the notices go to the
+sandbox log (`~/.local/state/omac/sandbox.log`); those for granted folders
+the default profile does not itself grant are also printed on the terminal
+before the harness starts.
 
 **Accepted gap: a granted symlink into a skip-named tree is dropped
 too.** The match looks at the grant's symlink-resolved path, so the
-notice may name the folder the link points to rather than the granted
-path. During terminal launches the notice is written to the sandbox
-log (`~/.local/state/omac/sandbox.log`), not to the screen. Recorded as
-an accepted gap, not a defect to be re-reported.
+notice names the granted path but quotes the skip-list name of the
+folder the link points to, not the link's own name. One folder granted
+under two spellings (a symlink alias and the real path) is announced
+once per spelling. On macOS, an agent with write access to a granted
+folder's parent can rename the folder to a case variant of a skip
+name, and the next launch drops it from the scan; that write access
+already allows moving the masked `.env` files themselves, so it grants
+nothing new. Recorded as accepted gaps, not defects to be re-reported.
 
 The scan also skips the Nix store (`/nix/store`), even when you grant it or
 a folder that contains it. On NixOS every installed program lives there, so

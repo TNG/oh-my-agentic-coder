@@ -216,6 +216,31 @@ in /p/default.json.`
 	if !strings.Contains(noPath.Error(), "in your sandbox profile.") {
 		t.Errorf("empty ProfilePath must read \"your sandbox profile\": %v", noPath)
 	}
+
+	// The refused root is the working directory: the skip_dir_names
+	// advice fits nothing, so it is replaced by the workdir note.
+	workdirOnly := &IncompleteScanError{Roots: []string{"/w/monorepo"}, Limit: 1000000, ProfilePath: "/p/default.json", Workdir: "/w/monorepo"}
+	wantWorkdirOnly := `the .env scan of /w/monorepo stopped after 1,000,000 entries.
+omac cannot ask whether to continue because there is no terminal, so nothing was started.
+Fix it in /p/default.json, then start again:
+  - raise the limit:            "filesystem": {"deny_scan": {"max_entries": 2000000}}
+/w/monorepo is your working directory, which the .env scan always covers, so skip_dir_names cannot skip it; only raising the limit helps here.
+To find the right limit, run ` + "`omac start`" + ` in a terminal once and choose "continue";
+omac prints the value it needed when the session ends.`
+	if got := workdirOnly.Error(); got != wantWorkdirOnly {
+		t.Errorf("workdir-only text:\n%s\nwant:\n%s", got, wantWorkdirOnly)
+	}
+
+	// A granted cache refused alongside the workdir keeps the skip
+	// advice for itself and notes the workdir exception.
+	mixed := &IncompleteScanError{Roots: []string{"/cache", "/w/monorepo"}, Limit: 1000000, ProfilePath: "/p/default.json", Workdir: "/w/monorepo"}
+	got := mixed.Error()
+	if !strings.Contains(got, "skip_dir_names") {
+		t.Errorf("a mixed refusal must keep the skip_dir_names advice for the granted root:\n%s", got)
+	}
+	if !strings.Contains(got, "/w/monorepo is your working directory") {
+		t.Errorf("a mixed refusal must note the workdir exception:\n%s", got)
+	}
 }
 
 // smallScanLimitEntries is the scan cap tests put in the profile, so a

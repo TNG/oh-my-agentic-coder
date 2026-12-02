@@ -157,6 +157,21 @@ func (g *Grants) prepareMarkers() (func(), error) {
 // workdir access level into a Grants value. notices receives skip
 // notices for nonexistent paths.
 func ResolveGrants(p *sandboxprofile.Profile, workdir string, notices io.Writer) (*Grants, error) {
+	return resolveGrants(p, workdir, notices, nil)
+}
+
+// ResolveGrantsWithScreen is ResolveGrants for the launch path: screen
+// additionally receives the `not scanning` notices for granted folders
+// the default profile does not grant itself, so a user-chosen grant
+// losing its .env masking is visible on the terminal before the
+// harness takes it over. Notices the default profile explains stay on
+// notices: they are expected on every machine. A nil screen behaves
+// exactly like ResolveGrants.
+func ResolveGrantsWithScreen(p *sandboxprofile.Profile, workdir string, notices, screen io.Writer) (*Grants, error) {
+	return resolveGrants(p, workdir, notices, screen)
+}
+
+func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io.Writer) (*Grants, error) {
 	base := sandboxprofile.PlatformBaseline()
 
 	read, err := sandboxprofile.ExpandExisting(append(append([]string{}, base.Read...), p.Filesystem.Read...), notices)
@@ -242,7 +257,7 @@ func ResolveGrants(p *sandboxprofile.Profile, workdir string, notices io.Writer)
 	approved, refused := splitAcceptedRoots(incomplete, p.DenyScanAcceptIncomplete())
 	if len(refused) > 0 {
 		return nil, newIncompleteScanError(refused, scanParams.limit, p.DenyScanDecided(),
-			denyGlobs(p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny), p.Filesystem.OverrideDeny)
+			denyGlobs(p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny), p.Filesystem.OverrideDeny, workdir)
 	}
 	if notices != nil {
 		for _, scan := range approved {
@@ -256,19 +271,39 @@ func ResolveGrants(p *sandboxprofile.Profile, workdir string, notices io.Writer)
 			scanParams.limit, strings.Join(byName.roots, ", "))
 	}
 	if notices != nil {
+		// The default profile grants its own skip-named caches
+		// (~/.nvm, ~/.rustup), whose notices are expected on every
+		// machine. A drop the defaults do not explain is a grant the
+		// user added, so its notice also goes to screen, where a
+		// protection loss is visible before the harness owns the
+		// terminal.
+		var defaultRoots []string
+		if screen != nil && len(dropped) > 0 {
+			defaultRoots = defaultProfileGrantRoots()
+		}
 		for _, d := range dropped {
 			// A root kept on the scan inside the dropped folder (the
 			// workdir join, or another grant) makes the flat claim
-			// false, so qualify the notice in that shape.
+			// false, so qualify the notice in that shape. The workdir
+			// is named only when it is the nested root: a nested grant
+			// with the workdir elsewhere must not claim it.
 			nested := ""
 			for _, r := range denyScan {
-				if insideFolder(r, d.root) {
+				if !insideFolder(r, d.root) {
+					continue
+				}
+				nested = " (folders inside it that are granted separately are still scanned)"
+				if sameFile(r, workdir) {
 					nested = " (folders inside it that are granted separately, your working directory included, are still scanned)"
 					break
 				}
 			}
-			fmt.Fprintf(notices, "omac sandbox: notice: not scanning %s: %s is on the .env scan's skip list, so this scan does not hide .env files in it%s; deny them by path if they need hiding\n",
+			line := fmt.Sprintf("omac sandbox: notice: not scanning %s: %s is on the .env scan's skip list, so this scan does not hide .env files in it%s; to hide one, add its path to filesystem.deny in your sandbox profile\n",
 				d.root, filepath.Base(d.matched), nested)
+			fmt.Fprint(notices, line)
+			if screen != nil && !rootListed(d.root, defaultRoots) {
+				fmt.Fprint(screen, line)
+			}
 		}
 	}
 
@@ -582,7 +617,8 @@ type droppedRoot struct {
 // not announced, because the workdir join puts it back on the scan.
 // The second return lists the remaining dropped roots, so callers can
 // announce that the .env scan never reaches them and which skip-list
-// name matched.
+// name matched: one entry per granted spelling, so a symlink alias and
+// the real path of one folder are announced once each.
 func denyScanRoots(p *sandboxprofile.Profile, workdir string) ([]string, []droppedRoot, error) {
 	roots, err := sandboxprofile.ExpandExisting(
 		append(append(append([]string{}, p.Filesystem.Read...), p.Filesystem.Write...), p.Filesystem.Allow...),
@@ -590,6 +626,10 @@ func denyScanRoots(p *sandboxprofile.Profile, workdir string) ([]string, []dropp
 	if err != nil {
 		return nil, nil, err
 	}
+	// Dedupe before the filter, so a cache granted in both Read and
+	// Allow reaches the drop callback once and dropped needs no dedupe
+	// of its own.
+	roots = dedupe(roots)
 	skipNames := denyScanParamsFor(p).skipNames
 	workdirJoins := p.Workdir.Access != "" && p.Workdir.Access != sandboxprofile.AccessNone
 	var dropped []droppedRoot
@@ -610,7 +650,7 @@ func denyScanRoots(p *sandboxprofile.Profile, workdir string) ([]string, []dropp
 		roots = append(roots, workdir)
 	}
 	roots = slices.DeleteFunc(roots, inDenyScanSkipPath)
-	return dedupe(roots), dedupeDropped(dropped), nil
+	return dedupe(roots), dropped, nil
 }
 
 // skipMatchedName returns the path form of grant r whose basename is
@@ -627,6 +667,21 @@ func skipMatchedName(r string, skipNames map[string]bool) (string, bool) {
 		}
 	}
 	if runtime.GOOS != "darwin" {
+		return "", false
+	}
+	// The retry lists the grant's parent directory, so skip it when no
+	// skip name case-folds to the spelled basename: onDiskBase can only
+	// return a case variant of it, which the caller then needs on the
+	// skip list. This changes nothing but the cost.
+	base := filepath.Base(r)
+	foldable := false
+	for name := range skipNames {
+		if strings.EqualFold(name, base) {
+			foldable = true
+			break
+		}
+	}
+	if !foldable {
 		return "", false
 	}
 	name, ok := onDiskBase(r)
@@ -660,19 +715,20 @@ func onDiskBase(r string) (string, bool) {
 	return "", false
 }
 
-// dedupeDropped keeps one entry per dropped root, in dedupe's order.
-func dedupeDropped(in []droppedRoot) []droppedRoot {
-	seen := make(map[string]bool, len(in))
-	var out []droppedRoot
-	for _, d := range in {
-		if d.root == "" || seen[d.root] {
-			continue
-		}
-		seen[d.root] = true
-		out = append(out, d)
+// defaultProfileGrantRoots expands the compiled-in default profile's
+// own grants, so the not-scanning mirror can tell a default grant
+// (announced on every machine) from one the user added. An expansion
+// failure returns nil, which mirrors every drop: erring toward
+// visibility rather than silence.
+func defaultProfileGrantRoots() []string {
+	p := sandboxprofile.DefaultProfile()
+	roots, err := sandboxprofile.ExpandExisting(
+		append(append(append([]string{}, p.Filesystem.Read...), p.Filesystem.Write...), p.Filesystem.Allow...),
+		nil)
+	if err != nil {
+		return nil
 	}
-	slices.SortFunc(out, func(a, b droppedRoot) int { return strings.Compare(a.root, b.root) })
-	return out
+	return roots
 }
 
 // resolveDenyPaths resolves user deny entries and baseline workdir-protected

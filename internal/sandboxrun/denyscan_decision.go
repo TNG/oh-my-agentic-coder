@@ -87,7 +87,7 @@ func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask S
 			break
 		}
 		if ask == nil {
-			e := newIncompleteScanError(incomplete, s.params.limit, false, globs, p.Filesystem.OverrideDeny)
+			e := newIncompleteScanError(incomplete, s.params.limit, false, globs, p.Filesystem.OverrideDeny, workdir)
 			e.ProfilePath = profilePath
 			return nil, e
 		}

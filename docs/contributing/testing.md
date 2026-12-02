@@ -164,7 +164,7 @@ The `serve` probe requires opencode to be installable via [bun](https://bun.sh) 
 ### What to do when the drift suite fails
 
 - **`contract` failure**: the harness renamed or removed a flag omac depends on. Fix the harness descriptor in `internal/config/harness.go` and the e2e contract in `internal/e2e/harnesses.go`. `internal/config/harness.go` declares what CLI flags omac uses; `internal/e2e/harnesses.go` declares which of those to validate against the harness's `--help`.
-- **`launch` failure**: usually a sandbox grant or PATH issue. Run `omac doctor` to check whether the harness binary is on `PATH` and the sandbox backend is working. Check `~/.local/state/omac/sandbox.log` (Linux) or `~/Library/Logs/omac/sandbox.log` (macOS) for denied paths.
+- **`launch` failure**: usually a sandbox grant or PATH issue. Run `omac doctor` to check whether the harness binary is on `PATH` and the sandbox backend is working. Check `~/.local/state/omac/sandbox.log` for denied paths.
 - **`llm` failure**: often a model availability or auth issue, not an omac regression.
 
 ### Where results live

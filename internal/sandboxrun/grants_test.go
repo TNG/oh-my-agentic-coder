@@ -1265,10 +1265,13 @@ func TestResolveGrantsDenyScanSkipsDependencyDirs(t *testing.T) {
 		}
 	}
 	// The loop above builds its fixtures from the map, so a removed
-	// entry takes its coverage with it. Pin the load-bearing names,
-	// so a removal fails the suite instead of silently re-opening
-	// the scan-cap bug.
-	for _, name := range []string{"node_modules", ".git", ".conan2", ".m2", ".pnpm-store"} {
+	// entry takes its coverage with it. Pin the load-bearing names so a
+	// removal fails the suite instead of silently re-opening whole-tree
+	// walks at every launch: the default profile's own grants (~/.nvm,
+	// ~/.rustup), the tool-cache and doc-cited caches (~/.cache,
+	// ~/.cargo), the any-platform claim (Library), and the #540 cache
+	// (.conan2).
+	for _, name := range []string{"node_modules", ".git", ".conan2", ".m2", ".pnpm-store", ".nvm", ".rustup", ".cargo", ".cache", "Library"} {
 		if !denyScanSkipDirNames[name] {
 			t.Errorf("built-in skip name %q was removed from denyScanSkipDirNames", name)
 		}
@@ -1307,14 +1310,15 @@ func TestResolveGrantsDenyScanSkipsDirectlyGrantedCacheRoot(t *testing.T) {
 	if slices.Contains(g.ProtectedPaths, env) {
 		t.Errorf(".env directly inside a granted skip-named cache stays readable: %s", env)
 	}
-	want := "omac sandbox: notice: not scanning " + cache + ": .conan2 is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	want := "omac sandbox: notice: not scanning " + cache + ": .conan2 is on the .env scan's skip list, so this scan does not hide .env files in it; to hide one, add its path to filesystem.deny in your sandbox profile\n"
 	if !strings.Contains(notices.String(), want) {
 		t.Errorf("dropped grant must be announced: %q", notices.String())
 	}
 }
 
 // The same skip-named cache granted in two lists yields one notice:
-// denyScanRoots deduplicates the dropped roots before announcing them.
+// denyScanRoots deduplicates the grants before the drop filter, so the
+// drop is announced once.
 func TestResolveGrantsDenyScanAnnouncesDualGrantOnce(t *testing.T) {
 	setDenyByName(t, false)
 	wd := t.TempDir()
@@ -1336,6 +1340,82 @@ func TestResolveGrantsDenyScanAnnouncesDualGrantOnce(t *testing.T) {
 	}
 	if got := strings.Count(notices.String(), "not scanning "); got != 1 {
 		t.Errorf("a twice-granted cache must be announced once, got %d notices: %q", got, notices.String())
+	}
+}
+
+// The same skip-named cache granted under two spellings, a symlink
+// alias and the real path, is announced once per spelling: each grant
+// is its own notice naming the path the profile wrote, and collapsing
+// them by resolved folder would hide a spelling the user granted.
+func TestResolveGrantsDenyScanAnnouncesEachGrantSpelling(t *testing.T) {
+	setDenyByName(t, false)
+	wd := t.TempDir()
+	cache := filepath.Join(t.TempDir(), ".conan2")
+	if err := os.MkdirAll(cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "conan")
+	if err := os.Symlink(cache, link); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{link},
+			Allow:    []string{cache},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices strings.Builder
+	if _, err := ResolveGrants(p, wd, &notices); err != nil {
+		t.Fatalf("a cache granted under two spellings must not hit the entry limit: %v", err)
+	}
+	if got := strings.Count(notices.String(), "not scanning "); got != 2 {
+		t.Errorf("two granted spellings are announced once each, got %d notices: %q", got, notices.String())
+	}
+	for _, spelling := range []string{link, cache} {
+		if !strings.Contains(notices.String(), "not scanning "+spelling+":") {
+			t.Errorf("each granted spelling is named in its own notice: %q", notices.String())
+		}
+	}
+}
+
+// A not-scanning notice for a grant the default profile also grants
+// (~/.nvm) is baseline noise and stays on the notices writer. A grant
+// the user added is additionally written to the screen writer, so the
+// protection loss is visible before the harness takes over the
+// terminal.
+func TestResolveGrantsAnnouncesUserGrantOnScreen(t *testing.T) {
+	setDenyByName(t, false)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	nvm := filepath.Join(home, ".nvm")
+	if err := os.MkdirAll(nvm, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	userCache := filepath.Join(t.TempDir(), ".conan2")
+	if err := os.MkdirAll(userCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{
+			Read:     []string{nvm, userCache},
+			DenyScan: &sandboxprofile.DenyScan{MaxEntries: int64Ptr(20)},
+		},
+	}
+	var notices, screen strings.Builder
+	if _, err := ResolveGrantsWithScreen(p, t.TempDir(), &notices, &screen); err != nil {
+		t.Fatalf("skip-named grants must not hit the entry limit: %v", err)
+	}
+	if got := strings.Count(notices.String(), "not scanning "); got != 2 {
+		t.Fatalf("both dropped grants are announced on the notices writer, got %d: %q", got, notices.String())
+	}
+	if strings.Contains(screen.String(), nvm) {
+		t.Errorf("a default-profile grant is expected on every machine and stays log-only: %q", screen.String())
+	}
+	if !strings.Contains(screen.String(), "not scanning "+userCache+":") {
+		t.Errorf("a user-added grant losing .env masking must reach the screen: %q", screen.String())
 	}
 }
 
@@ -1496,15 +1576,17 @@ func TestResolveGrantsDenyScanAnnouncesNestedWorkdirStillScanned(t *testing.T) {
 	if !slices.Contains(g.ProtectedPaths, env) {
 		t.Errorf("the workdir inside a dropped root stays scanned: %v", g.ProtectedPaths)
 	}
-	want := "omac sandbox: notice: not scanning " + root + ": build is on the .env scan's skip list, so this scan does not hide .env files in it (folders inside it that are granted separately, your working directory included, are still scanned); deny them by path if they need hiding\n"
+	want := "omac sandbox: notice: not scanning " + root + ": build is on the .env scan's skip list, so this scan does not hide .env files in it (folders inside it that are granted separately, your working directory included, are still scanned); to hide one, add its path to filesystem.deny in your sandbox profile\n"
 	if !strings.Contains(notices.String(), want) {
 		t.Errorf("the notice must stay true while the workdir inside is scanned: %q", notices.String())
 	}
 }
 
 // A second grant inside a dropped skip-named root is a scan root of its
-// own, so the notice for the dropped root must carry the same
-// qualifier: the nested grant's .env files stay masked.
+// own, so the notice for the dropped root must carry the nested
+// qualifier without naming the working directory: the workdir is a
+// different folder here, and claiming it is scanned inside this root
+// would be false.
 func TestResolveGrantsDenyScanAnnouncesNestedGrantStillScanned(t *testing.T) {
 	setDenyByName(t, false)
 	root := filepath.Join(t.TempDir(), "build")
@@ -1525,7 +1607,7 @@ func TestResolveGrantsDenyScanAnnouncesNestedGrantStillScanned(t *testing.T) {
 	if !slices.Contains(g.ProtectedPaths, env) {
 		t.Errorf("a grant inside a dropped root stays scanned: %v", g.ProtectedPaths)
 	}
-	want := "omac sandbox: notice: not scanning " + root + ": build is on the .env scan's skip list, so this scan does not hide .env files in it (folders inside it that are granted separately, your working directory included, are still scanned); deny them by path if they need hiding\n"
+	want := "omac sandbox: notice: not scanning " + root + ": build is on the .env scan's skip list, so this scan does not hide .env files in it (folders inside it that are granted separately are still scanned); to hide one, add its path to filesystem.deny in your sandbox profile\n"
 	if !strings.Contains(notices.String(), want) {
 		t.Errorf("the notice must stay true while a grant inside is scanned: %q", notices.String())
 	}
@@ -1558,7 +1640,7 @@ func TestResolveGrantsDenyScanSkipsProfileNamedGrantedRoot(t *testing.T) {
 	if slices.Contains(g.ProtectedPaths, env) {
 		t.Errorf(".env inside a root dropped by a profile skip name stays readable: %s", env)
 	}
-	want := "omac sandbox: notice: not scanning " + cache + ": build-gradle is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	want := "omac sandbox: notice: not scanning " + cache + ": build-gradle is on the .env scan's skip list, so this scan does not hide .env files in it; to hide one, add its path to filesystem.deny in your sandbox profile\n"
 	if !strings.Contains(notices.String(), want) {
 		t.Errorf("a root dropped by a profile skip name must be announced: %q", notices.String())
 	}
@@ -1598,7 +1680,7 @@ func TestResolveGrantsDenyScanSkipsSymlinkedSkipNamedRoot(t *testing.T) {
 			t.Errorf(".env inside a symlinked skip-named tree stays readable: %s", spelling)
 		}
 	}
-	want := "omac sandbox: notice: not scanning " + link + ": build is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	want := "omac sandbox: notice: not scanning " + link + ": build is on the .env scan's skip list, so this scan does not hide .env files in it; to hide one, add its path to filesystem.deny in your sandbox profile\n"
 	if !strings.Contains(notices.String(), want) {
 		t.Errorf("the notice must name the matched basename, not the symlink's own name: %q", notices.String())
 	}
@@ -1634,10 +1716,43 @@ func TestResolveGrantsDenyScanSkipsCaseVariantGrantedRoot(t *testing.T) {
 	if slices.Contains(g.ProtectedPaths, env) {
 		t.Errorf(".env inside a case-variant granted cache stays readable: %s", env)
 	}
-	want := "omac sandbox: notice: not scanning " + misCased + ": .conan2 is on the .env scan's skip list, so this scan does not hide .env files in it; deny them by path if they need hiding\n"
+	want := "omac sandbox: notice: not scanning " + misCased + ": .conan2 is on the .env scan's skip list, so this scan does not hide .env files in it; to hide one, add its path to filesystem.deny in your sandbox profile\n"
 	if !strings.Contains(notices.String(), want) {
 		t.Errorf("the notice must name the on-disk spelling, not the grant's: %q", notices.String())
 	}
+}
+
+// onDiskBase resolves a grant's spelled basename to the folder's
+// on-disk name: the case variant wins only where the exact spelling
+// does not sit next to it, and no variant means no match. The sibling
+// pair needs a filesystem that holds two case-variant names, so the
+// exact-spelling case skips where it cannot be built.
+func TestOnDiskBase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("case variant", func(t *testing.T) {
+		name, ok := onDiskBase(filepath.Join(dir, "BUILD"))
+		if !ok || name != "build" {
+			t.Errorf("a spelled basename with only a case variant on disk must resolve to it: got %q, %v", name, ok)
+		}
+	})
+	t.Run("no variant", func(t *testing.T) {
+		if name, ok := onDiskBase(filepath.Join(dir, "dist")); ok {
+			t.Errorf("a basename with no case variant on disk must not match: got %q", name)
+		}
+	})
+	t.Run("exact spelling wins", func(t *testing.T) {
+		exact := filepath.Join(dir, "BUILD")
+		if err := os.Mkdir(exact, 0o755); err != nil {
+			t.Skipf("the filesystem does not hold two case-variant names: %v", err)
+		}
+		if name, ok := onDiskBase(exact); ok {
+			t.Errorf("the exact spelling must win over the variant sibling: got %q, %v", name, ok)
+		}
+	})
 }
 
 // TestResolveGrantsDenyScanPrunesProtectedDirs covers layer 1: the walk

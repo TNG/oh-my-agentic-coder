@@ -217,12 +217,14 @@ On macOS only, if you must keep the daemon, you can grant loopback with `"networ
 
 ### The .env scan of a folder stopped after N entries
 
-omac looks for `.env` files in every folder it grants, to hide them from the agent. It skips the dependency and cache trees listed in [Security model](./security.md#filesystem); your working directory is always scanned, even when its name is on that list. A folder with more files than the limit (1,000,000 by default) cannot be fully checked. In a terminal, omac asks whether to continue scanning, start with incomplete protection, or abort. Without a terminal it does not start.
+omac looks for `.env` files in every folder it grants, to hide them from the agent. It skips the dependency and cache trees listed in [Security model](./security.md#filesystem); your working directory is always scanned, even when its name is on that list (unless the profile grants the workdir no access, `workdir.access: "none"`). A folder with more files than the limit (1,000,000 by default) cannot be fully checked. In a terminal, omac asks whether to continue scanning, start with incomplete protection, or abort. Without a terminal it does not start.
 
 Fix it in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json`), then start again:
 
 - Raise the limit: `{"filesystem": {"deny_scan": {"max_entries": 2000000}}}`
 - Or skip folders that hold no secrets, such as build output: `{"filesystem": {"deny_scan": {"skip_dir_names": ["build-gradle"]}}}`
+
+`skip_dir_names` cannot cover your working directory, which always joins the scan: when the over-limit folder is it, only raising the limit helps.
 
 To find the right limit, run `omac start` in a terminal once and choose "continue". When the session ends, omac prints the value it needed. See [Security model](./security.md#filesystem) for what "start with incomplete protection" leaves readable.
 
@@ -231,13 +233,19 @@ To find the right limit, run `omac start` in a terminal once and choose "continu
 omac announces a granted folder when the `.env` scan skips it because the
 folder's name, or for a link the name of the folder it points to, is on
 the scan's skip list (see [Security model](./security.md#filesystem)).
-Your working directory is never announced: the scan always covers it. The
-default profile grants `~/.nvm` and `~/.rustup`, and both names are on the
-list, so on a machine with nvm or rustup installed the notice is expected
-at every launch. To hide a secret inside such a folder anyway, deny its
-path with `filesystem.deny`, for example `"~/.conan2/.env"`. During
-terminal launches omac writes the notice to the sandbox log
-(`~/.local/state/omac/sandbox.log`) rather than to the screen.
+Your working directory is never announced: the scan always covers it
+(unless the profile grants the workdir no access, `workdir.access:
+"none"`). The default profile grants `~/.nvm` and `~/.rustup`, and both
+names are on the list, so on a machine with nvm or rustup installed the
+notice is expected at every launch. To hide a secret inside such a
+folder anyway, deny its path with `filesystem.deny`, for example
+`"~/.conan2/.env"`; on Linux this hides a file that exists at launch,
+while one that appears in the folder later in the session stays
+readable (on macOS the deny covers files created later too). During
+terminal launches omac writes every notice to the sandbox log
+(`~/.local/state/omac/sandbox.log`), and the notices for granted
+folders the default profile does not itself grant are also printed on
+the screen before the harness starts.
 
 ### Undo a network allow/deny decision
 
