@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -326,4 +327,100 @@ func TestRunChecksConfigBeforeDispatchButAfterHelp(t *testing.T) {
 	if entries, _ := os.ReadDir("."); len(entries) != 0 {
 		t.Errorf("omac created %v in the current directory", entries)
 	}
+}
+
+// printedCommand returns the command line that follows the given heading in a
+// refusal message.
+func printedCommand(t *testing.T, msg, heading string) string {
+	t.Helper()
+	lines := strings.Split(msg, "\n")
+	for i, line := range lines {
+		if strings.Contains(line, heading) && i+1 < len(lines) {
+			return strings.TrimSpace(lines[i+1])
+		}
+	}
+	t.Fatalf("no command under %q in:\n%s", heading, msg)
+	return ""
+}
+
+// awkwardPreflightFixture puts both folders under a path with a space and a
+// single quote, the characters a pasted shell command most easily trips on.
+func awkwardPreflightFixture(t *testing.T) preflightFixture {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "it's here")
+	home := filepath.Join(root, "home")
+	xdg := filepath.Join(root, "x d g")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	return preflightFixture{
+		configDir: filepath.Join(xdg, "omac"),
+		oldDir:    filepath.Join(home, ".config", "omac"),
+	}
+}
+
+func runShell(t *testing.T, command string) {
+	t.Helper()
+	if out, err := exec.Command("sh", "-c", command).CombinedOutput(); err != nil {
+		t.Fatalf("printed command failed: %v\n%s\ncommand: %s", err, out, command)
+	}
+}
+
+// The printed commands are the only way out of the refusal, so they are run
+// as printed instead of being compared as text.
+func TestPreflightPrintedCommandsResolveTheRefusal(t *testing.T) {
+	const keep, fresh = "To keep them:", "To start with the built-in defaults"
+	leaveBehind := map[string]func(t *testing.T, fx preflightFixture){
+		"profiles and config.yaml": func(t *testing.T, fx preflightFixture) {
+			writeFile(t, filepath.Join(fx.oldDir, "sandbox-profiles", "default.json"))
+			writeFile(t, filepath.Join(fx.oldDir, "config.yaml"))
+		},
+		"profiles only": func(t *testing.T, fx preflightFixture) {
+			writeFile(t, filepath.Join(fx.oldDir, "sandbox-profiles", "default.json"))
+		},
+		"config.yaml only": func(t *testing.T, fx preflightFixture) {
+			writeFile(t, filepath.Join(fx.oldDir, "config.yaml"))
+		},
+	}
+	for name, setup := range leaveBehind {
+		for _, heading := range []string{keep, fresh} {
+			t.Run(name+"/"+heading, func(t *testing.T) {
+				fx := awkwardPreflightFixture(t)
+				setup(t, fx)
+				code, msg := runPreflight("start")
+				if code != ExitConfigInvalid {
+					t.Fatalf("fixture is not refused: code = %d", code)
+				}
+
+				runShell(t, printedCommand(t, msg, heading))
+
+				if code, msg := runPreflight("start"); code != ExitOK {
+					t.Fatalf("still refused after the printed command: code = %d\n%s", code, msg)
+				}
+				copied := filepath.Join(fx.configDir, "sandbox-profiles", "default.json")
+				hadProfiles := name != "config.yaml only"
+				assertExists(t, copied, heading == keep && hadProfiles)
+			})
+		}
+	}
+}
+
+func TestRunRefusesConfigLeftInOldFolderForEverySubcommandButVersionAndHelp(t *testing.T) {
+	fx := newPreflightFixture(t)
+	writeFile(t, filepath.Join(fx.oldDir, "sandbox-profiles", "default.json"))
+
+	for _, subcommand := range []string{"list", "doctor", "update"} {
+		if code := Run([]string{subcommand}, "test"); code != ExitConfigInvalid {
+			t.Errorf("omac %s: exit code = %d, want %d", subcommand, code, ExitConfigInvalid)
+		}
+	}
+	if code := Run([]string{"version"}, "test"); code != ExitOK {
+		t.Errorf("omac version: exit code = %d, want %d", code, ExitOK)
+	}
+	if code := Run([]string{"list", "--help"}, "test"); code == ExitConfigInvalid {
+		t.Error("omac list --help was stopped by the config check")
+	}
+	assertExists(t, fx.configDir, false)
 }
