@@ -87,11 +87,10 @@ developer running them from such a checkout, for example a WSL setup on
 - `buildOmac` in `internal/e2e` keeps its `OMAC_BIN` override (a prebuilt
   binary for the "E2E: drift" workflow) and otherwise calls
   `testbuild.Omac`.
-- A guard test in `internal/testbuild` reads every Go file in the
-  repository as text and fails if a line outside `internal/testbuild`
-  starts `go build` or `go install` through `exec.Command` or
-  `exec.CommandContext`. It runs in the default `go test ./...`, so every
-  PR runs it.
+- A guard test in `internal/testbuild` parses Go source regardless of
+  build tags and reports direct calls to `go build` or `go install`
+  through `exec.Command` or `exec.CommandContext`. It runs in the default
+  `go test ./...`, so every PR runs it.
 - The WSL2 jobs of "E2E: full" and "E2E: drift" make `git` accept their
   checkout with `git config --global --add safe.directory "$PWD"`.
 - `internal/ciguard/doc.go` stops claiming that its tests need the `vuln`
@@ -115,11 +114,9 @@ checkout where `git` fails. The helper's regression test with a fake
 points to change together. `internal/ciguard` would also run it, but its
 package is about the security of CI workflows and release scripts.
 
-**The guard matches lines of text instead of parsing Go.** This follows
-`TestHintsUseDocumentedFlagOrder` in `internal/cli/hints_test.go`, and
-reviewers can read the whole guard at a glance. It misses a call where
-`"go",` and `"build"` are on separate lines, which `gofmt` does not create.
-Switching to `go/parser` later is local to one test file.
+**The guard parses syntax, not types.** Go's standard parser distinguishes
+calls from comments and handles line breaks and context expressions
+without loading packages.
 
 **A shortcut `Omac` next to `Binary`.** Nine of the twelve builds are of
 `omac`.
@@ -159,10 +156,8 @@ None.
 
 ## Risks
 
-- **The guard reads only literal arguments on one line.** A call that
-  builds its arguments in a variable, for example
-  `exec.Command("go", args...)`, or that breaks the line between `"go",`
-  and `"build"`, is not detected. No such call exists today.
+- **The guard checks only literal program and subcommand arguments.**
+  Calls such as `exec.Command("go", args...)` are not detected.
 - **Shell scripts are not covered.** `scripts/` and workflow `run:` blocks
   can still call `go build` without the flag.
 - **No CI job exercises a failing `git` after this change.** The fake-`git`

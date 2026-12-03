@@ -26,6 +26,16 @@ func TestBinaryBuildsWhenGitFails(t *testing.T) {
 	bin := Binary(t, Build{Package: ".", Name: "probe", Dir: moduleDir})
 
 	assertExecutable(t, bin, "probe")
+
+	t.Run("extra flags cannot enable VCS stamping", func(t *testing.T) {
+		bin := Binary(t, Build{
+			Package: ".",
+			Name:    "probe",
+			Dir:     moduleDir,
+			Flags:   []string{"-buildvcs=true"},
+		})
+		assertExecutable(t, bin, "probe")
+	})
 }
 
 func TestOmacBuildsOmac(t *testing.T) {

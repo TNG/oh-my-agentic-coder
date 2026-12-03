@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Tests build helper binaries without VCS stamping
-Every test in this repository that compiles a Go binary SHALL do so through `internal/testbuild`, which SHALL pass `-buildvcs=false` to `go build`. A test build SHALL succeed whether or not `git` works in the checkout, so that test results do not depend on how or where the repository was checked out or which user runs the tests.
+Every test in this repository that compiles a Go binary SHALL do so through `internal/testbuild`, which SHALL pass `-buildvcs=false` after caller-supplied build flags. A test build SHALL succeed whether or not `git` works in the checkout, so that test results do not depend on how or where the repository was checked out or which user runs the tests.
 
 #### Scenario: git fails in the checkout
 - **WHEN** a test builds a module that has a `.git` directory through `testbuild.Binary`, the first `git` on `PATH` exits with status 128, and `GOFLAGS` is empty
@@ -14,7 +14,7 @@ Every test in this repository that compiles a Go binary SHALL do so through `int
 - **THEN** none of them fails with `error obtaining VCS status`
 
 ### Requirement: Guard against direct go build calls in tests
-A test in `internal/testbuild` SHALL read every Go file in the repository as text, regardless of build tags, and SHALL fail if a non-comment line outside `internal/testbuild` calls `exec.Command` or `exec.CommandContext` with the literal program `go` followed by the literal subcommand `build` or `install`. The failure SHALL name each offending `file:line` and the helper to use instead. The guard SHALL run in the default `go test ./...`, without extra build tags.
+A test in `internal/testbuild` SHALL parse Go source outside `internal/testbuild` regardless of build tags and SHALL fail on a direct call to `os/exec.Command` or `os/exec.CommandContext` with literal program `go` (or a path to `go`) and literal subcommand `build` or `install`. Line breaks and the context expression SHALL NOT affect detection. The failure SHALL name each offending `file:line` and the helper to use instead. The guard SHALL run in the default `go test ./...`, without extra build tags.
 
 #### Scenario: New direct build call
 - **WHEN** a pull request adds `exec.Command("go", "build", "-o", bin, "./cmd/omac")` to a file tagged `//go:build linux`

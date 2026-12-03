@@ -31,8 +31,8 @@ func Binary(tb testing.TB, b Build) string {
 	out := filepath.Join(tb.TempDir(), b.Name)
 	// Without -buildvcs=false, go build asks git for the commit and fails
 	// wherever git rejects the checkout, e.g. one owned by another user.
-	args := append([]string{"build", "-buildvcs=false"}, b.Flags...)
-	args = append(args, "-o", out, b.Package)
+	args := append([]string{"build"}, b.Flags...)
+	args = append(args, "-buildvcs=false", "-o", out, b.Package)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = b.Dir
 	if output, err := cmd.CombinedOutput(); err != nil {

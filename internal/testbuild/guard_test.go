@@ -1,16 +1,17 @@
 package testbuild
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
-
-var directGoBuild = regexp.MustCompile(`exec\.Command(Context)?\([^"\n]*"[^"]*\bgo",\s*"(build|install)"`)
 
 var skippedDirs = map[string]bool{
 	".git":         true,
@@ -19,9 +20,6 @@ var skippedDirs = map[string]bool{
 	"website":      true,
 }
 
-// TestNoDirectGoBuildInTests keeps every test build on Binary or Omac. The
-// files are read as text, so files behind build tags such as linux or e2e
-// are checked on every OS.
 func TestNoDirectGoBuildInTests(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
@@ -48,13 +46,13 @@ func TestNoDirectGoBuildInTests(t *testing.T) {
 		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
-		src, err := os.ReadFile(path)
+		lines, err := directGoBuildLines(path, nil)
 		if err != nil {
 			return err
 		}
 		rel, _ := filepath.Rel(root, path)
-		for _, line := range directGoBuildLines(string(src)) {
-			t.Errorf("%s:%d runs go build directly; use testbuild.Binary or testbuild.Omac", rel, line)
+		for _, line := range lines {
+			t.Errorf("%s:%d runs go build or go install directly; use testbuild.Binary or testbuild.Omac", rel, line)
 		}
 		return nil
 	})
@@ -66,34 +64,90 @@ func TestNoDirectGoBuildInTests(t *testing.T) {
 func TestDirectGoBuildLinesFindsCalls(t *testing.T) {
 	src := `package x
 
+import "os/exec"
+
 // exec.Command("go", "build") in a comment is fine.
+/*
+exec.Command("go", "build") in a block comment is fine too.
+*/
 func f() {
 	exec.Command("go", "build", "-o", bin, "./cmd/omac")
 	exec.CommandContext(ctx, "/usr/local/go/bin/go", "install", "./cmd/omac")
 	exec.CommandContext(t.Context(), "go", "build", "./cmd/omac")
 	exec.CommandContext(context.Background(), "go", "install", ".")
+	exec.CommandContext(context.WithValue(ctx, "key", value), "go", "build", ".")
+	exec.Command(
+		"go", "install", ".",
+	)
 	exec.Command("go", "run", ".")
 	exec.Command("cargo", "build")
 }
 `
-	got := directGoBuildLines(src)
-	want := []int{5, 6, 7, 8}
+	got, err := directGoBuildLines("probe.go", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{10, 11, 12, 13, 14, 15}
 	if !slices.Equal(got, want) {
 		t.Errorf("directGoBuildLines = %v, want %v", got, want)
 	}
 }
 
-// directGoBuildLines returns the 1-based numbers of non-comment lines that
-// start go build or go install through os/exec.
-func directGoBuildLines(src string) []int {
-	var lines []int
-	for i, line := range strings.Split(src, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "//") {
-			continue
-		}
-		if directGoBuild.MatchString(line) {
-			lines = append(lines, i+1)
+func directGoBuildLines(filename string, src any) ([]int, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	execNames := map[string]bool{}
+	for _, imp := range file.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		if path == "os/exec" {
+			name := "exec"
+			if imp.Name != nil {
+				name = imp.Name.Name
+			}
+			execNames[name] = true
 		}
 	}
-	return lines
+	var lines []int
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fun, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkg, ok := fun.X.(*ast.Ident)
+		if !ok || !execNames[pkg.Name] {
+			return true
+		}
+		program := 0
+		switch fun.Sel.Name {
+		case "Command":
+		case "CommandContext":
+			program = 1
+		default:
+			return true
+		}
+		if len(call.Args) > program+1 && filepath.Base(stringLiteral(call.Args[program])) == "go" {
+			switch stringLiteral(call.Args[program+1]) {
+			case "build", "install":
+				lines = append(lines, fset.PositionFor(call.Pos(), false).Line)
+			}
+		}
+		return true
+	})
+	return lines, nil
+}
+
+func stringLiteral(expr ast.Expr) string {
+	lit, ok := ast.Unparen(expr).(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	value, _ := strconv.Unquote(lit.Value)
+	return value
 }

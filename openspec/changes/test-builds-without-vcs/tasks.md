@@ -21,7 +21,7 @@ chmod +x /tmp/fakegit/git
 ## 2. Helper package (`internal/testbuild`)
 
 - [x] 2.1 `Binary(tb, Build{Package, Name, Dir, Flags})` runs
-  `go build -buildvcs=false <Flags> -o <tb.TempDir()>/<Name> <Package>` in
+  `go build <Flags> -buildvcs=false -o <tb.TempDir()>/<Name> <Package>` in
   `Dir`, fails the test with go's output on error, and returns the path
 - [x] 2.2 Regression test, required: `Binary` builds a probe module of
   the test's own, which has an empty `.git` directory, with the fake `git`
@@ -35,20 +35,17 @@ chmod +x /tmp/fakegit/git
 
 ## 3. Guard test (`internal/testbuild`)
 
-Follow `TestHintsUseDocumentedFlagOrder` in `internal/cli/hints_test.go`.
-
 - [x] 3.1 Walk the repository from the module root, skipping `.git`,
-  `.worktrees`, `node_modules`, `website` and `internal/testbuild`. Read
-  every `.go` file as text, whatever its build tags
-- [x] 3.2 Skip comment lines. Report every line where `exec.Command` or
+  `.worktrees`, `node_modules`, `website` and `internal/testbuild`. Parse
+  Go files regardless of build tags
+- [x] 3.2 Report each call where `exec.Command` or
   `exec.CommandContext` (with any context argument) gets the literal
   program `go`, or a path ending in `/go`, followed by the literal
   subcommand `build` or `install`. The failure lists `file:line` for each
   hit and says to use `testbuild.Binary` or `testbuild.Omac`
 - [x] 3.3 Control test: on a small in-memory snippet, the same matcher
   reports each direct `go build` or `go install` call and nothing for
-  comments, `go run` or other programs, so a broken pattern cannot make
-  the guard pass silently
+  line or block comments, `go run` or other programs
 - [x] 3.4 Before migrating, run the guard and check it reports all twelve
   call sites
 
