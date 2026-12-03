@@ -24,7 +24,7 @@ func runDeregister(args []string, env *Env) int {
 		purgeFields   = fs.Bool("purge-fields", false, "Also delete this skill's entries from .opencode/skill-config.yaml.")
 		purgeDefaults = fs.Bool("purge-defaults", false, "Also delete this skill's remembered global defaults (secrets + config).")
 		harnessName   = fs.String("harness", "", "Deregister only the entry for this harness (opencode|claude). Default: the first matching entry. Use when a skill name is registered under multiple harnesses.")
-		globalOnly    = fs.Bool("global", false, "Force deregistration from the user-global registry (~/.config/omac), not the workdir layer.")
+		globalOnly    = fs.Bool("global", false, "Force deregistration from the user-global registry, not the workdir layer.")
 		prune         = fs.Bool("prune", false, "Remove every stale registration (workdir + global) whose skill directory no longer exists. Ignores the <skill> argument.")
 		assumeYes     = fs.Bool("yes", false, "Do not prompt before deleting an unregistered skill's source directory.")
 	)

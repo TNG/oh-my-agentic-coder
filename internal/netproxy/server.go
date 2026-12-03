@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/intent"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // connectTimeout bounds the upstream dial (and the early DNS resolve).
@@ -154,10 +155,10 @@ The destination was never contacted.
 To allow this host, either:
   - answer "Allow" in the network prompt (if enabled),
   - add it to network.allow_domain in your sandbox profile
-    (~/.config/omac/sandbox-profiles/<profile>.json),
+    (%s),
   - or remove a matching deny entry from network.deny_domain or the
     <profile>.pages.json learned-policy file.
-%s`, host, v.Reason, host, registryDenyHint(host, v.Reason))
+%s`, host, v.Reason, host, pathutil.SandboxProfileHint("<profile>.json"), registryDenyHint(host, v.Reason))
 	}
 }
 

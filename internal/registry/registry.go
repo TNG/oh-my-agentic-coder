@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // SchemaVersion is the current on-disk format version.
@@ -70,24 +71,15 @@ func LockPath(workdir string) string {
 	return filepath.Join(workdir, ".opencode", "sidecar.json.lock")
 }
 
-// GlobalDir returns the directory that holds user-global registration
-// state. It honors $XDG_CONFIG_HOME when set (per the XDG Base
-// Directory spec), falling back to $HOME/.config. The leaf is
-// "omac" to match the launcher config's global location
-// (~/.config/omac/config.yaml; see config.LoadLauncher).
-//
-// An empty string is returned when neither XDG_CONFIG_HOME nor a home
-// directory can be determined; callers should treat that as "no
-// global store available" and fall back to workdir-only behavior.
+// GlobalDir returns omac's config directory (pathutil.ConfigDir), or "" when
+// it cannot be resolved; callers treat "" as "no global store available" and
+// fall back to workdir-only behavior.
 func GlobalDir() string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "omac")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	dir, err := pathutil.ConfigDir()
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "omac")
+	return dir
 }
 
 // GlobalPath returns the user-global registry file path, or "" when no

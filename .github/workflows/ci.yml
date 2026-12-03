@@ -73,7 +73,19 @@ jobs:
         run: go build -v ./...
 
       - name: Test
-        run: go test -race -count=1 -timeout=5m ./...
+        # XDG_CONFIG_HOME points at an empty folder. A test that reaches omac's
+        # config through the variable, instead of through its isolated HOME,
+        # leaves files there. On a developer machine that folder would be the
+        # developer's real config. The Go toolchain's own go/ folder is ignored.
+        run: |
+          export XDG_CONFIG_HOME="$(mktemp -d)"
+          go test -race -count=1 -timeout=5m ./...
+          leaked="$(find "$XDG_CONFIG_HOME" -mindepth 1 -maxdepth 1 ! -name go)"
+          if [ -n "$leaked" ]; then
+            echo "::error::tests wrote into XDG_CONFIG_HOME; call testenv.ClearXDGBaseDirs from the package's TestMain"
+            find "$XDG_CONFIG_HOME" -mindepth 1 ! -path "$XDG_CONFIG_HOME/go*" | head -20
+            exit 1
+          fi
 
   wsl2-session:
     # WSL2-style degraded session. WSL2 distros commonly run without systemd

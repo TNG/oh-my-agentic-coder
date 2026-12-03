@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -224,11 +225,11 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 				"  program it runs) can ignore them and open a direct network connection,\n"+
 				"  and nothing at the kernel level stops it. So filtering becomes advisory,\n"+
 				"  not enforced. To use it, set network.enforcement to \"env-only\" in your\n"+
-				"  sandbox profile at ~/.config/omac/sandbox-profiles/default.json (create\n"+
+				"  sandbox profile at %s (create\n"+
 				"  the file if it does not exist), e.g.:\n"+
 				"      {\"network\": {\"enforcement\": \"env-only\"}}\n"+
 				"  then re-run your command.",
-			kernelVersionString(), LandlockABI())
+			kernelVersionString(), LandlockABI(), pathutil.SandboxProfileHint("default.json"))
 	}
 	self, err := os.Executable()
 	if err != nil {

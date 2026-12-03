@@ -9,6 +9,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // TestMain installs go-keyring's in-memory mock provider for the whole
@@ -34,6 +35,7 @@ import (
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
 // (see captureSandboxRun).
 func TestMain(m *testing.M) {
+	testenv.ClearXDGBaseDirs()
 	if isSandboxRunCapture() {
 		captureSandboxRun()
 	}

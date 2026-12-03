@@ -1,6 +1,7 @@
-// Package pathutil holds the small path helpers shared by the CLI and the
-// user-global preferences: symlink-aware canonicalisation and a
-// separator-boundary containment check.
+// Package pathutil holds the path helpers every omac package may use, since
+// it imports none of them: symlink-aware canonicalisation, a
+// separator-boundary containment check, and the location of omac's config
+// directory.
 package pathutil
 
 import (

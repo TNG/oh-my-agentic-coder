@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // boolPtr is a tiny helper for NetworkPrompt.Enabled.
@@ -79,13 +81,13 @@ func DefaultProfile() *Profile {
 	}
 }
 
-// ProfileDir returns ~/.config/omac/sandbox-profiles.
+// ProfileDirName is the folder inside omac's config directory that holds the
+// sandbox profiles.
+const ProfileDirName = pathutil.SandboxProfilesDirName
+
+// ProfileDir returns the sandbox-profiles folder in omac's config directory.
 func ProfileDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".config", "omac", "sandbox-profiles"), nil
+	return pathutil.SandboxProfilesDir()
 }
 
 // ProfilePath returns the on-disk path for a named profile.
@@ -121,7 +123,7 @@ type resolveOpts struct {
 // ResolveOption tunes Resolve. The zero set is read-only and path-constrained.
 type ResolveOption func(*resolveOpts)
 
-// WithScaffold lets Resolve create ~/.config/omac/sandbox-profiles/default.json
+// WithScaffold lets Resolve create default.json in ProfileDir
 // from DefaultProfile when it is missing, then load it back. Reserved for
 // first-run setup on the launch path (`omac sandbox run`) — inspection
 // callers (doctor, diagnose, provenance, facade wiring) must not mutate
@@ -140,8 +142,8 @@ func WithAnyPath() ResolveOption {
 
 // Resolve loads a profile reference:
 //   - a path (contains a separator or ends in .json): load that file,
-//     but only if it resolves inside ~/.config/omac/sandbox-profiles/;
-//   - otherwise ~/.config/omac/sandbox-profiles/<ref>.json.
+//     but only if it resolves inside ProfileDir;
+//   - otherwise <ProfileDir>/<ref>.json.
 //
 // An empty ref means "default". A missing named (non-default) profile is
 // an error. Resolve is READ-ONLY by default: a missing "default" yields

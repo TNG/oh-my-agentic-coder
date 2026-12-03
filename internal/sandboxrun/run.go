@@ -94,7 +94,7 @@ func Run(opts Options) int {
 
 	// WithScaffold: this is the launch path — the child the default
 	// launcher template invokes — so first run creates the user's editable
-	// ~/.config/omac/sandbox-profiles/default.json. Every inspection
+	// default.json in sandboxprofile.ProfileDir. Every inspection
 	// caller (doctor, diagnose, provenance, facade wiring) resolves
 	// read-only instead.
 	profile, profilePath, err := sandboxprofile.Resolve(opts.Flags.ProfileRef, sandboxprofile.WithScaffold())

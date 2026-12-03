@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // LauncherConfig is the oh-my-agentic-coder.yaml file.
@@ -386,10 +388,13 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 
 func boolPtr(b bool) *bool { return &b }
 
+// GlobalFileName is the launcher config file inside omac's config directory.
+const GlobalFileName = "config.yaml"
+
 // LoadLauncher loads the launcher config for workdir.
 //
 // It reads both the workdir-local config (<workdir>/.opencode/oh-my-agentic-coder.yaml)
-// and the user-global config (~/.config/omac/config.yaml) when both exist.
+// and the user-global config (config.yaml in pathutil.ConfigDir) when both exist.
 // Security-sensitive fields (sandbox profiles/selection, audit settings,
 // facade env passthrough) come exclusively from the global config or
 // compiled-in defaults — the workdir file may only contribute operational
@@ -401,8 +406,8 @@ func boolPtr(b bool) *bool { return &b }
 func LoadLauncher(workdir string) (LauncherConfig, string, error) {
 	workdirFile := filepath.Join(workdir, ".opencode", "oh-my-agentic-coder.yaml")
 	var globalFile string
-	if home, err := os.UserHomeDir(); err == nil {
-		globalFile = filepath.Join(home, ".config", "omac", "config.yaml")
+	if dir, err := pathutil.ConfigDir(); err == nil {
+		globalFile = filepath.Join(dir, GlobalFileName)
 	}
 
 	// Load the global config (trusted source for security fields).

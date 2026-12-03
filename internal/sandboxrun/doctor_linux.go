@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -42,7 +43,7 @@ func DoctorNotes() []string {
 				" e.g. Ubuntu 24.04 LTS, Fedora 40+); omac start will fail with the default profile.",
 			abi, kernelVersionString(), landlockNetABI),
 		landlockFixA(osinfo.Detect()),
-		"       Fix B: set enforcement to env-only in ~/.config/omac/sandbox-profiles/default.json:",
+		"       Fix B: set enforcement to env-only in " + pathutil.SandboxProfileHint("default.json") + ":",
 		`         {"network": {"enforcement": "env-only"}}`,
 		"       (env-only: filtering via the omac proxy, not the kernel — advisory only)",
 	}

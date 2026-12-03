@@ -94,6 +94,9 @@ func Run(args []string, version string) int {
 		printUsage(env.Stderr)
 		return ExitMisuse
 	}
+	if code := configPreflight(name, env.Stderr); code != ExitOK {
+		return code
+	}
 	return cmd.Run(rest, env)
 }
 

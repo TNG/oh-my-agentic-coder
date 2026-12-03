@@ -7,7 +7,11 @@
 // All user-facing strings live here so they form a single tunable knob.
 package sandboxdeny
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+)
 
 // Text holds the configurable denial messages. It is a programmatic value
 // type built by sandboxrun.resolvedDenial from sandboxprofile.Denial; it is
@@ -71,7 +75,7 @@ The user will see your reason when reviewing access.
 			"simply not mounted into the sandbox and may exist on the host. Do not conclude it is missing. " +
 			"A running sandbox cannot mount new folders and there is no live approval popup for a path — " +
 			"that popup is network-only. The only way to reach it is for the user to add it to the sandbox " +
-			"profile (~/.config/omac/sandbox-profiles/default.json) and relaunch. Declaring intent " +
+			"profile (" + pathutil.SandboxProfileHint("default.json") + ") and relaunch. Declaring intent " +
 			"(POST $OMAC_BASE/sandbox/intent) only records your reason for the session-end review; it does " +
 			"not grant access and raises no dialog. So tell the user which path you need and why, and ask " +
 			"them to add it and relaunch — do not tell them to approve a popup.",
