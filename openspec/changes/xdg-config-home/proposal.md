@@ -43,7 +43,9 @@ and, on Linux, `XDG_RUNTIME_DIR`. Only `omac version` and help texts
 ```console
 $ XDG_CONFIG_HOME="~/work/.config" omac start
 omac: XDG_CONFIG_HOME must be an absolute path, but is "~/work/.config".
-  The shell does not expand ~ inside quotes. Use:  XDG_CONFIG_HOME="$HOME/work/.config"
+  omac does not expand ~, and the shell skips it inside quotes. Write $HOME instead:  XDG_CONFIG_HOME="$HOME/work/.config"
+  Set it to an absolute path, or unset it.
+  This check runs before every omac command; "omac version" and "--help" still work.
 $ echo $?
 3
 ```
@@ -58,15 +60,19 @@ message lists whatever is affected:
 
 ```console
 $ omac list
-omac: XDG_CONFIG_HOME is set, so omac reads its config from /home/me/work/.config/omac.
+omac: XDG_CONFIG_HOME is "/home/me/work/.config", so omac reads its config from /home/me/work/.config/omac.
   These exist only in the old folder /home/me/.config/omac and are not used:
     sandbox-profiles/   (2 profiles)
     config.yaml
 
-  To mirate them:
-    cp -R "/home/me/.config/omac/sandbox-profiles" "/home/me/.config/omac/config.yaml" "/home/me/work/.config/omac/"
-  To start with defaults instead:
-    mkdir -p "/home/me/work/.config/omac/sandbox-profiles" && touch "/home/me/work/.config/omac/config.yaml"
+  To keep them:
+    mkdir -p '/home/me/work/.config/omac' && cp -R '/home/me/.config/omac/sandbox-profiles' '/home/me/.config/omac/config.yaml' '/home/me/work/.config/omac/'
+    Afterwards, if config.yaml names a sandbox profile by file path under /home/me/.config/omac, change it to the copy under /home/me/work/.config/omac.
+  To start with the built-in defaults instead (the old files stay unused):
+    mkdir -p '/home/me/work/.config/omac/sandbox-profiles' && touch '/home/me/work/.config/omac/config.yaml'
+  Or unset XDG_CONFIG_HOME to keep using /home/me/.config/omac.
+
+  This check runs before every omac command; "omac version" and "--help" still work.
 $ echo $?
 3
 ```

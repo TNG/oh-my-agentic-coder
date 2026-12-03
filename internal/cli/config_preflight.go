@@ -33,14 +33,18 @@ func configPreflight(subcommand string, stderr io.Writer) int {
 	return ExitOK
 }
 
+// preflightScopeNote tells a user who ran an unrelated command why it stopped.
+const preflightScopeNote = "  This check runs before every omac command; \"omac version\" and \"--help\" still work.\n"
+
 func relativeXDGPathMessage(err error) string {
 	msg := fmt.Sprintf("omac: %v.\n", err)
 	var relErr *pathutil.RelativeXDGPathError
 	if errors.As(err, &relErr) && (relErr.Value == "~" || strings.HasPrefix(relErr.Value, "~/")) {
-		msg += fmt.Sprintf("  The shell does not expand ~ inside quotes. Use:  %s=\"$HOME%s\"\n",
+		msg += fmt.Sprintf("  omac does not expand ~, and the shell skips it inside quotes. Write $HOME instead:  %s=\"$HOME%s\"\n",
 			relErr.Var, strings.TrimPrefix(relErr.Value, "~"))
 	}
-	return msg
+	msg += "  Set it to an absolute path, or unset it.\n"
+	return msg + preflightScopeNote
 }
 
 // strandedConfig lists config that exists in the old folder but not in the
@@ -108,7 +112,7 @@ func isRegularFile(path string) bool {
 
 func (s strandedConfig) message() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "omac: XDG_CONFIG_HOME is set, so omac reads its config from %s.\n", s.configDir)
+	fmt.Fprintf(&b, "omac: XDG_CONFIG_HOME is %q, so omac reads its config from %s.\n", os.Getenv("XDG_CONFIG_HOME"), s.configDir)
 	fmt.Fprintf(&b, "  These exist only in the old folder %s and are not used:\n", s.oldDir)
 	var sources []string
 	freshDir := s.configDir
@@ -125,16 +129,17 @@ func (s strandedConfig) message() string {
 	}
 	fmt.Fprintf(&b, "\n  To keep them:\n    mkdir -p %s && cp -R %s %s\n",
 		shellQuote(s.configDir), strings.Join(sources, " "), shellQuote(s.configDir+"/"))
+	if len(freshFiles) > 0 {
+		fmt.Fprintf(&b, "    Afterwards, if %s names a sandbox profile by file path under %s, change it to the copy under %s.\n",
+			config.GlobalFileName, s.oldDir, s.configDir)
+	}
 	fresh := "mkdir -p " + shellQuote(freshDir)
 	if len(freshFiles) > 0 {
 		fresh += " && touch " + strings.Join(freshFiles, " ")
 	}
-	fmt.Fprintf(&b, "  To start with defaults instead:\n    %s\n", fresh)
-	if len(freshFiles) > 0 {
-		fmt.Fprintf(&b, "\n  If %s passes --profile a file path into the old folder, change that path after copying.\n",
-			config.GlobalFileName)
-	}
-	return b.String()
+	fmt.Fprintf(&b, "  To start with the built-in defaults instead (the old files stay unused):\n    %s\n", fresh)
+	fmt.Fprintf(&b, "  Or unset XDG_CONFIG_HOME to keep using %s.\n\n", s.oldDir)
+	return b.String() + preflightScopeNote
 }
 
 // shellQuote wraps s in single quotes so a pasted command survives spaces and

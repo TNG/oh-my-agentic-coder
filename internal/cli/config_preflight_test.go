@@ -58,7 +58,7 @@ func TestPreflightRejectsRelativeXDGValues(t *testing.T) {
 		wantInMessage         []string
 	}{
 		{"literal tilde", "XDG_CONFIG_HOME", "~/work/.config", []string{`"~/work/.config"`, `XDG_CONFIG_HOME="$HOME/work/.config"`}},
-		{"relative config", "XDG_CONFIG_HOME", "conf", []string{`"conf"`, "absolute path"}},
+		{"relative config", "XDG_CONFIG_HOME", "conf", []string{`"conf"`, "absolute path", "unset it", `"omac version"`}},
 		{"relative state", "XDG_STATE_HOME", "state", []string{"XDG_STATE_HOME", `"state"`}},
 		{"relative data", "XDG_DATA_HOME", "data", []string{"XDG_DATA_HOME"}},
 	}
@@ -130,6 +130,9 @@ func TestPreflightRefusesProfilesLeftInOldFolder(t *testing.T) {
 	}
 	for _, want := range []string{
 		fx.configDir, fx.oldDir, "sandbox-profiles", "2 profiles",
+		"XDG_CONFIG_HOME is \"" + filepath.Dir(fx.configDir) + "\"",
+		"Or unset XDG_CONFIG_HOME to keep using " + fx.oldDir,
+		"built-in defaults", `"omac version"`,
 		"cp -R '" + filepath.Join(fx.oldDir, "sandbox-profiles") + "'",
 		"mkdir -p '" + filepath.Join(fx.configDir, "sandbox-profiles") + "'",
 	} {
@@ -259,14 +262,27 @@ func TestPreflightDoesNotRefuseWhenConfigFolderCannotBeRead(t *testing.T) {
 	}
 }
 
+// A copied config.yaml may name a profile by file path into the old folder,
+// which omac refuses after the copy. The note belongs to the copy option.
 func TestPreflightWarnsAboutProfilePathsInCopiedLauncherConfig(t *testing.T) {
 	fx := newPreflightFixture(t)
 	writeFile(t, filepath.Join(fx.oldDir, "config.yaml"))
 
 	_, msg := runPreflight("start")
 
-	if !strings.Contains(msg, "--profile") {
-		t.Errorf("message does not mention profile paths inside config.yaml:\n%s", msg)
+	note := strings.Index(msg, "names a sandbox profile by file path")
+	startFresh := strings.Index(msg, "To start with the built-in defaults")
+	if note < 0 || startFresh < 0 || note > startFresh {
+		t.Errorf("the note on profile paths must follow the copy command:\n%s", msg)
+	}
+}
+
+func TestPreflightOmitsProfilePathNoteWhenLauncherConfigIsNotCopied(t *testing.T) {
+	fx := newPreflightFixture(t)
+	writeFile(t, filepath.Join(fx.oldDir, "sandbox-profiles", "default.json"))
+
+	if _, msg := runPreflight("start"); strings.Contains(msg, "by file path") {
+		t.Errorf("message mentions profile paths although config.yaml is not affected:\n%s", msg)
 	}
 }
 
