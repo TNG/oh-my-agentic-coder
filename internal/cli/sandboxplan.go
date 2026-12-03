@@ -13,8 +13,8 @@ import (
 // get the removal hint instead of silently running whatever the config
 // defines under that name.
 var removedProfiles = map[string]string{
-	"nono":            "the external nono sandbox; use the builtin profile",
-	"nono-netprofile": "the external nono sandbox; use the builtin profile",
+	"nono":            "use --sandbox builtin, or set sandbox.default_profile: builtin in your config",
+	"nono-netprofile": "use --sandbox builtin, or set sandbox.default_profile: builtin in your config",
 }
 
 // sandboxPlan is the launch's single resolved answer to "which sandbox is
