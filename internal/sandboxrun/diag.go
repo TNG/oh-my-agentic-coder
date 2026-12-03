@@ -124,10 +124,9 @@ func (d *diagSink) Writer() io.Writer {
 	})
 }
 
-// ScreenWriter returns the terminal when the sink logs diagnostics to
-// a file (a terminal launch), for pre-launch callers that mirror a
-// notice there; nil when the sink already writes to stderr, where a
-// mirrored line would print twice.
+// ScreenWriter returns the terminal when the sink logs to a file (a
+// terminal launch), for pre-launch callers that mirror a notice there;
+// nil when the sink already writes to stderr, where it would print twice.
 func (d *diagSink) ScreenWriter() io.Writer {
 	if d.path == "" {
 		return nil

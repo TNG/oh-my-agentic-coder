@@ -20,8 +20,8 @@ type IncompleteScanError struct {
 	// empty when it does not apply.
 	NameRuleNote string
 	// Workdir names the working directory, so the message can say when a
-	// refused root is it: the scan always covers the workdir, and
-	// skip_dir_names cannot change that. Empty when unknown.
+	// refused root is it and that skip_dir_names cannot drop it while the
+	// profile grants the workdir access. Empty when unknown.
 	Workdir string
 }
 
@@ -35,10 +35,10 @@ func (e *IncompleteScanError) Error() string {
 Start again. If this keeps happening, raise "filesystem.deny_scan.max_entries"
 in %s.`, roots, limit, profile)
 	}
-	// skip_dir_names cannot cover the working directory, which always
-	// joins the scan. When every refused root is the workdir the advice
-	// fits nothing and is replaced; when it fits some roots, it stays
-	// and the workdir gets its own note.
+	// skip_dir_names cannot drop the working directory while it joins
+	// the scan. When every refused root is the workdir the advice fits
+	// nothing and is replaced; otherwise it stays and the workdir gets
+	// its own note.
 	workdirRefused, workdirOnly := e.workdirRefused()
 	fixes := fmt.Sprintf(`  - raise the limit:            "filesystem": {"deny_scan": {"max_entries": %s}}`, strconv.FormatInt(2*e.Limit, 10))
 	if !workdirOnly {
@@ -46,7 +46,7 @@ in %s.`, roots, limit, profile)
 			`                                "filesystem": {"deny_scan": {"skip_dir_names": ["build-gradle"]}}`
 	}
 	if workdirRefused {
-		fixes += fmt.Sprintf("\n%s is your working directory, which the .env scan always covers, so skip_dir_names cannot skip it; only raising the limit helps here.", e.Workdir)
+		fixes += fmt.Sprintf("\n%s is your working directory, which the .env scan covers while the profile grants the workdir access; skip_dir_names cannot drop it in that case, so raising the limit is the fix.", e.Workdir)
 	}
 	return fmt.Sprintf(`the .env scan of %s stopped after %s entries%s.
 omac cannot ask whether to continue because there is no terminal, so nothing was started.

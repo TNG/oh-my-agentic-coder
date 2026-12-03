@@ -224,7 +224,7 @@ in /p/default.json.`
 omac cannot ask whether to continue because there is no terminal, so nothing was started.
 Fix it in /p/default.json, then start again:
   - raise the limit:            "filesystem": {"deny_scan": {"max_entries": 2000000}}
-/w/monorepo is your working directory, which the .env scan always covers, so skip_dir_names cannot skip it; only raising the limit helps here.
+/w/monorepo is your working directory, which the .env scan covers while the profile grants the workdir access; skip_dir_names cannot drop it in that case, so raising the limit is the fix.
 To find the right limit, run ` + "`omac start`" + ` in a terminal once and choose "continue";
 omac prints the value it needed when the session ends.`
 	if got := workdirOnly.Error(); got != wantWorkdirOnly {

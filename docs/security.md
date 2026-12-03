@@ -176,16 +176,17 @@ file's path with `filesystem.deny`: on Linux this hides a file that exists
 at launch, while one created later in the session stays readable; on macOS
 the deny covers files created later too. This also applies when you grant
 such a folder directly, unless it is your working directory, which the scan
-always covers. Folders inside a skipped tree that you grant separately,
-your working directory included, are still scanned, so a checkout inside a
-granted `build` folder keeps its `.env` files masked. omac prints a `not
-scanning` notice for every granted folder it drops this way. The default
-profile grants `~/.nvm` and `~/.rustup`, and both names are on the skip
-list, so a launch on a machine with nvm or rustup installed prints the
-notice for each of them. During terminal launches the notices go to the
-sandbox log (`~/.local/state/omac/sandbox.log`); those for granted folders
-the default profile does not itself grant are also printed on the terminal
-before the harness starts.
+covers while the profile grants it access. Folders inside a skipped tree
+that you grant separately, your working directory included, are still
+scanned, so a checkout inside a granted `build` folder keeps its `.env`
+files masked. omac prints a `not scanning` notice for every granted folder
+it drops this way. The default profile grants `~/.nvm` and `~/.rustup`, and
+both names are on the skip list, so a launch on a machine with nvm or
+rustup installed prints the notice for each of them. During terminal
+launches the notices go to the sandbox log
+(`~/.local/state/omac/sandbox.log`); those for granted folders the default
+profile does not itself grant are also printed on the terminal before the
+harness starts.
 
 **Accepted gap: a granted symlink into a skip-named tree is dropped
 too.** The match looks at the grant's symlink-resolved path, so the
