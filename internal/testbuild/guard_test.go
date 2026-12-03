@@ -93,9 +93,45 @@ func f() {
 	}
 }
 
+func TestDirectGoBuildLinesResolvesExecImports(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want []int
+	}{
+		{"alias and shadow", `package x
+import runner "os/exec"
+func f() { runner.Command("go", "build", ".") }
+func g() {
+	runner := struct{ Command func(...string) }{}
+	runner.Command("go", "build", ".")
+}
+`, []int{3}},
+		{"dot import and shadow", `package x
+import . "os/exec"
+func f() { Command("go", "install", ".") }
+func g() {
+	Command := func(...string) {}
+	Command("go", "build", ".")
+}
+`, []int{3}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := directGoBuildLines("probe.go", tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("directGoBuildLines = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func directGoBuildLines(filename string, src any) ([]int, error) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filename, src, parser.SkipObjectResolution)
+	// Resolve local declarations so they can shadow os/exec imports.
+	file, err := parser.ParseFile(fset, filename, src, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -116,16 +152,8 @@ func directGoBuildLines(filename string, src any) ([]int, error) {
 		if !ok {
 			return true
 		}
-		fun, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		pkg, ok := fun.X.(*ast.Ident)
-		if !ok || !execNames[pkg.Name] {
-			return true
-		}
 		program := 0
-		switch fun.Sel.Name {
+		switch execCommandName(call.Fun, execNames) {
 		case "Command":
 		case "CommandContext":
 			program = 1
@@ -141,6 +169,26 @@ func directGoBuildLines(filename string, src any) ([]int, error) {
 		return true
 	})
 	return lines, nil
+}
+
+func execCommandName(expr ast.Expr, execNames map[string]bool) string {
+	var ref *ast.Ident
+	var command string
+	switch fun := ast.Unparen(expr).(type) {
+	case *ast.SelectorExpr:
+		if pkg, ok := fun.X.(*ast.Ident); ok && execNames[pkg.Name] {
+			ref, command = pkg, fun.Sel.Name
+		}
+	case *ast.Ident:
+		if execNames["."] {
+			ref, command = fun, fun.Name
+		}
+	}
+	//lint:ignore SA1019 The guard checks local shadowing without loading or type-checking packages.
+	if ref != nil && ref.Obj == nil {
+		return command
+	}
+	return ""
 }
 
 func stringLiteral(expr ast.Expr) string {
