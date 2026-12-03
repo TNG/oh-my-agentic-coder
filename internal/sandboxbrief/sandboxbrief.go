@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
@@ -17,8 +18,12 @@ import (
 var defaultBrief string
 
 // Default returns the compiled-in briefing text.
+// profilePlaceholder marks where brief.md names the sandbox profile file. The
+// file's location depends on XDG_CONFIG_HOME, so it is filled in at run time.
+const profilePlaceholder = "{{SANDBOX_PROFILE}}"
+
 func Default() string {
-	return defaultBrief
+	return strings.ReplaceAll(defaultBrief, profilePlaceholder, pathutil.SandboxProfileHint("default.json"))
 }
 
 // Resolve returns override when it has non-whitespace content, otherwise

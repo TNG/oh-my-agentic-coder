@@ -93,11 +93,18 @@ func SandboxProfilesDir() (string, error) {
 }
 
 // SandboxProfileHint names a sandbox profile file in a message that tells
-// the user which file to edit, for example fileName "default.json".
+// the user which file to edit, for example fileName "default.json". A path
+// below the home directory is shortened to ~/…, the form the docs use.
 func SandboxProfileHint(fileName string) string {
 	dir, err := SandboxProfilesDir()
 	if err != nil {
 		return fileName + " in omac's " + SandboxProfilesDirName + " folder"
 	}
-	return filepath.Join(dir, fileName)
+	path := filepath.Join(dir, fileName)
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
+			return filepath.Join("~", rel)
+		}
+	}
+	return path
 }

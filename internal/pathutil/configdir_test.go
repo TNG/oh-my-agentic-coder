@@ -133,3 +133,12 @@ func TestSandboxProfileHintNamesTheFolderInUse(t *testing.T) {
 		t.Fatalf("SandboxProfileHint = %q, want %q", got, want)
 	}
 }
+
+func TestSandboxProfileHintShortensPathsBelowHome(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	if got, want := SandboxProfileHint("default.json"), filepath.Join("~", ".config", "omac", "sandbox-profiles", "default.json"); got != want {
+		t.Fatalf("SandboxProfileHint = %q, want %q", got, want)
+	}
+}
