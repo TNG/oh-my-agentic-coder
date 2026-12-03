@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // The tests in this file run omac in a real PTY under a minimal job-control
@@ -60,14 +61,14 @@ func TestIntegrationResizeReachesSandboxedTUI(t *testing.T) {
 
 func TestIntegrationResizeThroughSandboxRun(t *testing.T) {
 	requireBwrap(t)
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	checkResizeRelay(t, startInPTY(t, resizeTestEnv(t),
 		omac, "sandbox", "run", "--block-net", "--", "/bin/sh", "-c", resizeProbeScript))
 }
 
 func TestIntegrationResizeThroughStart(t *testing.T) {
 	requireBwrap(t)
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	// --inner swaps the harness binary for the probe; everything else is
 	// the opencode launch path.
 	checkResizeRelay(t, startInPTY(t, resizeTestEnv(t),
@@ -80,7 +81,7 @@ func TestIntegrationResizeThroughStart(t *testing.T) {
 // so the sandbox could read what the user types into the shell.
 func TestIntegrationSuspendKeyDoesNotStopOmac(t *testing.T) {
 	requireBwrap(t)
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	p := startInPTY(t, resizeTestEnv(t),
 		omac, "sandbox", "run", "--block-net", "--", "/bin/sh", "-c", "stty isig susp q; "+resizeProbeScript)
 	p.waitFor(t, "READY bwrap", 60*time.Second, "the program never started inside bwrap")

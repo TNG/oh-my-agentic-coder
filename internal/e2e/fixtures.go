@@ -6,11 +6,11 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // buildOmac compiles the omac binary into a temp dir and returns its path.
@@ -31,16 +31,7 @@ func buildOmac(t *testing.T) string {
 		t.Logf("using prebuilt omac binary from OMAC_BIN=%s", bin)
 		return bin
 	}
-	binPath := filepath.Join(t.TempDir(), "omac")
-	// Build from repo root (test CWD is internal/e2e/).
-	repoRoot := filepath.Join("..", "..")
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", binPath, "./cmd/omac")
-	cmd.Dir = repoRoot
-	cmd.Env = os.Environ()
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
-	return binPath
+	return testbuild.Omac(t)
 }
 
 // nestedInOmacSandbox reports whether the test process is itself running

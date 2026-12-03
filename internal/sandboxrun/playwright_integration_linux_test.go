@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // TestIntegrationPlaywrightSmoke runs a real `npx playwright test` suite
@@ -54,12 +56,7 @@ func TestIntegrationPlaywrightSmoke(t *testing.T) {
 		t.Skipf("npm install failed (registry/network required once): %v\n%s", err, out)
 	}
 
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", omac, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
+	omac := testbuild.Omac(t)
 
 	// open_port is the grant under test: without it the in-sandbox webServer
 	// cannot bind/connect on `port`. Browser binaries are granted read-only.

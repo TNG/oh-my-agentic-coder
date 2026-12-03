@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
@@ -38,7 +39,7 @@ func stripBareTmp(paths []string) []string {
 func TestSecurityToolCacheNotWritableAcrossSessionsAtKernelLevel(t *testing.T) {
 	requireWorkingBwrap(t)
 
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 
 	home := t.TempDir()
 	t.Setenv("HOME", home)

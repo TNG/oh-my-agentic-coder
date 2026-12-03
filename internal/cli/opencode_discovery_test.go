@@ -15,6 +15,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 func TestOpenCodeProjectDiscoveryEnvironment(t *testing.T) {
@@ -472,12 +473,5 @@ func TestWarnOpenCodeMajorOnlySpec(t *testing.T) {
 
 func buildOmacWithTestPTYSocketParent(t *testing.T) string {
 	t.Helper()
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-buildvcs=false",
-		"-ldflags", "-X github.com/TNG/oh-my-agentic-coder/internal/cli.ptySocketParent="+ptySocketParent,
-		"-o", omac, "../../cmd/omac")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
-	return omac
+	return testbuild.Omac(t, "-ldflags", "-X github.com/TNG/oh-my-agentic-coder/internal/cli.ptySocketParent="+ptySocketParent)
 }

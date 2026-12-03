@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 	"golang.org/x/sys/unix"
 )
 
@@ -90,20 +91,6 @@ func firstNonLoopbackIPv4(t *testing.T) string {
 	return ""
 }
 
-// buildOmac compiles the real binary, which stage 2 must be: applying the
-// Landlock rules is the omac binary's own job and the test binary cannot
-// stand in for it.
-func buildOmac(t *testing.T) string {
-	t.Helper()
-	bin := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", bin, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
-	return bin
-}
-
 // TestSecurityDatagramEgressConfined asserts that filtered mode stops a
 // datagram leaving the sandbox, as it stops a TCP connection.
 func TestSecurityDatagramEgressConfined(t *testing.T) {
@@ -131,7 +118,7 @@ func TestSecurityDatagramEgressConfined(t *testing.T) {
 	defer tcpLn.Close()
 	tcpPort := tcpLn.Addr().(*net.TCPAddr).Port
 
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
@@ -207,7 +194,7 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	if err != nil {
 		t.Fatalf("locate test binary: %v", err)
 	}
-	omac := buildOmac(t)
+	omac := testbuild.Omac(t)
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},

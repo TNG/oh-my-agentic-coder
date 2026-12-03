@@ -19,6 +19,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
 // These integration tests prove that a *real tool* run inside a filtered
@@ -133,19 +134,6 @@ func startHermeticProxy(t *testing.T) (*netproxy.Server, *proxyDecisions) {
 	}
 	t.Cleanup(srv.Close)
 	return srv, dec
-}
-
-// buildOmacBinary compiles the real omac binary; stage2 must be a genuine
-// `omac sandbox stage2` invocation (the test binary cannot stand in).
-func buildOmacBinary(t *testing.T) string {
-	t.Helper()
-	omac := filepath.Join(t.TempDir(), "omac")
-	build := exec.Command("go", "build", "-o", omac, "github.com/TNG/oh-my-agentic-coder/cmd/omac")
-	build.Env = os.Environ()
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build omac: %v\n%s", err, out)
-	}
-	return omac
 }
 
 // ambientPoison is prepended to the child's inherited environment so the
@@ -264,7 +252,7 @@ func TestIntegrationCurlThroughOmacProxy(t *testing.T) {
 	defer upstream.Close()
 	port := upstreamPort(t, upstream.URL)
 
-	omac := buildOmacBinary(t)
+	omac := testbuild.Omac(t)
 	proxy, dec := startHermeticProxy(t)
 	env := injectedEnv(t, proxy)
 
@@ -318,7 +306,7 @@ func TestIntegrationNodeFetchThroughOmacProxy(t *testing.T) {
 	defer upstream.Close()
 	port := upstreamPort(t, upstream.URL)
 
-	omac := buildOmacBinary(t)
+	omac := testbuild.Omac(t)
 	proxy, dec := startHermeticProxy(t)
 
 	// Inject the real node family, so the var under test is the one the
@@ -449,7 +437,7 @@ func TestIntegrationJVMThroughOmacProxy(t *testing.T) {
 	defer upstream.Close()
 	port := upstreamPort(t, upstream.URL)
 
-	omac := buildOmacBinary(t)
+	omac := testbuild.Omac(t)
 	proxy, dec := startHermeticProxy(t)
 	env := injectedEnv(t, proxy, sandboxprofile.ProxyInjectJVM)
 
