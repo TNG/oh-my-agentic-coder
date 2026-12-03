@@ -5,6 +5,8 @@ description: Diagnosing and fixing common omac errors
 
 Run `omac doctor` first — it checks all prerequisites and prints the fix for whatever it finds.
 
+If you set `XDG_CONFIG_HOME`, omac's files are in `$XDG_CONFIG_HOME/omac` and not in `~/.config/omac`; read every `~/.config/omac` path on this page as that folder. See [A different config folder](./configuration.md#a-different-config-folder-xdg_config_home).
+
 ## omac doctor
 
 - **OS keychain**: pings the keychain backend (Keychain on macOS, Secret Service on Linux)
