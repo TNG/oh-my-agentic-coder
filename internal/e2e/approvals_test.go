@@ -916,11 +916,9 @@ func (e *approvalsEnv) runStart(wd string, requests []string, extraEnv ...string
 	cmd := exec.CommandContext(ctx, e.omacBin, args...)
 	cmd.Dir = wd
 	cmd.Env = e.env(extraEnv...)
-	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stderr, &stderr
-	_ = cmd.Run()
+	stdout, stderr, _ := runCapturedCommand(e.t, cmd)
 	raw, _ := os.ReadFile(filepath.Join(wd, "probe.out"))
-	return strings.Split(strings.TrimSpace(string(raw)), "\n"), stderr.String()
+	return strings.Split(strings.TrimSpace(string(raw)), "\n"), stdout + stderr
 }
 
 // TestE2EApprovalsStart runs the agent side inside the real sandbox of

@@ -21,6 +21,7 @@ jobs:
   opencode-plugin:
     name: OpenCode plugin adapters
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,6 +37,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +87,7 @@ jobs:
     # errors. For a full WSL2 run see the wsl2 job below.
     name: WSL2-style session (dead bus)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -121,6 +124,7 @@ jobs:
     # consistently successful
     name: Test (WSL2 - Ubuntu 24.04)
     runs-on: windows-latest
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - name: Checkout
@@ -166,6 +170,7 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -234,6 +239,7 @@ jobs:
     # fallback branch.
     name: "E2E: model-free (${{ matrix.os }})"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -289,6 +295,7 @@ jobs:
   cache-integration:
     name: Cache integration (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -327,6 +334,7 @@ jobs:
     # Linux-specific.
     name: "External tooling (proxy egress)"
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
