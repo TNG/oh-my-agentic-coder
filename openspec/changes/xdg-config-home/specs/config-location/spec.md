@@ -38,7 +38,7 @@ omac SHALL read and write all of its own user-level config in the config folder:
 - **THEN** the message names `/a/b/omac/sandbox-profiles/default.json`, not a path under `$HOME/.config`
 
 ### Requirement: XDG variables must be absolute paths
-This requirement applies to the variables `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`. When one of them is set, not empty, and not an absolute path, every omac subcommand except `version` SHALL exit with code 3 before it reads or writes any file. The error SHALL name the variable, SHALL show its value, and SHALL say that an absolute path is required. omac SHALL NOT use the value, SHALL NOT fall back to the default folder, and SHALL NOT expand a leading `~`.
+This requirement applies to the XDG variables omac reads: `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME`, and on Linux also `XDG_RUNTIME_DIR`. When one of them is set, not empty, and not an absolute path, every omac subcommand except `version` SHALL exit with code 3 before it reads or writes any file. A subcommand invoked with `--help` SHALL print its help instead. The error SHALL name the variable, SHALL show its value, and SHALL say that an absolute path is required. omac SHALL NOT use the value, SHALL NOT fall back to the default folder, and SHALL NOT expand a leading `~`.
 
 Where omac puts its files for a valid value of these variables is not changed by this requirement.
 
@@ -59,16 +59,20 @@ Where omac puts its files for a valid value of these variables is not changed by
 - **THEN** omac prints its version and exits with code 0
 
 #### Scenario: Help still works
-- **WHEN** `XDG_CONFIG_HOME=conf` and `omac --help` is invoked
-- **THEN** omac prints its usage and exits with code 0
+- **WHEN** `XDG_CONFIG_HOME=conf` and `omac --help` or `omac list --help` is invoked
+- **THEN** omac prints the help text and does not exit with code 3
+
+#### Scenario: Runtime folder variable outside Linux
+- **WHEN** `XDG_RUNTIME_DIR=run` and `omac list` is invoked on macOS
+- **THEN** omac does not refuse because of that variable
 
 ### Requirement: Config left in the old folder is not used silently
 This requirement applies to two items, each checked on its own: the folder `sandbox-profiles` and the file `config.yaml`.
 
 - An item is **seen in the old folder** when omac can read the old folder and finds `config.yaml` there, or finds at least one `.json` file in `sandbox-profiles` there. An old folder or item that is missing, empty, or cannot be read is not seen.
-- An item is **present in the config folder** when the folder `sandbox-profiles` or the file `config.yaml` exists there, also when it is empty.
+- An item is **present in the config folder** when the folder `sandbox-profiles` or the file `config.yaml` exists there, also when it is empty. When omac cannot tell, because the config folder cannot be read, the item counts as present.
 
-When an item is seen in the old folder and is not present in the config folder, every omac subcommand except `version` SHALL exit with code 3 before it reads or writes any other file. One error message SHALL list every affected item, SHALL name the config folder and the old folder, and SHALL give one command that copies the listed items to the config folder and one that makes omac start without them. omac SHALL NOT read an item from the old folder and SHALL NOT create anything in the config folder in this case.
+When an item is seen in the old folder and is not present in the config folder, every omac subcommand except `version` SHALL exit with code 3 before it reads or writes any other file, unless it was invoked with `--help`. One error message SHALL list every affected item, SHALL name the config folder and the old folder, and SHALL give one command that copies the listed items to the config folder and one that makes omac start without them. omac SHALL NOT read an item from the old folder and SHALL NOT create anything in the config folder in this case.
 
 omac SHALL decide this without input from the user, with and without a terminal.
 
@@ -113,6 +117,10 @@ A `sandbox-profiles` folder that is present but empty behaves as on a first star
 #### Scenario: Old folder cannot be read
 - **WHEN** `XDG_CONFIG_HOME=/a/b` and reading `$HOME/.config/omac` fails with a permission error, as it does for an omac process inside the sandbox
 - **THEN** omac does not refuse because of the old folder
+
+#### Scenario: Config folder cannot be read
+- **WHEN** profiles exist in the old folder and reading `/a/b/omac` fails with a permission error
+- **THEN** omac does not refuse because of the old folder and prints no copy command
 
 #### Scenario: Variable points at the default location
 - **WHEN** `XDG_CONFIG_HOME` is `$HOME/.config`, or a symlink to it

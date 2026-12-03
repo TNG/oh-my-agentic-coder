@@ -209,7 +209,7 @@ func Save(s *Store) error {
 	}
 	dir := GlobalDir()
 	if dir == "" {
-		return fmt.Errorf("prefs: no global config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return fmt.Errorf("prefs: no global config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return registry.WithLockAt(dir, filepath.Join(dir, "prefs.yaml.lock"), func() error {
 		latest, err := Load()

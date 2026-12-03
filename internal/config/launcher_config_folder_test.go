@@ -53,3 +53,14 @@ func TestLoadLauncherAcceptsEmptyGlobalConfig(t *testing.T) {
 		t.Error("empty config.yaml changed the audit default")
 	}
 }
+
+// A caller that skips the CLI entry point must not get compiled-in defaults
+// for the sandbox and audit settings because the variable is malformed.
+func TestLoadLauncherFailsOnRelativeXDGConfigHome(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "conf")
+
+	if _, _, err := LoadLauncher(t.TempDir()); err == nil {
+		t.Fatal("LoadLauncher accepted a relative XDG_CONFIG_HOME and fell back to defaults")
+	}
+}

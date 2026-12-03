@@ -22,7 +22,7 @@ func configPreflight(subcommand string, stderr io.Writer) int {
 	if subcommand == "version" {
 		return ExitOK
 	}
-	if err := pathutil.CheckXDGPathsAbsolute(pathutil.XDGBaseDirVars...); err != nil {
+	if err := pathutil.CheckXDGPathsAbsolute(pathutil.XDGBaseDirVars()...); err != nil {
 		fmt.Fprint(stderr, relativeXDGPathMessage(err))
 		return ExitConfigInvalid
 	}
@@ -58,8 +58,11 @@ type strandedItem struct {
 }
 
 // findStrandedConfig reports an item only when it is actually seen in the old
-// folder. A missing or unreadable old folder yields nothing: omac also runs
-// inside its own sandbox, where that folder is blocked.
+// folder and known to be absent from the config folder. A missing or
+// unreadable old folder yields nothing: omac also runs inside its own
+// sandbox, where that folder is blocked. An unreadable config folder yields
+// nothing either: it may hold the migrated files, and the copy command would
+// overwrite them.
 func findStrandedConfig() strandedConfig {
 	oldDir := pathutil.LegacyConfigDir()
 	if oldDir == "" {
@@ -70,10 +73,10 @@ func findStrandedConfig() strandedConfig {
 		return strandedConfig{}
 	}
 	found := strandedConfig{configDir: configDir, oldDir: oldDir}
-	if n := countProfiles(filepath.Join(oldDir, sandboxprofile.ProfileDirName)); n > 0 && !exists(filepath.Join(configDir, sandboxprofile.ProfileDirName)) {
+	if n := countProfiles(filepath.Join(oldDir, sandboxprofile.ProfileDirName)); n > 0 && isAbsent(filepath.Join(configDir, sandboxprofile.ProfileDirName)) {
 		found.items = append(found.items, strandedItem{name: sandboxprofile.ProfileDirName, isDir: true, profiles: n})
 	}
-	if isRegularFile(filepath.Join(oldDir, config.GlobalFileName)) && !exists(filepath.Join(configDir, config.GlobalFileName)) {
+	if isRegularFile(filepath.Join(oldDir, config.GlobalFileName)) && isAbsent(filepath.Join(configDir, config.GlobalFileName)) {
 		found.items = append(found.items, strandedItem{name: config.GlobalFileName})
 	}
 	return found
@@ -94,9 +97,9 @@ func countProfiles(dir string) int {
 	return n
 }
 
-func exists(path string) bool {
+func isAbsent(path string) bool {
 	_, err := os.Lstat(path)
-	return err == nil
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func isRegularFile(path string) bool {
@@ -128,6 +131,10 @@ func (s strandedConfig) message() string {
 		fresh += " && touch " + strings.Join(freshFiles, " ")
 	}
 	fmt.Fprintf(&b, "  To start with defaults instead:\n    %s\n", fresh)
+	if len(freshFiles) > 0 {
+		fmt.Fprintf(&b, "\n  If %s passes --profile a file path into the old folder, change that path after copying.\n",
+			config.GlobalFileName)
+	}
 	return b.String()
 }
 
@@ -135,4 +142,19 @@ func (s strandedConfig) message() string {
 // shell metacharacters in the path.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// asksForHelp reports whether the subcommand's own arguments request its
+// help text, which must stay reachable when the config check would refuse.
+// Arguments after "--" belong to the inner command.
+func asksForHelp(args []string) bool {
+	for _, arg := range args {
+		switch arg {
+		case "--":
+			return false
+		case "-h", "-help", "--help":
+			return true
+		}
+	}
+	return false
 }

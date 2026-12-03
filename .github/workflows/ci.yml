@@ -83,7 +83,7 @@ jobs:
           leaked="$(find "$XDG_CONFIG_HOME" -mindepth 1 -maxdepth 1 ! -name go)"
           if [ -n "$leaked" ]; then
             echo "::error::tests wrote into XDG_CONFIG_HOME; call testenv.ClearXDGBaseDirs from the package's TestMain"
-            find "$XDG_CONFIG_HOME" -mindepth 1 ! -path "$XDG_CONFIG_HOME/go*" | head -20
+            find "$XDG_CONFIG_HOME" -mindepth 1 ! -path "$XDG_CONFIG_HOME/go" ! -path "$XDG_CONFIG_HOME/go/*" | head -20
             exit 1
           fi
 

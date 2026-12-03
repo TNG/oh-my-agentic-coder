@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -59,7 +60,6 @@ func TestPreflightRejectsRelativeXDGValues(t *testing.T) {
 		{"literal tilde", "XDG_CONFIG_HOME", "~/work/.config", []string{`"~/work/.config"`, `XDG_CONFIG_HOME="$HOME/work/.config"`}},
 		{"relative config", "XDG_CONFIG_HOME", "conf", []string{`"conf"`, "absolute path"}},
 		{"relative state", "XDG_STATE_HOME", "state", []string{"XDG_STATE_HOME", `"state"`}},
-		{"relative runtime", "XDG_RUNTIME_DIR", "run", []string{"XDG_RUNTIME_DIR"}},
 		{"relative data", "XDG_DATA_HOME", "data", []string{"XDG_DATA_HOME"}},
 	}
 	for _, tc := range cases {
@@ -85,6 +85,23 @@ func TestPreflightRejectsRelativeXDGValues(t *testing.T) {
 				t.Errorf("preflight created %v in the current directory", entries)
 			}
 		})
+	}
+}
+
+// omac reads XDG_RUNTIME_DIR only on Linux (runtimeDirBase), so a bad value
+// elsewhere is none of its business.
+func TestPreflightChecksRuntimeDirOnlyWhereOmacReadsIt(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", "run")
+
+	code, msg := runPreflight("list")
+
+	want := ExitOK
+	if runtime.GOOS == "linux" {
+		want = ExitConfigInvalid
+	}
+	if code != want {
+		t.Fatalf("exit code = %d, want %d (message %q)", code, want, msg)
 	}
 }
 
@@ -221,6 +238,38 @@ func TestPreflightIgnoresAnOldFolderWithNothingToLose(t *testing.T) {
 	})
 }
 
+// An unreadable config folder (an unmounted volume, say) may well hold the
+// migrated files. Printing the copy command then would invite the user to
+// overwrite them with the old ones.
+func TestPreflightDoesNotRefuseWhenConfigFolderCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder with mode 000")
+	}
+	fx := newPreflightFixture(t)
+	writeFile(t, filepath.Join(fx.oldDir, "sandbox-profiles", "default.json"))
+	writeFile(t, filepath.Join(fx.oldDir, "config.yaml"))
+	writeFile(t, filepath.Join(fx.configDir, "sandbox-profiles", "default.json"))
+	if err := os.Chmod(fx.configDir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(fx.configDir, 0o755) })
+
+	if code, msg := runPreflight("start"); code != ExitOK {
+		t.Fatalf("code = %d, message:\n%s", code, msg)
+	}
+}
+
+func TestPreflightWarnsAboutProfilePathsInCopiedLauncherConfig(t *testing.T) {
+	fx := newPreflightFixture(t)
+	writeFile(t, filepath.Join(fx.oldDir, "config.yaml"))
+
+	_, msg := runPreflight("start")
+
+	if !strings.Contains(msg, "--profile") {
+		t.Errorf("message does not mention profile paths inside config.yaml:\n%s", msg)
+	}
+}
+
 func TestPreflightTreatsTheDefaultLocationAsUnset(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -254,6 +303,9 @@ func TestRunChecksConfigBeforeDispatchButAfterHelp(t *testing.T) {
 	}
 	if code := Run([]string{"--help"}, "test"); code != ExitOK {
 		t.Errorf("omac --help: exit code = %d, want %d", code, ExitOK)
+	}
+	if code := Run([]string{"list", "--help"}, "test"); code == ExitConfigInvalid {
+		t.Errorf("omac list --help was stopped by the config check")
 	}
 	if entries, _ := os.ReadDir("."); len(entries) != 0 {
 		t.Errorf("omac created %v in the current directory", entries)

@@ -128,7 +128,7 @@ func runPluginInstall(args []string, env *Env) int {
 	if *global {
 		gdir := harness.GlobalBridgeDir()
 		if gdir == "" {
-			fmt.Fprintf(env.Stderr, "omac plugin install: cannot resolve a global plugin directory for harness %q (set $HOME or $XDG_CONFIG_HOME)\n", target.harness)
+			fmt.Fprintf(env.Stderr, "omac plugin install: cannot resolve a global plugin directory for harness %q (set $HOME, or $XDG_CONFIG_HOME to an absolute path)\n", target.harness)
 			return ExitIOError
 		}
 		scope = "global"

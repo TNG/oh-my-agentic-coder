@@ -71,7 +71,7 @@ type store struct {
 // resolved (neither $XDG_CONFIG_HOME nor $HOME is set), so approvals
 // cannot be anchored. Callers treat this as "cannot approve / nothing is
 // approved" and fail closed.
-var errNoGlobalDir = errors.New("skilltrust: no host-only config directory available (set $HOME or $XDG_CONFIG_HOME)")
+var errNoGlobalDir = errors.New("skilltrust: no host-only config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 
 // dir returns the host-only approvals directory (~/.config/omac), shared
 // with the user-global registry so both live in the same non-mounted

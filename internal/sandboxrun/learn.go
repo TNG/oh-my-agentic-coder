@@ -58,6 +58,9 @@ func newLearnRecorder(g *Grants, intentBase string) *learnRecorder {
 	if home != "" {
 		r.excluded = append(r.excluded, filepath.Join(home, ".local", "state", "omac"))
 	}
+	if stateHome := os.Getenv("XDG_STATE_HOME"); stateHome != "" {
+		r.excluded = append(r.excluded, filepath.Join(stateHome, "omac"))
+	}
 	if dir, err := pathutil.ConfigDir(); err == nil {
 		r.excluded = append(r.excluded, dir)
 	}

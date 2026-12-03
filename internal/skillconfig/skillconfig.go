@@ -173,7 +173,7 @@ func Save(workdir string, s *Store) error {
 func SaveGlobal(s *Store) error {
 	dir := GlobalDir()
 	if dir == "" {
-		return fmt.Errorf("skill-config: no global config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return fmt.Errorf("skill-config: no global config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return saveTo(dir, filepath.Join(dir, "skill-config.yaml"), s)
 }

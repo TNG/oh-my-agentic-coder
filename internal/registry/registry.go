@@ -158,7 +158,7 @@ func Save(workdir string, r *Registry) error {
 func SaveGlobal(r *Registry) error {
 	dir := GlobalDir()
 	if dir == "" {
-		return fmt.Errorf("registry: no global config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return fmt.Errorf("registry: no global config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return saveTo(dir, filepath.Join(dir, "sidecar.json"), r)
 }
@@ -308,7 +308,7 @@ func WithLock(workdir string, fn func() error) error {
 func WithGlobalLock(fn func() error) error {
 	dir := GlobalDir()
 	if dir == "" {
-		return fmt.Errorf("registry: no global config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return fmt.Errorf("registry: no global config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return WithLockAt(dir, filepath.Join(dir, "sidecar.json.lock"), fn)
 }

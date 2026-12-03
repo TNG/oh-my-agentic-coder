@@ -40,6 +40,7 @@ func TestLoadLauncherCacheScope(t *testing.T) {
 		[]byte("cache:\n  scope: workdir\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", t.TempDir())
 	lc, _, err := LoadLauncher(dir)
 	if err != nil {
 		t.Fatalf("LoadLauncher: %v", err)

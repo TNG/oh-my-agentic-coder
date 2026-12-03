@@ -382,7 +382,7 @@ func runRegister(args []string, env *Env) int {
 		fmt.Fprintf(env.Stdout, "\n%s registered %s but could NOT approve it for spawning (%v)\n",
 			warn, sOut.bold(skillName), approvalErr)
 		fmt.Fprintf(env.Stdout, "  the skill will not start until `omac register %s` is run from a HOST terminal "+
-			"(outside the omac sandbox, where %s is writable)\n", skillName, registry.GlobalDir())
+			"(outside the omac sandbox, where omac's config folder is writable)\n", skillName)
 		return ExitOK
 	}
 	if global {

@@ -5,12 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
-// XDGBaseDirVars lists the XDG base-directory variables omac reads. The spec
-// requires absolute values; a relative one would resolve against the
-// directory omac happens to be started from.
-var XDGBaseDirVars = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME"}
+// XDGBaseDirVars lists the XDG base-directory variables omac reads on this
+// platform. The spec requires absolute values; a relative one would resolve
+// against the directory omac happens to be started from.
+func XDGBaseDirVars() []string {
+	vars := []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"}
+	if runtime.GOOS == "linux" {
+		vars = append(vars, "XDG_RUNTIME_DIR")
+	}
+	return vars
+}
 
 // RelativeXDGPathError reports an XDG base-directory variable whose value is
 // not an absolute path.

@@ -36,8 +36,9 @@ from `$XDG_CONFIG_HOME/omac` when the variable is set, and from
 **2. A value that is not an absolute path stops omac.** omac exits with an
 error that shows the value and how to fix it. It does not use the value, does
 not fall back to `~/.config`, and does not expand `~`. The same holds for the
-other XDG variables omac already reads: `XDG_STATE_HOME`, `XDG_RUNTIME_DIR`
-and `XDG_DATA_HOME`. Only `omac version` and `omac --help` still work.
+other XDG variables omac already reads: `XDG_STATE_HOME`, `XDG_DATA_HOME`
+and, on Linux, `XDG_RUNTIME_DIR`. Only `omac version` and help texts
+(`omac --help`, `omac <command> --help`) still work.
 
 ```console
 $ XDG_CONFIG_HOME="~/work/.config" omac start

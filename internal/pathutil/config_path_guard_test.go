@@ -12,9 +12,11 @@ import (
 )
 
 // TestOnlyPathutilBuildsTheConfigFolderPath fails when code outside this
-// package joins ".config" and "omac" into a path itself. Such code ignores
-// XDG_CONFIG_HOME and splits one setup across two folders (issue #369); it
-// must call ConfigDir instead. Comments and message texts are not checked.
+// package builds the omac config folder path itself: by joining ".config" and
+// "omac", by appending "/.config/omac" to a home directory, or by joining
+// $XDG_CONFIG_HOME with "omac". Such code skips ConfigDir's rules and can
+// split one setup across two folders (issue #369). Comments and message
+// texts are not checked.
 func TestOnlyPathutilBuildsTheConfigFolderPath(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	for _, tree := range []string{"internal", "cmd"} {
@@ -37,9 +39,8 @@ func TestOnlyPathutilBuildsTheConfigFolderPath(t *testing.T) {
 				return err
 			}
 			ast.Inspect(file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if ok && hasAdjacentStringArgs(call, ".config", "omac") {
-					t.Errorf("%s builds the omac config folder path itself; use pathutil.ConfigDir", fset.Position(call.Pos()))
+				if buildsConfigFolderPath(n) {
+					t.Errorf("%s builds the omac config folder path itself; use pathutil.ConfigDir", fset.Position(n.Pos()))
 				}
 				return true
 			})
@@ -51,13 +52,28 @@ func TestOnlyPathutilBuildsTheConfigFolderPath(t *testing.T) {
 	}
 }
 
-func hasAdjacentStringArgs(call *ast.CallExpr, first, second string) bool {
-	for i := 0; i+1 < len(call.Args); i++ {
-		if stringLiteral(call.Args[i]) == first && stringLiteral(call.Args[i+1]) == second {
-			return true
+func buildsConfigFolderPath(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.CallExpr:
+		for i := 0; i+1 < len(n.Args); i++ {
+			next := stringLiteral(n.Args[i+1])
+			if next != "omac" {
+				continue
+			}
+			if stringLiteral(n.Args[i]) == ".config" || readsEnv(n.Args[i], "XDG_CONFIG_HOME") {
+				return true
+			}
 		}
+	case *ast.BinaryExpr:
+		return n.Op == token.ADD && strings.HasPrefix(stringLiteral(n.Y), "/.config/omac")
 	}
 	return false
+}
+
+// readsEnv reports whether e is a call such as os.Getenv(name).
+func readsEnv(e ast.Expr, name string) bool {
+	call, ok := e.(*ast.CallExpr)
+	return ok && len(call.Args) == 1 && stringLiteral(call.Args[0]) == name
 }
 
 func stringLiteral(e ast.Expr) string {

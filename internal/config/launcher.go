@@ -406,7 +406,12 @@ const GlobalFileName = "config.yaml"
 func LoadLauncher(workdir string) (LauncherConfig, string, error) {
 	workdirFile := filepath.Join(workdir, ".opencode", "oh-my-agentic-coder.yaml")
 	var globalFile string
-	if dir, err := pathutil.ConfigDir(); err == nil {
+	dir, err := pathutil.ConfigDir()
+	var relErr *pathutil.RelativeXDGPathError
+	if errors.As(err, &relErr) {
+		return LauncherConfig{}, "", err
+	}
+	if err == nil {
 		globalFile = filepath.Join(dir, GlobalFileName)
 	}
 
