@@ -184,7 +184,6 @@ func execCommandName(expr ast.Expr, execNames map[string]bool) string {
 			ref, command = fun, fun.Name
 		}
 	}
-	//lint:ignore SA1019 The guard checks local shadowing without loading or type-checking packages.
 	if ref != nil && ref.Obj == nil {
 		return command
 	}
