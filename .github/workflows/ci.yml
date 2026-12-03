@@ -78,7 +78,8 @@ jobs:
         # leaves files there. On a developer machine that folder would be the
         # developer's real config. The Go toolchain's own go/ folder is ignored.
         run: |
-          export XDG_CONFIG_HOME="$(mktemp -d)"
+          XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME
           go test -race -count=1 -timeout=5m ./...
           leaked="$(find "$XDG_CONFIG_HOME" -mindepth 1 -maxdepth 1 ! -name go)"
           if [ -n "$leaked" ]; then
