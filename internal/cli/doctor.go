@@ -446,8 +446,9 @@ func doctorSandboxProfileWarnings(env *Env, lc config.LauncherConfig) {
 		}
 		ref, native := prof.PolicyRef()
 		if !native {
-			// Opaque external launcher (nono, no-sandbox-debug, etc.):
-			// doctor can't see into its profile, so skip silently.
+			// Opaque launcher (no-sandbox-debug, a custom external
+			// launcher, etc.): doctor can't see into its profile, so
+			// skip silently.
 			continue
 		}
 		p, path, err := sandboxprofile.Resolve(ref, sandboxprofile.WithAnyPath())

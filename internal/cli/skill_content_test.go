@@ -257,8 +257,8 @@ func TestSecurityInjectUntrustedSkillDenies(t *testing.T) {
 	}
 
 	out.Reset()
-	nono := config.SandboxProfile{Command: []string{"nono", "run", "--"}}
-	if got := injectUntrustedSkillDenies(in, &out, "omac", nono, workdir); !equalStrings(got, in) {
+	opaque := config.SandboxProfile{Command: []string{"ext-sandbox", "run", "--"}}
+	if got := injectUntrustedSkillDenies(in, &out, "omac", opaque, workdir); !equalStrings(got, in) {
 		t.Errorf("a non-native backend gets no --deny flags: %v", got)
 	}
 	if !strings.Contains(out.String(), "NOT hidden") {

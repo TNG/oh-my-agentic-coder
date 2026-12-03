@@ -407,15 +407,16 @@ func TestDoctorOpaqueExternalCommandSkipped(t *testing.T) {
 
 	// A non-{{self}} sandbox run command is opaque — doctor can't
 	// inspect it, so no warnings should be produced (and no crash).
-	writeGlobalConfig(t, "nono", []string{
-		"nono", "run",
-		"--profile", "tng-sandbox",
+	writeGlobalConfig(t, "ext-sandbox", []string{
+		"ext-sandbox", "run",
+		"--profile", "custom-sandbox",
 		"--allow-file", "{{socket}}",
 		"--read", "{{socket_dir}}",
 		"--", "{{inner_cmd}}", "{{inner_args}}",
 	})
 
-	// Doctor must not crash or try to introspect nono's tng-sandbox profile.
+	// Doctor must not crash or try to introspect the launcher's internal
+	// custom-sandbox profile.
 	// No broad grants in the default.json so the built-in profile (always
 	// present) does not produce tool-home warnings that would muddy the assertion.
 	stageProfile(t, home, `{"meta": {"name": "default"}, "environment": {"allow_vars": ["HOME", "PATH"]}}`)
@@ -429,9 +430,9 @@ func TestDoctorOpaqueExternalCommandSkipped(t *testing.T) {
 	if code != ExitOK {
 		t.Errorf("doctor exit = %d, want ExitOK", code)
 	}
-	// Doctor must not attempt to warn about tng-sandbox internals (opaque).
-	if strings.Contains(output, "tng-sandbox") {
-		t.Errorf("doctor mentioned nono's internal tng-sandbox profile; got:\n%s", output)
+	// Doctor must not attempt to warn about custom-sandbox internals (opaque).
+	if strings.Contains(output, "custom-sandbox") {
+		t.Errorf("doctor mentioned the external launcher's internal custom-sandbox profile; got:\n%s", output)
 	}
 }
 

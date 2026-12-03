@@ -7,12 +7,22 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
+// removedProfiles are launcher profiles that once shipped as built-ins and
+// were since deleted. The name itself is rejected — even when a user config
+// re-defines a profile of the same name — so leftover nono selections always
+// get the removal hint instead of silently running whatever the config
+// defines under that name.
+var removedProfiles = map[string]string{
+	"nono":            "the external nono sandbox; use the builtin profile",
+	"nono-netprofile": "the external nono sandbox; use the builtin profile",
+}
+
 // sandboxPlan is the launch's single resolved answer to "which sandbox is
 // this run using?" — it carries BOTH of omac's confusingly similar
 // "sandbox profile" namespaces side by side, resolved once:
 //
 //	launcher profile  a templated argv, keyed by the names in
-//	                  config.SandboxConfig.Profiles ("builtin", "nono",
+//	                  config.SandboxConfig.Profiles ("builtin",
 //	                  "no-sandbox-debug"), selected by --sandbox /
 //	                  sandbox.default_profile;
 //	policy profile    the grant JSON at ~/.config/omac/sandbox-profiles/
@@ -92,6 +102,9 @@ func resolveSandboxPlan(lc config.LauncherConfig, flagProfile string) (sandboxPl
 		name = lc.Sandbox.DefaultProfile
 	}
 	plan := sandboxPlan{Name: name}
+	if hint, removed := removedProfiles[name]; removed {
+		return plan, fmt.Errorf("sandbox profile %q was removed: %s", name, hint)
+	}
 	prof, ok := lc.Sandbox.Profiles[name]
 	if !ok {
 		return plan, fmt.Errorf("unknown sandbox profile %q", name)

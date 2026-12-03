@@ -138,14 +138,13 @@ func routeKey(namespace, mount string) string {
 // Why both:
 //
 //   - Unix socket: lower overhead, file-permission-gated; works in
-//     unsandboxed runs and in nono on Linux (where AF_UNIX is purely
-//     filesystem-governed).
-//   - TCP loopback: required on macOS when nono runs in proxy mode
-//     (auto-activated by `custom_credentials`, `--network-profile`,
-//     etc.). Proxy mode installs `(deny network*)` in Seatbelt, which
-//     classifies AF_UNIX `connect(2)` as `network-outbound` and blocks
-//     it. There is no documented way to override that for a single
-//     Unix-socket path. `--open-port` whitelists a TCP port instead.
+//     unsandboxed runs and in sandboxes where AF_UNIX is purely
+//     filesystem-governed.
+//   - TCP loopback: transport-robust on macOS, where Seatbelt network
+//     deny rules classify AF_UNIX `connect(2)` as `network-outbound`
+//     and block it. There is no documented way to override that for a
+//     single Unix-socket path. `--open-port` whitelists a TCP port
+//     instead.
 type Facade struct {
 	SocketPath    string // Unix socket path; "" disables Unix listener.
 	TCPAddr       string // bind addr for TCP listener (e.g. "127.0.0.1:0"); "" disables TCP.
@@ -186,8 +185,8 @@ type Facade struct {
 	// unaffected; it is already UID-gated by filesystem permissions.
 	//
 	// This is an interim boundary while the TCP listener exists for
-	// nono-proxy-mode compatibility. The Unix socket with SO_PEERCRED is
-	// the intended end-state (tracked in issue #88).
+	// loopback-networked environments. The Unix socket with
+	// SO_PEERCRED is the intended end-state (tracked in issue #88).
 	FacadeToken string
 
 	mu       sync.RWMutex

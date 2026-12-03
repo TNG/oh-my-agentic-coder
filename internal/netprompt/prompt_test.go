@@ -361,7 +361,7 @@ func TestLearnedPolicyPersistsAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reload from disk and verify nono-compatible shape.
+	// Reload from disk and verify the on-disk shape.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -436,8 +436,8 @@ func TestLearnedPolicyRejectsBadSchema(t *testing.T) {
 	}
 }
 
-func TestLearnedPolicyNonoFixture(t *testing.T) {
-	// A file shaped exactly like nono writes it must load unchanged.
+func TestLearnedPolicyLegacyFixture(t *testing.T) {
+	// A file shaped like the pre-builtin-sandbox format must load unchanged.
 	path := filepath.Join(t.TempDir(), "tng-sandbox.learned.json")
 	fixture := `{"schema":1,"entries":[{"host":"tngtech.com","scope":"suffix","decision":"allow"},{"host":"ads.example","scope":"host","decision":"deny"}]}`
 	if err := os.WriteFile(path, []byte(fixture), 0o644); err != nil {
@@ -448,10 +448,10 @@ func TestLearnedPolicyNonoFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	if allow, found := lp.Lookup("www.tngtech.com"); !found || !allow {
-		t.Error("nono fixture suffix allow should work")
+		t.Error("legacy fixture suffix allow should work")
 	}
 	if allow, found := lp.Lookup("ads.example"); !found || allow {
-		t.Error("nono fixture host deny should work")
+		t.Error("legacy fixture host deny should work")
 	}
 }
 

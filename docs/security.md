@@ -477,7 +477,7 @@ This has limits:
   cannot check them. They carry no integrity guarantee: like `AGENTS.md` or
   any other file in your project, the agent can change them. Review changes to
   them as you would review code.
-- Hiding needs omac's built-in sandbox. With the deprecated nono backend, omac
+- Hiding needs omac's native sandbox. With a non-native sandbox profile, omac
   only prints a warning.
 
 When upgrading omac on a machine with existing registered skills, only

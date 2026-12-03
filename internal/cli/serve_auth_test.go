@@ -84,8 +84,8 @@ func TestServePasswordErrorsNameTheSetting(t *testing.T) {
 	}{
 		{
 			name: "other backend",
-			plan: sandboxPlan{Name: "nono"},
-			want: `OMAC_SERVE_PASSWORD only works with the native sandbox backend, and sandbox runtime "nono" uses another one. ` +
+			plan: sandboxPlan{Name: "ext-sandbox"},
+			want: `OMAC_SERVE_PASSWORD only works with the native sandbox backend, and sandbox runtime "ext-sandbox" uses another one. ` +
 				"Unset OMAC_SERVE_PASSWORD, or set OPENCODE_SERVER_PASSWORD yourself where that backend runs the server",
 		},
 		{
@@ -212,7 +212,7 @@ func TestServePasswordHintAdvice(t *testing.T) {
 		},
 		{
 			name: "other backend",
-			plan: sandboxPlan{Name: "nono"},
+			plan: sandboxPlan{Name: "ext-sandbox"},
 			want: prefix + "set OPENCODE_SERVER_PASSWORD where your sandbox backend runs the server.",
 		},
 		{
@@ -251,7 +251,7 @@ func TestServePasswordHintAdvice(t *testing.T) {
 	// Another backend starts from the host environment, so a password set
 	// there must silence the hint, as it did before OMAC_SERVE_PASSWORD.
 	t.Setenv("OPENCODE_SERVER_PASSWORD", "from-shell")
-	plan := sandboxPlan{Name: "nono"}
+	plan := sandboxPlan{Name: "ext-sandbox"}
 	if got := serverExposureWarning(h, inner, serveAuthGetenv(h, plan, nil, false), serveAuthAdvice(h, plan, false), returns(serverPasswordNone)); got != "" {
 		t.Errorf("other backend with OPENCODE_SERVER_PASSWORD set: hint = %q", got)
 	}

@@ -548,7 +548,7 @@ func (r *recordingAuditor) NextSeq() uint64     { return 0 }
 
 func TestStartProtectedWatchSkipsNonNative(t *testing.T) {
 	env := &Env{}
-	if w, _, err := startProtectedWatch(env, audit.Nop(), nil, sandboxPlan{Name: "nono"}, nil, "/workdir", sandboxrun.WatchTuning{}); w != nil || err != nil {
+	if w, _, err := startProtectedWatch(env, audit.Nop(), nil, sandboxPlan{Name: "ext-sandbox"}, nil, "/workdir", sandboxrun.WatchTuning{}); w != nil || err != nil {
 		t.Fatalf("non-native plan must not start a watch: %v", err)
 	}
 	argv := []string{"/omac", "not-sandbox", "run"}

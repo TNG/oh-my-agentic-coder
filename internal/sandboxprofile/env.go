@@ -40,8 +40,7 @@ func ServeAuthProfileName(ref string) string {
 }
 
 // dangerousEnvExact are always dropped from the child environment,
-// even when matched by allow_vars (nono's env_sanitization list plus
-// the 1Password meta-secrets).
+// even when matched by allow_vars.
 var dangerousEnvExact = map[string]bool{
 	"BASH_ENV":                 true,
 	"ENV":                      true,

@@ -21,7 +21,7 @@ The launcher config selects which sandbox runtime to use (global config only) an
 
 ```yaml
 sandbox:
-  default_profile: builtin          # which sandbox runtime: builtin (default), nono (deprecated), nono-netprofile (deprecated), no-sandbox-debug (debugging)
+  default_profile: builtin          # which sandbox runtime: builtin (default), no-sandbox-debug (debugging)
   profiles: { }                     # custom runtime definitions (deprecated); leave empty unless you need a non-standard sandbox command
 facade:
   idle_timeout_secs: 300            # close idle connections after N seconds (HTTP keep-alive, and WebSocket connections with no traffic); does not end the session

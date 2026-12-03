@@ -477,8 +477,8 @@ http_headers = { "X-User-Agent" = "Codex", "X-Separate-Reasoning" = "1" }
 				"github.com",  // codex checks GitHub at startup (even in BYOK mode)
 			},
 			// codex's Rust HTTP client is incompatible with macOS Seatbelt
-			// (stream disconnected before completion). The builtin profile
-			// uses sandbox-exec → same problem as nono. Linux (bwrap) works.
+			// (stream disconnected before completion).
+			// Linux (bwrap) works.
 			NoSandbox: runtime.GOOS == "darwin",
 		},
 		RunArgs: func(prompt string) []string {

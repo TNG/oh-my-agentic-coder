@@ -19,7 +19,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
 )
 
-// Decision tokens, mirroring nono's parse_decision_token.
+// Decision tokens sent by the dialog backend to omac.
 const (
 	tokenAllowOnce            = "allow_once"
 	tokenAllowPermanentHost   = "allow_permanent_host"
@@ -65,8 +65,8 @@ func envDimension(key string, def int) int {
 	return def
 }
 
-// optionLabels are the exact eleven dialog choices (nono parity, product
-// name swapped). Order matters: Deny once is the default.
+// optionLabels are the exact eleven dialog choices. Order matters:
+// Deny once is the default.
 func optionLabels(suffix string) []string {
 	return []string{
 		"Allow once",
@@ -303,7 +303,7 @@ func NewPrompter(timeoutSecs int, logf func(string, ...any), lookupIntent func(h
 // failure as deny (the conservative default) — except the caller
 // (run.go) wires OnUnavailableAllow into the filter, which handles the
 // no-backend case before Prompt is ever called. A timed-out dialog is
-// always deny (nono: "a missed prompt never silently allows").
+// always deny — a missed prompt never silently allows.
 func (p *Prompter) Prompt(ctx context.Context, host string, port int) netproxy.PromptResult {
 	var backend dialogBackend
 	for _, b := range p.backends {

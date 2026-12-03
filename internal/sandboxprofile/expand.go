@@ -51,7 +51,7 @@ func ExpandPath(p string) (string, error) {
 
 // ExpandExisting expands every entry of paths and returns those that
 // exist on disk. Entries that expand but do not exist are skipped with
-// a notice on w (nono behaviour: missing grant targets are not fatal),
+// a notice on w (missing grant targets are not fatal),
 // as are entries whose variables expand to nothing (e.g. `$TMPDIR` on
 // Linux, where TMPDIR is commonly unset). Other expansion failures
 // produce an error.
