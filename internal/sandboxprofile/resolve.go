@@ -14,9 +14,8 @@ import (
 func boolPtr(b bool) *bool { return &b }
 
 // DefaultProfile returns the compiled-in default settings. It is used
-// only as the template for the scaffolded
-// ~/.config/omac/sandbox-profiles/default.json — once that file exists,
-// the file is authoritative.
+// only as the template for the default.json scaffolded in ProfileDir — once
+// that file exists, the file is authoritative.
 //
 // Harness-specific dirs (config, state, sessions) are NOT here — they
 // are declared per-harness via Harness.SandboxDirs and injected at
@@ -81,10 +80,6 @@ func DefaultProfile() *Profile {
 	}
 }
 
-// ProfileDirName is the folder inside omac's config directory that holds the
-// sandbox profiles.
-const ProfileDirName = pathutil.SandboxProfilesDirName
-
 // ProfileDir returns the sandbox-profiles folder in omac's config directory.
 func ProfileDir() (string, error) {
 	return pathutil.SandboxProfilesDir()
@@ -107,11 +102,19 @@ func ProfilePath(name string) (string, error) {
 // must NOT become the relative ".pages.json", which would read — or write —
 // a stray file in the current working directory. Callers treat "" as the
 // empty learned store (netprompt.LoadLearnedPolicy("")).
+// IsProfileFileName reports whether a file name in ProfileDir is a profile,
+// as opposed to a profile's sibling pages file.
+func IsProfileFileName(name string) bool {
+	return strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, pagesSuffix)
+}
+
+const pagesSuffix = ".pages.json"
+
 func PagesPath(profilePath string) string {
 	if profilePath == "" {
 		return ""
 	}
-	return strings.TrimSuffix(profilePath, ".json") + ".pages.json"
+	return strings.TrimSuffix(profilePath, ".json") + pagesSuffix
 }
 
 // resolveOpts holds the Resolve knobs.

@@ -73,8 +73,8 @@ func findStrandedConfig() strandedConfig {
 		return strandedConfig{}
 	}
 	found := strandedConfig{configDir: configDir, oldDir: oldDir}
-	if n := countProfiles(filepath.Join(oldDir, sandboxprofile.ProfileDirName)); n > 0 && isAbsent(filepath.Join(configDir, sandboxprofile.ProfileDirName)) {
-		found.items = append(found.items, strandedItem{name: sandboxprofile.ProfileDirName, isDir: true, profiles: n})
+	if n := countProfiles(filepath.Join(oldDir, pathutil.SandboxProfilesDirName)); n > 0 && isAbsent(filepath.Join(configDir, pathutil.SandboxProfilesDirName)) {
+		found.items = append(found.items, strandedItem{name: pathutil.SandboxProfilesDirName, isDir: true, profiles: n})
 	}
 	if isRegularFile(filepath.Join(oldDir, config.GlobalFileName)) && isAbsent(filepath.Join(configDir, config.GlobalFileName)) {
 		found.items = append(found.items, strandedItem{name: config.GlobalFileName})
@@ -89,8 +89,7 @@ func countProfiles(dir string) int {
 	}
 	n := 0
 	for _, e := range entries {
-		name := e.Name()
-		if !e.IsDir() && strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".pages.json") {
+		if !e.IsDir() && sandboxprofile.IsProfileFileName(e.Name()) {
 			n++
 		}
 	}

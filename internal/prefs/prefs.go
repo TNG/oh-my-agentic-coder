@@ -5,8 +5,8 @@
 // It holds the paths and file names the user dismissed in the mid-session
 // protected-file dialog.
 //
-// The file lives next to the other global omac state
-// (~/.config/omac/prefs.yaml, honoring $XDG_CONFIG_HOME) and is written
+// The file lives next to the other global omac state (prefs.yaml in
+// GlobalDir) and is written
 // atomically (temp-file + rename, mode 0600), mirroring
 // internal/skillconfig.
 package prefs

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // redirectConfigHome isolates HOME and points XDG_CONFIG_HOME at a second
@@ -16,7 +18,7 @@ func redirectConfigHome(t *testing.T) (profileDir, oldProfileDir string) {
 	xdg := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	return filepath.Join(xdg, "omac", ProfileDirName), filepath.Join(home, ".config", "omac", ProfileDirName)
+	return filepath.Join(xdg, "omac", pathutil.SandboxProfilesDirName), filepath.Join(home, ".config", "omac", pathutil.SandboxProfilesDirName)
 }
 
 func TestProfileDirFollowsXDGConfigHome(t *testing.T) {
@@ -112,5 +114,18 @@ func TestPagesFileSitsNextToProfileInConfigFolder(t *testing.T) {
 	}
 	if got, want := PagesPath(path), filepath.Join(profileDir, "default.pages.json"); got != want {
 		t.Fatalf("PagesPath = %q, want %q", got, want)
+	}
+}
+
+func TestIsProfileFileName(t *testing.T) {
+	for name, want := range map[string]bool{
+		"default.json":       true,
+		"strict.json":        true,
+		"default.pages.json": false,
+		"notes.txt":          false,
+	} {
+		if got := IsProfileFileName(name); got != want {
+			t.Errorf("IsProfileFileName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

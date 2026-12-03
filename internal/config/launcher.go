@@ -137,8 +137,8 @@ type SandboxProfile struct {
 
 // PolicyRef reports the sandbox-*policy* reference this launcher profile's
 // argv template hands to `omac sandbox run --profile` — the second,
-// unrelated "sandbox profile" namespace (a grant JSON under
-// ~/.config/omac/sandbox-profiles), keyed differently from the launcher
+// unrelated "sandbox profile" namespace (a grant JSON in
+// sandboxprofile.ProfileDir), keyed differently from the launcher
 // profile names in SandboxConfig.Profiles. The default launcher profile
 // is named "builtin" and its policy ref is "default"; the two must never
 // be interchanged.
@@ -230,7 +230,7 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 				// The sandbox profile itself (fs grants, listen_port,
 				// allow_tcp_connect, network prompt) is resolved by
 				// `omac sandbox run --profile default`: user override at
-				// ~/.config/omac/profiles/default.json, else compiled-in
+				// default.json in sandboxprofile.ProfileDir, else compiled-in
 				// defaults. The compiled-in default profile is NOT a
 				// byte-for-byte equivalent of nono's external
 				// tng-sandbox.json: it intentionally does NOT broad-grant
