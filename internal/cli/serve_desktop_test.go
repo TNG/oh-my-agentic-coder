@@ -113,7 +113,7 @@ func TestDesktopServePassword(t *testing.T) {
 	if err != nil || src.name != passwordFromDesktop.name || len(a) < 40 || a == b {
 		t.Errorf("generated passwords %q, %q (%v, %v)", a, b, src.name, err)
 	}
-	_, err = prepareServeAuthEnv(a, src, mustHarness(t, "opencode"), sandboxPlan{Name: "nono"}, false)
+	_, err = prepareServeAuthEnv(a, src, mustHarness(t, "opencode"), sandboxPlan{Name: "ext-sandbox"}, false)
 	if err == nil || !strings.Contains(err.Error(), "--for-opencode-desktop") || strings.Contains(err.Error(), "yourself") || strings.Contains(err.Error(), "OMAC_SERVE_PASSWORD") {
 		t.Errorf("error = %v", err)
 	}

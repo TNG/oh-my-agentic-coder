@@ -48,7 +48,8 @@ RUN tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
 # SHA-256 from https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/SHASUMS256.txt
 ADD --checksum=sha256:36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913 \
     https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip /tmp/bun.zip
-RUN unzip -j /tmp/bun.zip 'bun-linux-x64/bun' -d /root/.bun/bin \
+RUN mkdir -p /root/.bun/bin \
+    && unzip -j /tmp/bun.zip 'bun-linux-x64/bun' -d /root/.bun/bin \
     && chmod +x /root/.bun/bin/bun \
     && rm /tmp/bun.zip
 

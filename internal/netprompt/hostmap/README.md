@@ -40,7 +40,7 @@ from" without weakening the guardrail by silently allowlisting the hosts.
 - **Cause from hostname: yes (coarse).** opencode partitions egress by host, so
   the hostname is a reliable signal (`opencode.ai` → config/assets, `models.dev`
   → catalog, `raw.githubusercontent.com` → tree-sitter grammar, etc.).
-- **Exact URL: no.** TLS is a raw CONNECT tunnel (by design, nono parity); the
+- **Exact URL: no.** TLS is a raw CONNECT tunnel by design; the
   request path is never visible. The cause is inferred from host + source
   process, not read off the wire.
 - **opencode-core vs agent-within: not by process.** opencode runs the agent

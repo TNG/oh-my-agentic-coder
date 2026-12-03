@@ -1,9 +1,8 @@
 // Package sandboxprofile defines the configuration format for omac's
-// built-in sandbox (the nono replacement) and the logic that turns a
-// profile file plus CLI flag overrides into a fully resolved grant set.
+// built-in sandbox and the logic that turns a profile file plus CLI
+// flag overrides into a fully resolved grant set.
 //
-// The JSON shape intentionally mirrors the subset of nono's profile
-// schema that omac exercises (see openspec/changes/native-sandbox):
+// The JSON shape (see openspec/changes/native-sandbox):
 //
 //	{
 //	  "meta": { "name": "tng-sandbox" },
@@ -63,7 +62,7 @@ const (
 	OnUnavailableAllow = "allow"
 )
 
-// DefaultPromptTimeoutSecs matches nono's DEFAULT_PROMPT_TIMEOUT.
+// DefaultPromptTimeoutSecs is the default network-prompt timeout.
 const DefaultPromptTimeoutSecs = 60
 
 // Profile is the parsed, validated sandbox configuration.
@@ -263,10 +262,10 @@ func RegistryConfigTools() []string {
 	return []string{RegistryConfigNPM}
 }
 
-// NetworkPrompt mirrors nono's network_prompt block.
+// NetworkPrompt configures the interactive network prompt.
 type NetworkPrompt struct {
 	// Enabled defaults to true when the network_prompt object is
-	// present (nono semantics), hence the pointer.
+	// present, hence the pointer.
 	Enabled *bool `json:"enabled,omitempty"`
 	// PromptTimeoutSecs defaults to 60.
 	PromptTimeoutSecs int `json:"prompt_timeout_secs,omitempty"`
@@ -297,7 +296,7 @@ func (n *Network) PromptEnabled() bool {
 		return false
 	}
 	if n.NetworkPrompt.Enabled == nil {
-		return true // present-but-unset means enabled, like nono
+		return true // present-but-unset means enabled
 	}
 	return *n.NetworkPrompt.Enabled
 }

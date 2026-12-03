@@ -128,9 +128,9 @@ How your shell environment is handled depends on the sandbox:
   `OMAC_SERVE_PASSWORD` is. The exception is a sandbox profile that lists
   `OPENCODE_SERVER_PASSWORD` in
   [`environment.allow_vars`](../configuration.md#sandbox-grants).
-  `OMAC_SERVE_PASSWORD` needs omac's own sandbox (the default
-  `builtin` profile); with another sandbox backend such as
-  [nono](./nono.md), omac stops with an error. omac also stops, instead of
+  `OMAC_SERVE_PASSWORD` needs omac's native sandbox (the default
+  `builtin` profile); with a non-native sandbox profile, omac stops
+  with an error. omac also stops, instead of
   starting the server without the password, if `environment.deny_vars` in
   your sandbox profile (the list of variables the sandbox never passes on, in
   the same file as `allow_vars`) matches `OPENCODE_SERVER_PASSWORD`, either

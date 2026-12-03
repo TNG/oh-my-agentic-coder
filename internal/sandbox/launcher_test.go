@@ -1,16 +1,20 @@
 package sandbox
 
 import (
+	"os"
 	"reflect"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 )
 
-func TestExpand_Nono(t *testing.T) {
+func TestExpand_Builtin(t *testing.T) {
 	lc := config.DefaultLauncherConfig()
-	prof := lc.Sandbox.Profiles["nono"]
-	got, err := Expand(prof, Inputs{
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	got, err := Expand(lc.Sandbox.Profiles["builtin"], Inputs{
 		Workdir:  "/work",
 		Socket:   "/tmp/omac-abc/bridge.sock",
 		TCPPort:  41017,
@@ -22,9 +26,8 @@ func TestExpand_Nono(t *testing.T) {
 		t.Fatalf("Expand: %v", err)
 	}
 	want := []string{
-		"nono", "run",
-		"--allow-cwd",
-		"--profile", "tng-sandbox",
+		self, "sandbox", "run",
+		"--profile", "default",
 		"--allow-file", "/tmp/omac-abc/bridge.sock",
 		"--read", "/tmp/omac-abc",
 		"--read", "/tmp/omac-sandbox-tmp-xyz",
@@ -38,13 +41,12 @@ func TestExpand_Nono(t *testing.T) {
 	}
 }
 
-// TestExpand_NoTmpDir asserts that when no TmpDir is configured, the
+// TestExpand_Builtin_NoTmpDir asserts that when no TmpDir is configured, the
 // {{tmpdir_flags}} splat vanishes entirely (no `--read ""`/`--write ""`
-// with empty paths, which would hand nono unusable arguments).
-func TestExpand_NoTmpDir(t *testing.T) {
+// with empty paths, which would hand the sandbox unusable arguments).
+func TestExpand_Builtin_NoTmpDir(t *testing.T) {
 	lc := config.DefaultLauncherConfig()
-	prof := lc.Sandbox.Profiles["nono"]
-	got, err := Expand(prof, Inputs{
+	got, err := Expand(lc.Sandbox.Profiles["builtin"], Inputs{
 		Workdir:  "/work",
 		Socket:   "/tmp/omac-abc/bridge.sock",
 		TCPPort:  41017,
@@ -59,10 +61,13 @@ func TestExpand_NoTmpDir(t *testing.T) {
 			t.Fatalf("argv[%d] is an empty string; tmpdir flags leaked: %#v", i, got)
 		}
 	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
 	want := []string{
-		"nono", "run",
-		"--allow-cwd",
-		"--profile", "tng-sandbox",
+		self, "sandbox", "run",
+		"--profile", "default",
 		"--allow-file", "/tmp/omac-abc/bridge.sock",
 		"--read", "/tmp/omac-abc",
 		"--open-port", "41017",
@@ -74,16 +79,25 @@ func TestExpand_NoTmpDir(t *testing.T) {
 	}
 }
 
-// TestExpand_NonoNetprofile asserts the --network-profile variant.
-// Both profiles use --open-port on the facade's TCP port, because both
-// custom_credentials (in tng-sandbox.json) and --network-profile
-// activate nono's proxy mode, which installs `(deny network*)` on
-// macOS — including Unix-socket connects. --open-port emits a more-
-// specific allow rule for that loopback port that takes precedence.
-func TestExpand_NonoNetprofile(t *testing.T) {
-	lc := config.DefaultLauncherConfig()
-	prof := lc.Sandbox.Profiles["nono-netprofile"]
-	got, err := Expand(prof, Inputs{
+// TestExpand_CustomLauncher asserts expansion of a user-defined template
+// for an external sandbox binary: named tokens expand standalone,
+// splatted tokens ({{tmpdir_flags}}, {{inner_args}}) expand in place,
+// and every placeholder is substituted.
+func TestExpand_CustomLauncher(t *testing.T) {
+	custom := config.SandboxProfile{
+		Command: []string{
+			"ext-sandbox", "run",
+			"--allow-cwd",
+			"--config", "custom.json",
+			"--allow-file", "{{socket}}",
+			"--read", "{{socket_dir}}",
+			"{{tmpdir_flags}}",
+			"--open-port", "{{tcp_port}}",
+			"--",
+			"{{inner_cmd}}", "{{inner_args}}",
+		},
+	}
+	got, err := Expand(custom, Inputs{
 		Workdir:  "/work",
 		Socket:   "/tmp/omac-abc/bridge.sock",
 		TCPPort:  41017,
@@ -95,10 +109,9 @@ func TestExpand_NonoNetprofile(t *testing.T) {
 		t.Fatalf("Expand: %v", err)
 	}
 	want := []string{
-		"nono", "run",
+		"ext-sandbox", "run",
 		"--allow-cwd",
-		"--profile", "tng-sandbox",
-		"--network-profile", "opencode",
+		"--config", "custom.json",
 		"--allow-file", "/tmp/omac-abc/bridge.sock",
 		"--read", "/tmp/omac-abc",
 		"--read", "/tmp/omac-sandbox-tmp-xyz",
@@ -122,9 +135,10 @@ func TestExpand_NonoNetprofile(t *testing.T) {
 // (rather than e.g. erroring or leaving a literal token in the argv) and
 // {{skills_csv}} must yield "".
 func TestExpand_NoMounts(t *testing.T) {
-	lc := config.DefaultLauncherConfig()
-	prof := lc.Sandbox.Profiles["nono"]
-	got, err := Expand(prof, Inputs{
+	custom := config.SandboxProfile{
+		Command: []string{"ext-sandbox", "run", "{{per_skill_env_flags}}", "{{skills_csv}}", "--", "{{inner_cmd}}"},
+	}
+	got, err := Expand(custom, Inputs{
 		Workdir:  "/work",
 		Socket:   "/tmp/omac-abc/bridge.sock",
 		TCPPort:  41017,
@@ -134,16 +148,9 @@ func TestExpand_NoMounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Expand: %v", err)
 	}
-	want := []string{
-		"nono", "run",
-		"--allow-cwd",
-		"--profile", "tng-sandbox",
-		"--allow-file", "/tmp/omac-abc/bridge.sock",
-		"--read", "/tmp/omac-abc",
-		"--open-port", "41017",
-		"--",
-		"opencode",
-	}
+	// The per-skill splat vanishes entirely; the scalar {{skills_csv}}
+	// expands to an empty (but present) token.
+	want := []string{"ext-sandbox", "run", "", "--", "opencode"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Expand mismatch\n got: %#v\nwant: %#v", got, want)
 	}

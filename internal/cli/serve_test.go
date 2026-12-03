@@ -261,7 +261,7 @@ func TestInjectServerPortGrant(t *testing.T) {
 	}
 
 	// A harness with no server mode is a no-op (nothing to allowlist).
-	in2 := []string{"nono", "run", "--", "claude"}
+	in2 := []string{"ext-sandbox", "run", "--", "claude"}
 	if got2 := injectServerPortGrant(in2, cc, []string{"claude"}); !equalStrings(got2, in2) {
 		t.Errorf("claude-code should be a no-op: got %v, want %v", got2, in2)
 	}
@@ -514,17 +514,17 @@ func TestServePasswordPicksHint(t *testing.T) {
 
 func TestInjectOpenPort(t *testing.T) {
 	// With a `--` separator, the flag goes right before it.
-	in := []string{"nono", "run", "--open-port", "5000", "--", "opencode", "serve"}
+	in := []string{"ext-sandbox", "run", "--open-port", "5000", "--", "opencode", "serve"}
 	got := injectOpenPort(in, "6000")
-	want := []string{"nono", "run", "--open-port", "5000", "--open-port", "6000", "--", "opencode", "serve"}
+	want := []string{"ext-sandbox", "run", "--open-port", "5000", "--open-port", "6000", "--", "opencode", "serve"}
 	if !equalStrings(got, want) {
 		t.Errorf("with --: got %v, want %v", got, want)
 	}
 
 	// Without a `--`, it goes right after argv[0].
-	in2 := []string{"nono", "run", "--allow-cwd"}
+	in2 := []string{"ext-sandbox", "run", "--allow-cwd"}
 	got2 := injectOpenPort(in2, "6000")
-	want2 := []string{"nono", "--open-port", "6000", "run", "--allow-cwd"}
+	want2 := []string{"ext-sandbox", "--open-port", "6000", "run", "--allow-cwd"}
 	if !equalStrings(got2, want2) {
 		t.Errorf("without --: got %v, want %v", got2, want2)
 	}
@@ -583,21 +583,23 @@ func TestInjectSandboxEnvAllow(t *testing.T) {
 		t.Errorf("empty entry should be skipped: %v", g)
 	}
 
-	// Non-native backend (nono) does not understand --allow-env: the argv
-	// must be left untouched (env filtering is nono's own concern).
-	nonoProf := profiles["nono"]
-	nonoPlan := planFor(t, "nono")
-	nono := expand(t, nonoProf)
-	if g := injectSandboxEnvAllow(nono, []string{"ANTHROPIC_API_KEY"}, nonoPlan); !equalStrings(g, nono) {
-		t.Errorf("nono argv must be untouched: %v", g)
+	// Non-native backend (here: a custom external launcher) does not
+	// understand --allow-env: the argv must be left untouched (env
+	// filtering is the launcher's own concern).
+	customProf := config.SandboxProfile{
+		Command: []string{"ext-sandbox", "run", "--allow-file", "{{socket}}", "--", "{{inner_cmd}}", "{{inner_args}}"},
+	}
+	customPlan := sandboxPlan{Name: "custom", Launcher: customProf}
+	custom := expand(t, customProf)
+	if g := injectSandboxEnvAllow(custom, []string{"ANTHROPIC_API_KEY"}, customPlan); !equalStrings(g, custom) {
+		t.Errorf("opaque launchers' argv must be untouched: %v", g)
 	}
 
-	// Regression (issue #111 review): a nono profile whose inner command
+	// Regression (issue #111 review): an opaque launcher whose inner command
 	// itself contains "sandbox" "run" tokens must NOT be misclassified as the
 	// native backend. Detection anchors on the profile template, not on a
 	// bare token scan of the expanded argv.
-	nonoInnerProf := nonoProf
-	nonoArgv, err := sandbox.Expand(nonoInnerProf, sandbox.Inputs{
+	customArgv, err := sandbox.Expand(customProf, sandbox.Inputs{
 		Workdir:  "/w",
 		Socket:   "/w/bridge.sock",
 		TCPPort:  6000,
@@ -605,10 +607,10 @@ func TestInjectSandboxEnvAllow(t *testing.T) {
 		TmpDir:   "/w/tmp",
 	})
 	if err != nil {
-		t.Fatalf("Expand nono-inner: %v", err)
+		t.Fatalf("Expand opaque-inner: %v", err)
 	}
-	if g := injectSandboxEnvAllow(nonoArgv, []string{"ANTHROPIC_API_KEY"}, nonoPlan); !equalStrings(g, nonoArgv) {
-		t.Errorf("nono argv with inner sandbox/run tokens must be untouched: %v", g)
+	if g := injectSandboxEnvAllow(customArgv, []string{"ANTHROPIC_API_KEY"}, customPlan); !equalStrings(g, customArgv) {
+		t.Errorf("opaque argv with inner sandbox/run tokens must be untouched: %v", g)
 	}
 }
 
@@ -636,8 +638,10 @@ func TestInjectUserOpenPorts(t *testing.T) {
 		t.Errorf("empty inject should be no-op: %v", g)
 	}
 
-	nonoProf := profiles["nono"]
-	nono, err := sandbox.Expand(nonoProf, sandbox.Inputs{
+	opaqueProf := config.SandboxProfile{
+		Command: []string{"ext-sandbox", "run", "--allow-file", "{{socket}}", "--", "{{inner_cmd}}", "{{inner_args}}"},
+	}
+	opaque, err := sandbox.Expand(opaqueProf, sandbox.Inputs{
 		Workdir:  "/w",
 		Socket:   "/w/bridge.sock",
 		TCPPort:  6000,
@@ -645,11 +649,11 @@ func TestInjectUserOpenPorts(t *testing.T) {
 		TmpDir:   "/w/tmp",
 	})
 	if err != nil {
-		t.Fatalf("Expand nono: %v", err)
+		t.Fatalf("Expand opaque: %v", err)
 	}
 	env2, _, errBuf2, drain2 := newPipeEnv(t, "")
-	if g := injectUserOpenPorts(env2, nono, []int{3000}, nonoProf); !equalStrings(g, nono) {
-		t.Errorf("nono argv must be untouched: %v", g)
+	if g := injectUserOpenPorts(env2, opaque, []int{3000}, opaqueProf); !equalStrings(g, opaque) {
+		t.Errorf("opaque argv must be untouched: %v", g)
 	}
 	drain2()
 	if !strings.Contains(errBuf2.String(), "ignoring") {
@@ -1525,12 +1529,12 @@ func TestSandboxServeArgvDeniesOpenCodeServiceFiles(t *testing.T) {
 		t.Errorf("claude-code argv must carry no harness deny: %s", j)
 	}
 
-	nono := config.SandboxProfile{Command: []string{"nono", "run", "--", "{{inner_cmd}}", "{{inner_args}}"}, InnerCmd: []string{"opencode"}}
-	nonoArgv, err := sandboxServeArgv(nono, in, "", oc)
+	opaque := config.SandboxProfile{Command: []string{"ext-sandbox", "run", "--", "{{inner_cmd}}", "{{inner_args}}"}, InnerCmd: []string{"opencode"}}
+	opaqueArgv, err := sandboxServeArgv(opaque, in, "", oc)
 	if err != nil {
-		t.Fatalf("sandboxServeArgv (nono): %v", err)
+		t.Fatalf("sandboxServeArgv (opaque): %v", err)
 	}
-	if j := strings.Join(nonoArgv, " "); contains(j, "--deny") {
+	if j := strings.Join(opaqueArgv, " "); contains(j, "--deny") {
 		t.Errorf("non-native backend must not receive --deny: %s", j)
 	}
 }

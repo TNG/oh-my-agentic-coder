@@ -314,7 +314,7 @@ func TestPromptDefaultsWhenObjectPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !p.Network.PromptEnabled() {
-		t.Error("prompt object present means enabled (nono semantics)")
+		t.Error("prompt object present means enabled")
 	}
 	if p.Network.PromptTimeoutSecs() != DefaultPromptTimeoutSecs {
 		t.Errorf("timeout = %d", p.Network.PromptTimeoutSecs())

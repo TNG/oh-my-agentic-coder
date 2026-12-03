@@ -40,7 +40,7 @@ func GenerateSBPL(g *Grants) string {
 	b.WriteString("(allow signal (target same-sandbox))\n\n")
 
 	// Mach: allow lookups generally but wall off the Keychain daemons
-	// (nono parity; `security` and friends fail cleanly).
+	// (`security` and friends fail cleanly).
 	//
 	// com.apple.SecurityServer (securityd) stays reachable: Security.framework
 	// needs it to read Apple's root certificates, so TLS clients built on
@@ -204,7 +204,7 @@ func generateSBPLNetwork(g *Grants) string {
 		}
 	}
 	// AF_UNIX: Seatbelt classifies unix-socket connect as network-outbound.
-	// Grant the bridge socket explicitly (fixes nono's blanket-deny issue).
+	// Grant the bridge socket explicitly.
 	for _, sock := range g.UnixSockets {
 		for _, fp := range pathForms(sock) {
 			fmt.Fprintf(&b, "(allow network-outbound (literal %s))\n", sbplQuote(fp))

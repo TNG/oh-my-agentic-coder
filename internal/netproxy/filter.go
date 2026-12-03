@@ -2,7 +2,7 @@
 // built-in sandbox: a token-authenticated HTTP CONNECT/forward proxy
 // that runs unsandboxed in the supervisor and filters by hostname.
 //
-// Design notes (mirrors nono's nono-proxy semantics):
+// Design notes:
 //   - TLS is never terminated; CONNECT is a raw byte tunnel.
 //   - DNS is resolved once per request and the upstream connection is
 //     made to the resolved IPs (anti DNS-rebinding TOCTOU).
@@ -47,7 +47,7 @@ type Verdict struct {
 	IntentReason string
 }
 
-// hardDenyHosts can never be allowed, even interactively (nono parity).
+// hardDenyHosts can never be allowed, even interactively.
 // Keep in sync with internal/cli/provenance.go:provenanceHardDenyHosts.
 var hardDenyHosts = map[string]bool{
 	"169.254.169.254":          true,
