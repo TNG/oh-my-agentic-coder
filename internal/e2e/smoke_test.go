@@ -415,44 +415,6 @@ func runServeProbe(t *testing.T, h harnessConfig, omacBin, home, workdir, cwd st
 	return nil
 }
 
-// captureFile captures a subprocess's stdout or stderr in a real file.
-//
-// Assigning any plain io.Writer to cmd.Stdout makes os/exec allocate a pipe
-// and a copy goroutine, and cmd.Wait() then blocks until EVERY process holding
-// the inherited write end exits — not just the direct child. omac passes its
-// own stdout down to the sandboxed inner daemon
-// (internal/sandbox/launcher.go), and that daemon survives a SIGKILLed parent
-// wherever bwrap's --die-with-parent does not apply (notably macOS Seatbelt).
-// Wait then never returns. An *os.File is dup'd straight into the child, so
-// Wait depends on the direct child alone.
-type captureFile struct {
-	file *os.File
-	path string
-}
-
-func newCaptureFile(t *testing.T, name string) *captureFile {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatalf("create %s: %v", name, err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	return &captureFile{file: f, path: path}
-}
-
-// String returns everything written so far. It reads via the path rather than
-// the write handle so polling never disturbs the child's file offset, and
-// returns "" on a read error — callers poll it in a loop and treat an empty
-// capture as "not yet".
-func (c *captureFile) String() string {
-	b, err := os.ReadFile(c.path)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
 // killProcessGroup SIGKILLs the process group cmd leads. Killing cmd.Process
 // alone is not enough: omac forwards only catchable signals to its sandboxed
 // child (internal/sandbox/launcher.go), and SIGKILL is not catchable, so the

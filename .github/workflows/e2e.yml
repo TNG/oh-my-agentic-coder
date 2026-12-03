@@ -71,6 +71,7 @@ jobs:
   model:
     name: Resolve model
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       gateway: ${{ steps.probe.outputs.model }}
       fallback: ${{ steps.probe.outputs.fallback }}
@@ -179,6 +180,7 @@ jobs:
   matrix-legs:
     name: Prepare matrix
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       e2e: ${{ steps.filter.outputs.e2e }}
       wsl2: ${{ steps.filter.outputs.wsl2 }}
@@ -247,6 +249,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix-legs.outputs.e2e) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
     concurrency:
       group: e2e-${{ matrix.os }}-${{ matrix.harness }}
       cancel-in-progress: false
@@ -339,7 +342,7 @@ jobs:
       # here — under this job's resolved E2E_MODEL_*/E2E_VERSION_* env, which
       # the PR-level e2e_fast run does not set — so an assertion that only
       # breaks against the probed model fails in seconds and is named as a test
-      # defect, instead of burning three attempts and reporting as infra.
+      # defect, instead of burning retries and reporting as infra.
       - name: Deterministic test gate
         if: matrix.harness != 'claude-code' || github.event.inputs.skip_claude_code != 'true'
         run: |
@@ -361,6 +364,7 @@ jobs:
 
       - name: Run e2e test
         id: run_e2e
+        timeout-minutes: 40
         # claude-code is the only harness billed against a real external
         # Anthropic account (the others run against the trustedtokens.eu
         # gateway) — included by default, skippable via the workflow_dispatch
@@ -373,7 +377,7 @@ jobs:
           E2E_CACHE_DIR: ${{ runner.temp }}/e2e-install-cache
         run: |
           set -o pipefail
-          max_attempts=3
+          max_attempts=2
           attempt=1
           while :; do
             echo "::group::e2e attempt $attempt/$max_attempts"
@@ -387,10 +391,21 @@ jobs:
             # hang for 30 minutes, and retrying costs another full deadline per
             # attempt. Bail immediately and name the test that was still
             # running, so the signal is not buried under "infra-only". See #222.
-            if grep -q '^panic: test timed out after' /tmp/e2e-out.txt; then
+            if grep -qE '^panic: test timed out after|^\*\*\* Test killed.*: ran too long' /tmp/e2e-out.txt; then
               # The panic header through the blank line = the "running tests:"
               # list, i.e. exactly what hung, without the goroutine dump.
               hung=$(sed -n '/^panic: test timed out after/,/^$/p' /tmp/e2e-out.txt | head -20)
+              # The go command's backup alarm fires when the test binary's own
+              # deadline handler is wedged; it prints no "running tests" list.
+              if [ -z "$hung" ]; then
+                # The backup alarm prints a full goroutine dump, ending in a
+                # register block. Keep the goroutine headers and the e2e
+                # frames so the summary names the hung test, not registers.
+                hung=$(sed -n '/^SIGQUIT: quit/,$p' /tmp/e2e-out.txt | grep -E '^(SIGQUIT: quit|goroutine [0-9]+ .*\[|github\.com/TNG/oh-my-agentic-coder/internal/e2e\.)' | head -40 || true)
+                if [ -z "$hung" ]; then
+                  hung=$(grep -E '^\*\*\* Test killed.*: ran too long' /tmp/e2e-out.txt || true)
+                fi
+              fi
               echo "::error::go test hit its deadline — a hung test, not infra; retries cannot clear it"
               echo "test(s) still running at the deadline:"
               echo "$hung"
@@ -493,6 +508,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.matrix-legs.outputs.wsl2) }}
     runs-on: windows-latest
+    timeout-minutes: 50
     concurrency:
       group: e2e-wsl2-${{ matrix.harness }}
       cancel-in-progress: false
@@ -627,6 +643,7 @@ jobs:
 
       - name: Run e2e test
         id: run_e2e
+        timeout-minutes: 40
         if: matrix.harness != 'claude-code' || github.event.inputs.skip_claude_code != 'true'
         shell: wsl-bash {0}
         env:
@@ -635,7 +652,7 @@ jobs:
         run: |
           source "$HOME"/wsl-env.sh
           set -o pipefail
-          max_attempts=3
+          max_attempts=2
           attempt=1
           while :; do
             echo "::group::e2e attempt $attempt/$max_attempts"
@@ -644,8 +661,17 @@ jobs:
               exit 0
             fi
             echo "::endgroup::"
-            if grep -q '^panic: test timed out after' /tmp/e2e-out.txt; then
+            if grep -qE '^panic: test timed out after|^\*\*\* Test killed.*: ran too long' /tmp/e2e-out.txt; then
               hung=$(sed -n '/^panic: test timed out after/,/^$/p' /tmp/e2e-out.txt | head -20)
+              if [ -z "$hung" ]; then
+                # The backup alarm prints a full goroutine dump, ending in a
+                # register block. Keep the goroutine headers and the e2e
+                # frames so the summary names the hung test, not registers.
+                hung=$(sed -n '/^SIGQUIT: quit/,$p' /tmp/e2e-out.txt | grep -E '^(SIGQUIT: quit|goroutine [0-9]+ .*\[|github\.com/TNG/oh-my-agentic-coder/internal/e2e\.)' | head -40 || true)
+                if [ -z "$hung" ]; then
+                  hung=$(grep -E '^\*\*\* Test killed.*: ran too long' /tmp/e2e-out.txt || true)
+                fi
+              fi
               echo "::error::go test hit its deadline — a hung test, not infra; retries cannot clear it"
               echo "test(s) still running at the deadline:"
               echo "$hung"
@@ -735,6 +761,7 @@ jobs:
     if: needs.matrix-legs.outputs.codewhale == 'true'
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     concurrency:
       group: e2e-codewhale
       cancel-in-progress: false
@@ -806,12 +833,13 @@ jobs:
 
       - name: Run e2e test
         id: run_e2e
+        timeout-minutes: 40
         env:
           E2E_LOG_DIR: ${{ runner.temp }}/e2e-logs
           E2E_CACHE_DIR: ${{ runner.temp }}/e2e-install-cache
         run: |
           set -o pipefail
-          max_attempts=3
+          max_attempts=2
           attempt=1
           while :; do
             echo "::group::e2e attempt $attempt/$max_attempts"
@@ -820,8 +848,17 @@ jobs:
               exit 0
             fi
             echo "::endgroup::"
-            if grep -q '^panic: test timed out after' /tmp/e2e-out.txt; then
+            if grep -qE '^panic: test timed out after|^\*\*\* Test killed.*: ran too long' /tmp/e2e-out.txt; then
               hung=$(sed -n '/^panic: test timed out after/,/^$/p' /tmp/e2e-out.txt | head -20)
+              if [ -z "$hung" ]; then
+                # The backup alarm prints a full goroutine dump, ending in a
+                # register block. Keep the goroutine headers and the e2e
+                # frames so the summary names the hung test, not registers.
+                hung=$(sed -n '/^SIGQUIT: quit/,$p' /tmp/e2e-out.txt | grep -E '^(SIGQUIT: quit|goroutine [0-9]+ .*\[|github\.com/TNG/oh-my-agentic-coder/internal/e2e\.)' | head -40 || true)
+                if [ -z "$hung" ]; then
+                  hung=$(grep -E '^\*\*\* Test killed.*: ran too long' /tmp/e2e-out.txt || true)
+                fi
+              fi
               echo "::error::go test hit its deadline — a hung test, not infra; retries cannot clear it"
               echo "test(s) still running at the deadline:"
               echo "$hung"

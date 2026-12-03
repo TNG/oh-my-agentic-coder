@@ -42,7 +42,6 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -191,20 +190,17 @@ func TestOpenCodeSingleSystemMessage(t *testing.T) {
 	}
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 
 	t.Logf("running: omac %s", strings.Join(args, " "))
 	// The exit code is deliberately not asserted. The stub is not a real
 	// model, so OpenCode may well error after the request — but the
 	// request has already been captured by then, and that is the subject
 	// of this test.
-	runErr := cmd.Run()
+	stdout, stderr, runErr := runCapturedCommand(t, cmd)
 
 	profilePath := filepath.Join(home, ".config", "omac", "sandbox-profiles", "default.json")
 	writeSessionArtifacts(t, h, "plugin-briefing", home, workdir, prompt,
-		stdout.String(), stderr.String(), cmd.Env, profilePath)
+		stdout, stderr, cmd.Env, profilePath)
 
 	mu.Lock()
 	captured := append([][]byte{}, bodies...)
@@ -219,7 +215,7 @@ func TestOpenCodeSingleSystemMessage(t *testing.T) {
 	if len(captured) == 0 {
 		t.Fatalf("stub received no chat/completions request (omac exit: %v)\n"+
 			"STDOUT:\n%s\nSTDERR:\n%s",
-			runErr, tailLines(stdout.String(), 40), tailLines(stderr.String(), 80))
+			runErr, tailLines(stdout, 40), tailLines(stderr, 80))
 	}
 	t.Logf("captured %d chat/completions request(s)", len(captured))
 
@@ -265,7 +261,7 @@ func TestOpenCodeSingleSystemMessage(t *testing.T) {
 			"Either the plugin hook did not run (not discovered from %s) or "+
 			"OMAC_SANDBOX_BRIEFING did not survive the sandbox env filter.\n"+
 			"STDERR:\n%s",
-			briefingAnchor, pluginDir, tailLines(stderr.String(), 60))
+			briefingAnchor, pluginDir, tailLines(stderr, 60))
 	}
 }
 

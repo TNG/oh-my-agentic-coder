@@ -66,6 +66,7 @@ jobs:
   model:
     name: Resolve model
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       gateway: ${{ steps.probe.outputs.model }}
       fallback: ${{ steps.probe.outputs.fallback }}
@@ -185,6 +186,7 @@ jobs:
           - os: macos-latest
             harness: codex
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
     concurrency:
       group: e2e-smoke-${{ matrix.os }}-${{ matrix.harness }}-${{ matrix.omac }}
       cancel-in-progress: false
@@ -447,6 +449,7 @@ jobs:
         harness: [opencode, claude-code, codex, copilot, pi]
         omac: [main, release]
     runs-on: windows-latest
+    timeout-minutes: 50
     concurrency:
       group: e2e-smoke-wsl2-${{ matrix.harness }}-${{ matrix.omac }}
       cancel-in-progress: false
@@ -755,6 +758,7 @@ jobs:
     # ADVISORY_HARNESS_RE (or empty it) in the report job.
     continue-on-error: true
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -957,6 +961,7 @@ jobs:
     needs: [model, smoke, smoke-wsl2, smoke-codewhale]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       # Advisory harnesses: legs whose rows match this regex should run with
       # continue-on-error in their source job and will be reported in the

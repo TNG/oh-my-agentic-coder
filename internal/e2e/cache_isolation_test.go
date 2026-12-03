@@ -108,23 +108,20 @@ func runOmacShell(t *testing.T, omacBin, home, workdir string, extraArgs []strin
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			code = ee.ExitCode()
 		} else {
-			t.Fatalf("exec omac: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout.String(), stderr.String())
+			t.Fatalf("exec omac: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout, stderr)
 		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("omac start timed out after %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			cacheRunTimeout, stdout.String(), stderr.String())
+			cacheRunTimeout, stdout, stderr)
 	}
-	return stdout.String() + "\n" + stderr.String(), code
+	return stdout + "\n" + stderr, code
 }
 
 // runOmacServeShell launches `omac serve claude-code --inner /bin/sh -- <argv>`.
@@ -145,23 +142,20 @@ func runOmacServeShell(t *testing.T, omacBin, home, workdir string, extraArgs []
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			code = ee.ExitCode()
 		} else {
-			t.Fatalf("exec omac serve: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout.String(), stderr.String())
+			t.Fatalf("exec omac serve: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout, stderr)
 		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("omac serve timed out after %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			cacheRunTimeout, stdout.String(), stderr.String())
+			cacheRunTimeout, stdout, stderr)
 	}
-	return stdout.String() + "\n" + stderr.String(), code
+	return stdout + "\n" + stderr, code
 }
 
 // cacheTestHome prepares a temp HOME with the minimal directory layout
@@ -776,10 +770,7 @@ func runOmacShellWithEnv(t *testing.T, omacBin, home, workdir string, extraArgs,
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -788,7 +779,7 @@ func runOmacShellWithEnv(t *testing.T, omacBin, home, workdir string, extraArgs,
 			t.Fatalf("exec omac: %v", err)
 		}
 	}
-	return stdout.String() + "\n" + stderr.String(), code
+	return stdout + "\n" + stderr, code
 }
 
 // TestE2ECacheMainAndLinkedWorktreesAreIsolated: a marker written

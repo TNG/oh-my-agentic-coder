@@ -3,7 +3,6 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -338,24 +337,20 @@ func runAgentWithEnv(t *testing.T, h harnessConfig, omacBin, home, workdir, prom
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
 	t.Logf("running: omac %s (prompt: %q)", h.Name, truncate(prompt, 80))
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	profPath := filepath.Join(home, ".config", "omac", "sandbox-profiles", "default.json")
 	if ctx.Err() == context.DeadlineExceeded {
-		writeSessionArtifacts(t, h, "intent-prompt", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+		writeSessionArtifacts(t, h, "intent-prompt", home, workdir, prompt, stdout, stderr, env, profPath)
 		t.Fatalf("agent did not exit within %v\nSTDOUT (last 200 lines):\n%s\nSTDERR (last 200 lines):\n%s",
-			runTimeout, tailLines(stdout.String(), 200), tailLines(stderr.String(), 200))
+			runTimeout, tailLines(stdout, 200), tailLines(stderr, 200))
 	}
 	if err != nil {
 		dumpSidecarLogs(t, workdir, home)
-		writeSessionArtifacts(t, h, "intent-prompt", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+		writeSessionArtifacts(t, h, "intent-prompt", home, workdir, prompt, stdout, stderr, env, profPath)
 		t.Fatalf("omac start failed: %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			err, stdout.String(), stderr.String())
+			err, stdout, stderr)
 	}
-	writeSessionArtifacts(t, h, "intent-prompt", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
-	return stdout.String(), stderr.String()
+	writeSessionArtifacts(t, h, "intent-prompt", home, workdir, prompt, stdout, stderr, env, profPath)
+	return stdout, stderr
 }
