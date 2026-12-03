@@ -122,15 +122,18 @@ omac gives the agent access only to what it needs:
 
 Even when you grant broader access, certain paths are always blocked:
 `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, and `.env` /
-`.envrc` files anywhere in the project. Blocked means the agent can neither
-read nor change anything there, nor run a program stored there, nor connect
-to a Unix socket there, such as the GnuPG agent in `~/.gnupg`. This holds in
-every network mode.
+`.envrc` files in the project, outside the skipped trees listed below.
+Blocked means the agent can neither read nor change anything there, nor run
+a program stored there, nor connect to a Unix socket there, such as the
+GnuPG agent in `~/.gnupg`. This holds in every network mode.
 
-You can block additional file patterns by adding glob entries to
+You can block additional files by adding entries to
 `filesystem.deny` in `~/.config/omac/sandbox-profiles/default.json` — for
 example, `"*.key"` blocks all files ending in `.key` inside any directory the
-agent can access. See [Configuration](./configuration.md) for how to edit the
+agent can access, and an entry that contains `/`, or starts with `~` or
+`$`, such as `"~/cache/.env"`, denies that exact path, even inside a
+skipped tree. See
+[Configuration](./configuration.md) for how to edit the
 sandbox profile.
 
 On macOS, a grant does not open a Unix socket that lies in a protected path.
@@ -157,15 +160,44 @@ Docker can reach.
 On Linux, a grant for a folder inside a protected path makes that folder
 reachable without `override_deny`.
 
-The `.env` / `.envrc` scan covers your working directory and every directory
-you grant explicitly, but it skips large dependency, build, and cache trees:
+The `.env` / `.envrc` scan covers your working directory, even when its name
+is on the skip list below (unless the profile grants the workdir no access,
+`workdir.access: "none"`), and every directory you grant explicitly, but it
+skips large dependency, build, and cache trees:
 `node_modules`, `.git`, `.hg`, `.svn`, `vendor`, `.venv`, `venv`,
 `__pycache__`, `target`, `dist`, `build`, `out`, the package caches
 `.gradle`, `.m2`, `.cargo`, `.rustup`, `.nvm`, `.npm`, `.yarn`,
-`.pnpm-store`, `.cache`, and `~/Library` on macOS. Those trees are not where
-dotenv secrets live, and walking them would make launch scale with your whole
-home directory. A file inside a skipped tree is not masked; keep dotenv files
-outside such trees, or deny their directory by path.
+`.pnpm-store`, `.conan2`, `.cache`, and `Library` (the skip matches any
+folder named `Library`, on every platform, not only `~/Library` on macOS).
+Those trees are not where dotenv secrets live, and walking them would make
+launch scale with your whole home directory. A file inside a skipped tree is
+not masked by the scan; keep dotenv files outside such trees, or deny the
+file's path with `filesystem.deny`: on Linux this hides a file that exists
+at launch, while one created later in the session stays readable; on macOS
+the deny covers files created later too. This also applies when you grant
+such a folder directly, unless it is your working directory, which the scan
+covers while the profile grants it access. Folders inside a skipped tree
+that you grant separately, your working directory included, are still
+scanned, so a checkout inside a granted `build` folder keeps its `.env`
+files masked. omac prints a `not scanning` notice for every granted folder
+it drops this way. The default profile grants `~/.nvm` and `~/.rustup`, and
+both names are on the skip list, so a launch on a machine with nvm or
+rustup installed prints the notice for each of them. During terminal
+launches the notices go to the sandbox log
+(`~/.local/state/omac/sandbox.log`); those for granted folders the default
+profile does not itself grant are also printed on the terminal before the
+harness starts.
+
+**Accepted gap: a granted symlink into a skip-named tree is dropped
+too.** The match looks at the grant's symlink-resolved path, so the
+notice names the granted path but quotes the skip-list name of the
+folder the link points to, not the link's own name. One folder granted
+under two spellings (a symlink alias and the real path) is announced
+once per spelling. On macOS, an agent with write access to a granted
+folder's parent can rename the folder to a case variant of a skip
+name, and the next launch drops it from the scan; that write access
+already allows moving the masked `.env` files themselves, so it grants
+nothing new. Recorded as accepted gaps, not defects to be re-reported.
 
 The scan also skips the Nix store (`/nix/store`), even when you grant it or
 a folder that contains it. On NixOS every installed program lives there, so
@@ -343,7 +375,7 @@ can and cannot access.
 | `~/.config/omac` (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
-| Files matching `filesystem.deny` patterns (e.g. `*.key`) | **blocked** | User-defined extra restrictions |
+| Files matching `filesystem.deny` patterns (e.g. `*.key`); an entry that contains `/`, or starts with `~` or `$`, denies that exact path | **blocked** | User-defined extra restrictions |
 | `network.listen_port` | bind | TCP ports the agent may listen on. Entries are port numbers or inclusive ranges such as `"8000-8100"`, capped at 1000 ports per field; see [Granting port ranges](./configuration.md#granting-port-ranges). On macOS a list does not limit bind access to the named ports: any non-empty list permits binding any port and accepting connections on it |
 | `network.allow_tcp_connect` | connect | Direct outbound TCP on those ports, to any host. Used for protocols the proxy cannot carry, such as SSH or database clients; the domain allow/deny list does not apply. Same entry syntax and 1000-port cap |
 | `network.open_port` | bind + connect | Localhost ports the agent may both listen on and connect to; the broadest of the three port grants. On Linux a granted port also permits outbound connections to any host on that port (see the accepted gap under [Network](#network)), and on macOS a non-empty list permits binding any port and accepting connections on it. Single ports only, no ranges |

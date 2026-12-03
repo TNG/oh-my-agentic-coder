@@ -122,7 +122,7 @@ func Run(opts Options) int {
 		})
 	}
 
-	grants, err := ResolveGrants(merged, opts.Workdir, diag.Writer())
+	grants, err := ResolveGrantsWithScreen(merged, opts.Workdir, diag.Writer(), diag.ScreenWriter())
 	if err != nil {
 		var scanErr *IncompleteScanError
 		if errors.As(err, &scanErr) {

@@ -124,6 +124,16 @@ func (d *diagSink) Writer() io.Writer {
 	})
 }
 
+// ScreenWriter returns the terminal when the sink logs to a file (a
+// terminal launch), for pre-launch callers that mirror a notice there;
+// nil when the sink already writes to stderr, where it would print twice.
+func (d *diagSink) ScreenWriter() io.Writer {
+	if d.path == "" {
+		return nil
+	}
+	return d.stderr
+}
+
 // AnnouncePath prints a single pre-launch pointer to the log file on
 // stderr (before the TUI starts), so users know where diagnostics go.
 func (d *diagSink) AnnouncePath() {

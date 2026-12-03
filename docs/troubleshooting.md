@@ -217,14 +217,32 @@ On macOS only, if you must keep the daemon, you can grant loopback with `"networ
 
 ### The .env scan of a folder stopped after N entries
 
-omac looks for `.env` files in every folder it grants, to hide them from the agent. A folder with more files than the limit (1,000,000 by default) cannot be fully checked. In a terminal, omac asks whether to continue scanning, start with incomplete protection, or abort. Without a terminal it does not start.
+omac looks for `.env` files in every folder it grants, to hide them from the agent. It skips the dependency and cache trees listed in [Security model](./security.md#filesystem); your working directory is scanned even when its name is on that list (unless the profile grants the workdir no access, `workdir.access: "none"`). A folder with more files than the limit (1,000,000 by default) cannot be fully checked. In a terminal, omac asks whether to continue scanning, start with incomplete protection, or abort. Without a terminal it does not start.
 
 Fix it in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json`), then start again:
 
 - Raise the limit: `{"filesystem": {"deny_scan": {"max_entries": 2000000}}}`
 - Or skip folders that hold no secrets, such as build output: `{"filesystem": {"deny_scan": {"skip_dir_names": ["build-gradle"]}}}`
 
+`skip_dir_names` cannot cover your working directory while the profile grants the workdir access (the default); if that folder is the over-limit one, raising the limit is the fix.
+
 To find the right limit, run `omac start` in a terminal once and choose "continue". When the session ends, omac prints the value it needed. See [Security model](./security.md#filesystem) for what "start with incomplete protection" leaves readable.
+
+### omac prints a `not scanning` notice at launch
+
+omac announces a granted folder when the `.env` scan skips it because its
+name, or the name of the folder a link points to, is on the scan's skip list
+(see [Security model](./security.md#filesystem)). Your working directory is
+covered while the profile grants the workdir access, so it is not announced.
+
+The default profile grants `~/.nvm` and `~/.rustup`, both skip-named, so the
+notice is expected at every launch on a machine with nvm or rustup. To hide a
+secret in such a folder anyway, deny its path with `filesystem.deny`
+(`"~/.conan2/.env"`): on Linux this hides a file that exists at launch, while
+one created later stays readable; on macOS it covers later files too. Terminal
+launches log every notice to `~/.local/state/omac/sandbox.log`; notices for
+grants the default profile does not make are also printed on the screen before
+the harness starts.
 
 ### Undo a network allow/deny decision
 

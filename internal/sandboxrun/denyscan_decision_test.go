@@ -255,6 +255,29 @@ func TestScanProtectedNoPromptUnderLimit(t *testing.T) {
 	}
 }
 
+// A granted skip-named root is dropped from the launch scan too, not
+// only from ResolveGrants: re-wiring the dropped roots back into the
+// walk would return the #540 launch refusal — the over-limit cache
+// would prompt (or refuse without a terminal) and land on the
+// mid-session watch.
+func TestScanProtectedDropsSkipNamedGrant(t *testing.T) {
+	setDenyByName(t, false)
+	cache := filepath.Join(t.TempDir(), ".conan2")
+	writeFiles(t, filepath.Join(cache, "p"), 40)
+
+	ask := func(roots []string, limit int64) ScanChoice {
+		t.Errorf("a dropped skip-named grant must not prompt: %v", roots)
+		return ScanAbort
+	}
+	s, err := ScanProtected(profileWithReadRoots(20, cache), t.TempDir(), "", ask)
+	if err != nil {
+		t.Fatalf("the launch scan must drop a skip-named grant instead of walking it into the limit: %v", err)
+	}
+	if slices.Contains(s.roots, cache) {
+		t.Errorf("a skip-named grant must not be on the scan's roots: %v", s.roots)
+	}
+}
+
 func TestSessionEndNotesRounding(t *testing.T) {
 	root := "/home/x/monorepo"
 	s := &ProtectedScan{Continued: true, Entries: map[string]int64{root: 2_400_000}, asked: []string{root}, profilePath: "/p/default.json"}

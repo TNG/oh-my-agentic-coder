@@ -77,13 +77,13 @@ omac creates this file the first time you run `omac start`. Key fields:
 
 | Field | Type | Default | What it controls |
 |---|---|---|---|
-| `filesystem.deny` | `string[]` | `[".env", "*.key", "*.pem"]` | Blocks files inside granted directories by name or glob |
+| `filesystem.deny` | `string[]` | `[".env", "*.key", "*.pem"]` | Blocks files inside granted directories by name or glob; an entry that contains `/`, or starts with `~` or `$` (for example `~/cache/.env`), denies that exact path, even inside a skipped tree. On Linux this covers a file that exists at launch; one created later in the session stays readable |
 | `network.mode` | `string` | `"filtered"` | `filtered` (prompt for unknown hosts), `blocked` (no outbound TCP; on Linux with kernel enforcement, UDP/ICMP also blocked), `open` (unrestricted) |
 | `environment.allow_vars` | `string[]` | see created file | Env vars passed into the sandbox; everything else is stripped |
 | `filesystem.protected_paths` | `string[]` | `["~/.ssh", "~/.gnupg", ...]` | Paths that remain blocked even if a broader grant would cover them |
 | `filesystem.registry_config` | `string[]` | `[]` | Ecosystems whose package-registry settings are copied into the sandbox without their credentials. Currently `"npm"`. See [Private package registries](#private-package-registries) |
 | `filesystem.deny_scan.max_entries` | `number` | `1000000` | How many files and folders omac lists per granted directory when it looks for `.env` files to hide. Must be positive. Example: `{"filesystem": {"deny_scan": {"max_entries": 2000000}}}`. See [Filesystem](./security.md#filesystem) |
-| `filesystem.deny_scan.skip_dir_names` | `string[]` | `[]` | Folder names the `.env` scan does not enter, at any depth, in addition to the built-in ones such as `node_modules` and `build`. Each entry is one name without `/`. Example: `{"filesystem": {"deny_scan": {"skip_dir_names": ["build-gradle"]}}}`. A `.env` inside a skipped folder is not hidden |
+| `filesystem.deny_scan.skip_dir_names` | `string[]` | `[]` | Folder names the `.env` scan does not enter, at any depth, in addition to the built-in ones such as `node_modules` and `build`. Each entry is one name without `/`. Example: `{"filesystem": {"deny_scan": {"skip_dir_names": ["build-gradle"]}}}`. A `.env` inside a skipped folder is not hidden, including when you grant the skipped folder itself; only your working directory (unless `workdir.access` is `"none"`), and folders inside a skipped tree that you grant separately, are still scanned. See [Security model](./security.md#filesystem) |
 
 See [Security model → Sandbox access reference](./security.md#sandbox-access-reference) for the full list of what the agent can and cannot access.
 
