@@ -94,6 +94,14 @@ func ProfilePath(name string) (string, error) {
 	return filepath.Join(dir, name+".json"), nil
 }
 
+const pagesSuffix = ".pages.json"
+
+// IsProfileFileName reports whether a file name in ProfileDir is a profile,
+// as opposed to a profile's sibling pages file.
+func IsProfileFileName(name string) bool {
+	return strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, pagesSuffix)
+}
+
 // PagesPath returns the sibling pages file for a profile path or name:
 // <dir>/<name>.pages.json.
 //
@@ -102,14 +110,6 @@ func ProfilePath(name string) (string, error) {
 // must NOT become the relative ".pages.json", which would read — or write —
 // a stray file in the current working directory. Callers treat "" as the
 // empty learned store (netprompt.LoadLearnedPolicy("")).
-// IsProfileFileName reports whether a file name in ProfileDir is a profile,
-// as opposed to a profile's sibling pages file.
-func IsProfileFileName(name string) bool {
-	return strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, pagesSuffix)
-}
-
-const pagesSuffix = ".pages.json"
-
 func PagesPath(profilePath string) string {
 	if profilePath == "" {
 		return ""
