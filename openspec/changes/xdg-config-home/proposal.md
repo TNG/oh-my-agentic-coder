@@ -5,7 +5,10 @@ Issue: #369
 ## Why
 
 `XDG_CONFIG_HOME` is the standard environment variable for "put my config
-files here instead of `~/.config`". omac follows it for some files and not for
+files here instead of `~/.config`". It is defined by the
+[XDG Base Directory Specification][xdg-basedir]; the passages this change
+relies on are quoted under [References](#references). omac follows the
+variable for some files and not for
 others, so one setup ends up split across two folders:
 
 | File | Location today when `XDG_CONFIG_HOME=/home/me/work/.config` |
@@ -79,7 +82,7 @@ $ echo $?
 
 Every subcommand except `omac version` prints this, also those that read
 neither file, such as `omac list`. Message wording is illustrative; the
-content is fixed by the spec.
+required content is in `specs/config-location/spec.md`.
 
 | Situation | Before | After |
 |---|---|---|
@@ -96,12 +99,20 @@ content is fixed by the spec.
 Decided by the maintainer:
 
 - **Follow the variable for all config, with no fallback to `~/.config/omac`.**
-  The XDG specification has no fallback once the variable is set, and reading
-  the old folder "just this once" would keep the split alive.
-- **Refuse a value that is not absolute.** The specification says such a value
-  "should" be ignored, which means using `~/.config`. That is the silent
-  fallback ruled out above. Go's standard library (`os.UserConfigDir`) also
-  returns an error here.
+  The [XDG Base Directory Specification][xdg-basedir] uses `$HOME/.config`
+  only when the variable is "either not set or empty" (quote 2 under
+  [References](#references)). It names no fallback for a variable that is
+  set, and reading the old folder "just this once" would keep the split alive.
+- **Refuse a value that is not absolute.** The specification says an
+  implementation "should consider the path invalid and ignore it" (quote 1
+  under [References](#references)). Ignoring means using `~/.config`, which is
+  the silent fallback ruled out above. The wording is "should", not "must",
+  and omac deliberately does the stricter thing: it stops. Go's standard
+  library makes the same choice: [`os.UserConfigDir`][go-userconfigdir]
+  returns an error when "the path in $XDG_CONFIG_HOME is relative".
+- **A literal `~` counts as a relative value.** The specification does not
+  mention the tilde. Expanding it is a shell feature, so a program that
+  receives `~/work/.config` holds a path that does not start with `/`.
 - **Do not expand `~`.** omac passes `XDG_CONFIG_HOME` on to the harness
   unchanged, and OpenCode uses it as-is. If omac expanded the tilde, omac and
   OpenCode would use different folders.
@@ -252,3 +263,51 @@ Also out of scope:
   changed. About 15 places read XDG variables directly for this; moving them
   to shared accessors belongs to #532.
 - Moving or deleting anything in `~/.config/omac`.
+
+## References
+
+The [XDG Base Directory Specification][xdg-basedir], version 0.8, is the
+standard that defines `XDG_CONFIG_HOME` and its sibling variables. This change
+rests on three passages of it, quoted verbatim.
+
+1. Section "Basics", on values that are not absolute paths:
+
+   > All paths set in these environment variables must be absolute. If an
+   > implementation encounters a relative path in any of these variables it
+   > should consider the path invalid and ignore it.
+
+2. Section "Environment variables", on the config folder and its default:
+
+   > $XDG_CONFIG_HOME defines the base directory relative to which
+   > user-specific configuration files should be stored. If $XDG_CONFIG_HOME
+   > is either not set or empty, a default equal to $HOME/.config should be
+   > used.
+
+   The sentences for `XDG_DATA_HOME` (`$HOME/.local/share`), `XDG_STATE_HOME`
+   (`$HOME/.local/state`) and `XDG_CACHE_HOME` (`$HOME/.cache`) have the same
+   shape.
+
+3. Section "Environment variables", on what belongs into `XDG_STATE_HOME`,
+   which is why the follow-up for `sandbox.log` names that variable:
+
+   > The $XDG_STATE_HOME contains state data that should persist between
+   > (application) restarts, but that is not important or portable enough to
+   > the user that it should be stored in $XDG_DATA_HOME. It may contain:
+   > actions history (logs, history, recently used files, …)
+
+How this change relates to the specification:
+
+| Topic | Specification | omac after this change |
+|---|---|---|
+| Variable set to an absolute path | use it | uses it for all config |
+| Variable unset or empty | use `$HOME/.config` | same |
+| Variable set to a relative path | "should" ignore it, which means `$HOME/.config` | stops with an error (stricter, deliberate) |
+| Leading `~` | not mentioned | not expanded; treated as a relative path |
+| Operating systems | not mentioned | follows the variable on Linux and macOS |
+
+Also referenced: the documentation of Go's
+[`os.UserConfigDir`][go-userconfigdir], which states that it returns an error
+when "the path in $XDG_CONFIG_HOME is relative".
+
+[xdg-basedir]: https://specifications.freedesktop.org/basedir-spec/latest/
+[go-userconfigdir]: https://pkg.go.dev/os#UserConfigDir
