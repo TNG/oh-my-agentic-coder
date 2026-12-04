@@ -177,8 +177,8 @@ func kernelVersionString() string {
 	return strings.TrimSpace(string(data))
 }
 
-// resolveInnerBinaryDirs, resolveInnerBinaryPath, shebangInterpreter,
-// and resolveInterpreterDirs live in resolve_binary.go (platform-neutral).
+// resolveInnerBinaryDirs, shebangInterpreter, and resolveInterpreterDirs
+// live in resolve_binary.go (platform-neutral).
 
 func firstLine(b []byte) string {
 	s := strings.TrimSpace(string(b))
@@ -262,23 +262,14 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 	// BuildBwrapArgv's dedupe drops only exact-duplicate paths, not overlaps).
 	gz.ReadPaths = append(gz.ReadPaths, resolveInnerBinaryDirs(innerArgv)...)
 
-	// Rewrite argv[0] to the symlink-resolved real path so stage2 execs
-	// the real binary directly instead of following a symlink chain inside
-	// the sandbox. This avoids granting read access to intermediate
-	// directories in the chain (e.g. ~/.codex/packages/standalone/current/
-	// when ~/.local/bin/codex -> ~/.codex/.../current/bin/codex ->
-	// ~/.codex/.../releases/.../bin/codex). Only the binary's final
-	// directory is granted (via resolveInnerBinaryDirs above).
-	resolvedArgv := make([]string, len(innerArgv))
-	copy(resolvedArgv, innerArgv)
-	if p := resolveInnerBinaryPath(innerArgv); p != "" {
-		resolvedArgv[0] = p
-	}
+	// Stage2 execs the inner command as the absolute PATH-entry paths,
+	// symlinks unresolved — see absoluteInnerArgv.
+	innerArgv = absoluteInnerArgv(innerArgv)
 
 	stage2 := []string{self, "sandbox", "stage2"}
 	stage2 = append(stage2, Stage2Args(&gz)...)
 	stage2 = append(stage2, "--")
-	stage2 = append(stage2, resolvedArgv...)
+	stage2 = append(stage2, innerArgv...)
 	argv, err := BuildBwrapArgv(&gz, stage2)
 	if err != nil {
 		return nil, err

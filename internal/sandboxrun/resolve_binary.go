@@ -134,11 +134,17 @@ func symlinkChainDirs(path string) []string {
 // absolute path, WITHOUT following symlinks. Returns "" when the command
 // cannot be resolved.
 //
-// Not following symlinks is deliberate, for two reasons.
+// Not following symlinks is deliberate, for three reasons.
 //
 // The link itself is what a PATH lookup finds, and shim-style installs
 // (Homebrew's <prefix>/bin, mise/asdf) rely on the harness seeing the link
 // path rather than the store path behind it.
+//
+// Multi-call binaries dispatch on the name they are invoked as, and a
+// symlink is how they receive that name: NixOS builds coreutils as one
+// binary with /usr/bin/env as a symlink to it, so exec'ing the resolved
+// path runs the binary under the name "coreutils" and it rejects the
+// launch. argv[0] must stay the link path.
 //
 // More importantly, resolving would silently defeat the profile. Under a
 // deny covering the harness's tree (e.g. filesystem.deny: ["~"] with a
@@ -150,9 +156,7 @@ func symlinkChainDirs(path string) []string {
 // and never the file-read rules, whereas resolving a symlink must read the
 // link in the denied directory. So the resolved form succeeds by bypassing
 // the user's stated policy, not by being more correct. omac reports that
-// conflict instead — see protectedInnerBinaryWarning. Linux's backend does
-// resolve (backend_linux.go), which gives it the same bypass property;
-// that inconsistency wants fixing on the Linux side, not copying here.
+// conflict instead — see protectedInnerBinaryWarning.
 func lookPathAbs(name string) string {
 	if name == "" {
 		return ""
@@ -175,9 +179,9 @@ func lookPathAbs(name string) string {
 // Without this the harness is resolved twice: once here, on the host, to
 // compute the sandbox grants (resolveInnerBinaryDirs), and a second time
 // INSIDE the sandbox, because a bare command name makes the PATH search
-// happen there — by sandbox-exec's execvp for argv[0], or by `env` itself
-// for the wrapped command. Whenever that second lookup fails, Seatbelt
-// reports it as ENOENT, so the user is told
+// happen there — by the exec backend for argv[0], or by `env` itself for
+// the wrapped command. Whenever that second lookup fails, the user is
+// told
 //
 //	sandbox-exec: execvp() of 'opencode' failed: No such file or directory
 //
@@ -189,9 +193,7 @@ func lookPathAbs(name string) string {
 // deny_vars is applied last and wins over BaseAllowVars, so a profile can
 // strip PATH from the child, after which execvp falls back to libc's
 // /usr/bin:/bin and cannot find the harness at all. An absolute argv[0]
-// is the only form that survives it. Linux has never had the exposure —
-// backend_linux.go rewrites argv[0] for its own reasons — so this is
-// platform parity as well.
+// is the only form that survives it.
 //
 // The env-wrapper form is not hypothetical: a launcher profile may set
 // NPM_CONFIG_* before launching the harness, in which case argv[0] is
@@ -328,28 +330,6 @@ func pathCoveredBy(path, root string) bool {
 		}
 	}
 	return false
-}
-
-// resolveInnerBinaryPath resolves the inner command's executable to its
-// real absolute path (following all symlinks). Used by Linux to rewrite
-// argv[0] so stage2 execs the real binary directly.
-//
-// Returns the original argv[0] when resolution fails.
-func resolveInnerBinaryPath(innerArgv []string) string {
-	if len(innerArgv) == 0 || innerArgv[0] == "" {
-		return ""
-	}
-	resolved, err := exec.LookPath(innerArgv[0])
-	if err != nil {
-		return innerArgv[0]
-	}
-	if real, rerr := filepath.EvalSymlinks(resolved); rerr == nil {
-		return real
-	}
-	if abs, aerr := filepath.Abs(resolved); aerr == nil {
-		return abs
-	}
-	return innerArgv[0]
 }
 
 // shebangInterpreter reads the first line of path and, if it is a shebang
