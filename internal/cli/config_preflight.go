@@ -138,7 +138,7 @@ func (s strandedConfig) message() string {
 		fresh += " && touch " + strings.Join(freshFiles, " ")
 	}
 	fmt.Fprintf(&b, "  To start with the built-in defaults instead (the old files stay unused):\n    %s\n", fresh)
-	fmt.Fprintf(&b, "  Or unset XDG_CONFIG_HOME to keep using %s.\n\n", s.oldDir)
+	fmt.Fprintf(&b, "  Or unset XDG_CONFIG_HOME to keep using %s.\n", s.oldDir)
 	return b.String() + preflightScopeNote
 }
 

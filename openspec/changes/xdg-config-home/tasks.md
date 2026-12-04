@@ -64,7 +64,9 @@ dispatched. `version` skips both. `--help` is handled before them.
 - [ ] 4.3 Messages print the config folder in use:
   `internal/sandboxrun/backend_linux.go:227`,
   `internal/sandboxrun/doctor_linux.go:45`, `internal/sandboxdeny/deny.go:74`,
-  `internal/netproxy/server.go:157`, `internal/cli/register.go:385`.
+  `internal/netproxy/server.go:157`, and the agent briefing
+  `internal/sandboxbrief/brief.md`. `internal/cli/register.go:385` gets a
+  wording without a path.
   The path comes from `internal/pathutil`, which every package may import
 - [ ] 4.4 The help text of `omac deregister --global`
   (`internal/cli/deregister.go:27`) names "the user-global registry" without a

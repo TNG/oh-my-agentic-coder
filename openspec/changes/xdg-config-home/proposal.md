@@ -74,7 +74,6 @@ omac: XDG_CONFIG_HOME is "/home/me/work/.config", so omac reads its config from 
   To start with the built-in defaults instead (the old files stay unused):
     mkdir -p '/home/me/work/.config/omac/sandbox-profiles' && touch '/home/me/work/.config/omac/config.yaml'
   Or unset XDG_CONFIG_HOME to keep using /home/me/.config/omac.
-
   This check runs before every omac command; "omac version" and "--help" still work.
 $ echo $?
 3
@@ -205,20 +204,25 @@ Decided while writing this proposal, open to change:
   or `~/.config/omac`** print the config folder in use:
   `internal/sandboxrun/backend_linux.go:227`,
   `internal/sandboxrun/doctor_linux.go:45`, `internal/sandboxdeny/deny.go:74`,
-  `internal/netproxy/server.go:157`, `internal/cli/register.go:385`. The help
-  text of `omac deregister --global` (`internal/cli/deregister.go:27`) gets a
-  wording without a path.
+  `internal/netproxy/server.go:157`. The briefing omac gives the agent
+  (`internal/sandboxbrief/brief.md`) gets the path filled in at run time. A
+  path below the home folder is shortened to `~/…`, so nothing changes in
+  these texts without the variable. `internal/cli/register.go:385` and the
+  help text of `omac deregister --global` (`internal/cli/deregister.go:27`)
+  get a wording without a path.
 - **Tests**: 58 test files in 14 packages set `HOME` to a temp folder, and 35
   of them leave `XDG_CONFIG_HOME` alone. On a developer machine that sets the
   variable, they would read or write the developer's real config after this
-  change. Each of the 14 packages clears the XDG variables once before its
-  tests run.
+  change. 18 packages now clear the XDG variables once before their tests
+  run: those 14, and four more whose tests reach omac's config folder.
 - **CI** (`.github/workflows/ci.yml`): one of the existing test runs sets
   `XDG_CONFIG_HOME` to an empty temp folder and fails if it is not empty
   afterwards.
-- **Docs**: `docs/getting-started/uninstall.md:83` says "The sandbox profiles
-  always stay in `~/.config/omac`". `docs/configuration.md` gains the rule
-  that the variable must be an absolute path.
+- **Docs**: `docs/getting-started/uninstall.md` no longer says "The sandbox
+  profiles always stay in `~/.config/omac`". `docs/configuration.md` gains a
+  section on the config folder and the absolute-path rule.
+  `docs/troubleshooting.md` and `docs/security.md` point to that section.
+  `docs/contributing/testing.md` explains the clean-up in `TestMain`.
 
 ## Risks
 

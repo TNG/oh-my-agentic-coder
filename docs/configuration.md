@@ -25,7 +25,7 @@ XDG_CONFIG_HOME="$HOME/work/.config" omac start
 
 The value must be an absolute path. omac does not start with a relative value. Note that the shell does not expand `~` inside quotes, so write `"$HOME/work/.config"` and not `"~/work/.config"`. The same rule applies to `XDG_STATE_HOME` and `XDG_DATA_HOME`, and on Linux to `XDG_RUNTIME_DIR`, which omac reads only there.
 
-omac never reads `~/.config/omac` while the variable points elsewhere. If your sandbox profiles or your `config.yaml` exist only there, omac stops and prints the command that copies them to the new folder, and the command to start with the built-in defaults instead. Unsetting the variable also ends the refusal. Both checks run before every omac command; only `omac version` and `--help` still work until the cause is fixed. If your `config.yaml` names a sandbox profile by file path instead of by name, change that path after copying: omac accepts only profile files inside the `sandbox-profiles` folder it currently uses.
+omac never reads `~/.config/omac` while the variable points elsewhere. If your sandbox profiles or your `config.yaml` exist only there, omac stops and prints the command that copies them to the new folder, and the command to start with the built-in defaults instead. In both cases, a relative value and files left in the old folder, unsetting the variable ends the refusal. Both checks run before every omac command; only `omac version` and `--help` still work until the cause is fixed. If your `config.yaml` names a sandbox profile by file path instead of by name, change that path after copying: omac accepts only profile files inside the `sandbox-profiles` folder it currently uses.
 
 ## Launcher config
 
