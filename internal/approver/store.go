@@ -135,7 +135,7 @@ func (s *Store) List() ([]Verdict, error) {
 // Add stores v (replacing one with the same id).
 func (s *Store) Add(v Verdict) error {
 	if s.dir == "" {
-		return errors.New("endpoint verdicts: no host-only config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return errors.New("endpoint verdicts: no host-only config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return s.mutate(func(f *file) {
 		for i := range f.Verdicts {

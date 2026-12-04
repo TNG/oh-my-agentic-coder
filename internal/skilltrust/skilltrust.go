@@ -13,8 +13,8 @@
 // outside the sandbox.
 //
 // This package anchors that decision OUTSIDE the agent-writable
-// filesystem. The approvals file lives under registry.GlobalDir()
-// (~/.config/omac, honoring $XDG_CONFIG_HOME) — a directory the default
+// filesystem. The approvals file lives under registry.GlobalDir(), omac's
+// config directory — a directory the default
 // sandbox profile never mounts into the sandbox, so the confined agent
 // cannot create or edit it. The kernel sandbox, not omac's own trust in
 // a file, is what makes an approval unforgeable.
@@ -71,9 +71,9 @@ type store struct {
 // resolved (neither $XDG_CONFIG_HOME nor $HOME is set), so approvals
 // cannot be anchored. Callers treat this as "cannot approve / nothing is
 // approved" and fail closed.
-var errNoGlobalDir = errors.New("skilltrust: no host-only config directory available (set $HOME or $XDG_CONFIG_HOME)")
+var errNoGlobalDir = errors.New("skilltrust: no host-only config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 
-// dir returns the host-only approvals directory (~/.config/omac), shared
+// dir returns the host-only approvals directory (registry.GlobalDir), shared
 // with the user-global registry so both live in the same non-mounted
 // location.
 func dir() string { return registry.GlobalDir() }

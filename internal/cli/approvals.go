@@ -51,7 +51,7 @@ func runApprovals(args []string, env *Env) int {
 		return ExitMisuse
 	}
 	if registry.GlobalDir() == "" {
-		fmt.Fprintf(env.Stderr, "omac approvals %s: no host config directory (set $HOME or $XDG_CONFIG_HOME)\n", verb)
+		fmt.Fprintf(env.Stderr, "omac approvals %s: no host config directory (set $HOME, or $XDG_CONFIG_HOME to an absolute path)\n", verb)
 		return ExitIOError
 	}
 	store := approver.NewStore("")

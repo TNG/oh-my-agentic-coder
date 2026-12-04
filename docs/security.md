@@ -5,6 +5,8 @@ description: What omac protects against and how.
 
 ## What omac protects against
 
+If you set `XDG_CONFIG_HOME`, omac's files are in `$XDG_CONFIG_HOME/omac` and not in `~/.config/omac`; read every `~/.config/omac` path on this page as that folder. See [A different config folder](./configuration.md#a-different-config-folder-xdg_config_home).
+
 ### Network
 
 An agent with outbound network access can exfiltrate source code and send data to
@@ -372,7 +374,7 @@ can and cannot access.
 | The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses its own private `service.json` in the per-launch temp dir instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of both dirs stays read + write. On Linux the file is masked when it exists at launch |
 | `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
 | OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
-| `~/.config/omac` (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
+| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
 | Files matching `filesystem.deny` patterns (e.g. `*.key`); an entry that contains `/`, or starts with `~` or `$`, denies that exact path | **blocked** | User-defined extra restrictions |

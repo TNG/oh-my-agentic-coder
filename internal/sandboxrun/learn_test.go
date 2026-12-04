@@ -203,3 +203,23 @@ func TestDiagLogFormat(t *testing.T) {
 		t.Errorf("timestamp missing/misaligned: %q", lines[0])
 	}
 }
+
+func TestLearnRecorderNeverOffersOmacConfigFolders(t *testing.T) {
+	home := t.TempDir()
+	xdg := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	configDir := filepath.Join(xdg, "omac")
+	oldDir := filepath.Join(home, ".config", "omac")
+	stateDir := filepath.Join(state, "omac")
+
+	r := newLearnRecorder(learnGrants(t, home), "")
+
+	for _, dir := range []string{configDir, oldDir, stateDir} {
+		if !slices.Contains(r.excluded, dir) {
+			t.Errorf("learn mode may offer %s as a grant; excluded = %v", dir, r.excluded)
+		}
+	}
+}

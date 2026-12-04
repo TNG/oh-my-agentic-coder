@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/intent"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -51,13 +52,20 @@ func newLearnRecorder(g *Grants, intentBase string) *learnRecorder {
 	r.excluded = append(r.excluded, g.WritePaths...)
 	r.excluded = append(r.excluded, g.AllowPaths...)
 	r.excluded = append(r.excluded, g.Workdir)
-	// Never offer temp dirs or the omac state dir.
+	// Never offer temp dirs or omac's own state and config dirs.
 	r.excluded = append(r.excluded,
 		os.TempDir(), "/tmp", "/private/tmp", "/private/var/folders", "/var/folders")
 	if home != "" {
-		r.excluded = append(r.excluded,
-			filepath.Join(home, ".local", "state", "omac"),
-			filepath.Join(home, ".config", "omac"))
+		r.excluded = append(r.excluded, filepath.Join(home, ".local", "state", "omac"))
+	}
+	if stateHome := os.Getenv("XDG_STATE_HOME"); stateHome != "" {
+		r.excluded = append(r.excluded, filepath.Join(stateHome, "omac"))
+	}
+	if dir, err := pathutil.ConfigDir(); err == nil {
+		r.excluded = append(r.excluded, dir)
+	}
+	if legacy := pathutil.LegacyConfigDir(); legacy != "" {
+		r.excluded = append(r.excluded, legacy)
 	}
 	return r
 }

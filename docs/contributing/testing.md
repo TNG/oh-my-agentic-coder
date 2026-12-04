@@ -50,6 +50,19 @@ Runtime skipping is a separate mechanism: some facade and serve tests are compil
 
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
 
+### Keeping tests away from your own config
+
+omac reads its config from `$XDG_CONFIG_HOME/omac` when that variable is set. A test that points only `HOME` at a temp folder would then use your real config. So every test package that reaches omac's config clears the XDG variables once, before its tests run:
+
+```go
+func TestMain(m *testing.M) {
+	testenv.ClearXDGBaseDirs()
+	os.Exit(m.Run())
+}
+```
+
+Add this `main_test.go` to a new package whose tests set `HOME`. A test that needs one of the variables sets it itself with `t.Setenv`. CI runs the unit tests with `XDG_CONFIG_HOME` pointing at an empty folder and fails when a test writes into it.
+
 ---
 
 ## E2E tests

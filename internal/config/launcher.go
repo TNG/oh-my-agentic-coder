@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // LauncherConfig is the oh-my-agentic-coder.yaml file.
@@ -135,8 +137,8 @@ type SandboxProfile struct {
 
 // PolicyRef reports the sandbox-*policy* reference this launcher profile's
 // argv template hands to `omac sandbox run --profile` — the second,
-// unrelated "sandbox profile" namespace (a grant JSON under
-// ~/.config/omac/sandbox-profiles), keyed differently from the launcher
+// unrelated "sandbox profile" namespace (a grant JSON in
+// sandboxprofile.ProfileDir), keyed differently from the launcher
 // profile names in SandboxConfig.Profiles. The default launcher profile
 // is named "builtin" and its policy ref is "default"; the two must never
 // be interchanged.
@@ -228,7 +230,7 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 				// The sandbox profile itself (fs grants, listen_port,
 				// allow_tcp_connect, network prompt) is resolved by
 				// `omac sandbox run --profile default`: user override at
-				// ~/.config/omac/profiles/default.json, else compiled-in
+				// default.json in sandboxprofile.ProfileDir, else compiled-in
 				// defaults. The compiled-in default profile is NOT a
 				// byte-for-byte equivalent of nono's external
 				// tng-sandbox.json: it intentionally does NOT broad-grant
@@ -386,10 +388,13 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 
 func boolPtr(b bool) *bool { return &b }
 
+// GlobalFileName is the launcher config file inside omac's config directory.
+const GlobalFileName = "config.yaml"
+
 // LoadLauncher loads the launcher config for workdir.
 //
 // It reads both the workdir-local config (<workdir>/.opencode/oh-my-agentic-coder.yaml)
-// and the user-global config (~/.config/omac/config.yaml) when both exist.
+// and the user-global config (config.yaml in pathutil.ConfigDir) when both exist.
 // Security-sensitive fields (sandbox profiles/selection, audit settings,
 // facade env passthrough) come exclusively from the global config or
 // compiled-in defaults — the workdir file may only contribute operational
@@ -401,8 +406,13 @@ func boolPtr(b bool) *bool { return &b }
 func LoadLauncher(workdir string) (LauncherConfig, string, error) {
 	workdirFile := filepath.Join(workdir, ".opencode", "oh-my-agentic-coder.yaml")
 	var globalFile string
-	if home, err := os.UserHomeDir(); err == nil {
-		globalFile = filepath.Join(home, ".config", "omac", "config.yaml")
+	dir, err := pathutil.ConfigDir()
+	var relErr *pathutil.RelativeXDGPathError
+	if errors.As(err, &relErr) {
+		return LauncherConfig{}, "", err
+	}
+	if err == nil {
+		globalFile = filepath.Join(dir, GlobalFileName)
 	}
 
 	// Load the global config (trusted source for security fields).

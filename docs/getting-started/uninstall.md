@@ -80,7 +80,7 @@ omac's own folders:
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
 ```
 
-If you set `XDG_CONFIG_HOME`, the registered skills, their configuration, approvals and preferences are in `$XDG_CONFIG_HOME/omac` instead. Delete that folder too. The sandbox profiles always stay in `~/.config/omac`.
+If you set `XDG_CONFIG_HOME`, all of this is in `$XDG_CONFIG_HOME/omac` instead: the registered skills, their configuration, approvals, preferences, the sandbox profiles and `config.yaml`. Delete that folder too.
 
 **Keychain:** secrets of skills, stored under names starting with `omac/`. See [step 1](#1-remove-your-skills-secrets).
 
