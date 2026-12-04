@@ -37,6 +37,12 @@ omac start claude       # specific harness
 
 For all flags: `omac start --help`.
 
+**Experimental Linux Git service:** add `--git-service=prototype`,
+`--git-user-name` and `--git-user-email` to make the checkout's `.git` read-only
+and use permission-controlled local operations via `omac git`. Optional
+`--git-wrapper` handles a small subset of ordinary Git commands. See the
+[Git service guide](../advanced/git-service.md) for requirements and limitations.
+
 ### omac serve
 
 Use this instead of `omac start` when running **OpenCode Desktop**. With `--for-opencode-desktop`, it serves the folder you start it in and lists it in OpenCode Desktop while it runs; run one per project. Without it, you add the server to OpenCode Desktop yourself. It can then serve several projects, and `--workdir` picks the one to activate at startup, since OpenCode Desktop does not yet tell omac when you switch projects.
