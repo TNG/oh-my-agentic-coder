@@ -315,6 +315,14 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(workdir, ".cache"))
 	stageProfile(t, home, `{"workdir": {"access": "read"}}`)
 	stageBuiltinLauncher(t, home)
+	// The launcher child execs {{self}} — this test binary — whose TestMain
+	// answers a native `sandbox run` exec with the sentinel exit 97. Capture
+	// mode (OMAC_TEST_ARGS/OMAC_TEST_ENV) makes it record the launcher argv
+	// and exit 0 instead (see captureSandboxRun), so the launch completes.
+	argsPath := filepath.Join(t.TempDir(), "args")
+	envPath := filepath.Join(t.TempDir(), "env")
+	t.Setenv("OMAC_TEST_ARGS", argsPath)
+	t.Setenv("OMAC_TEST_ENV", envPath)
 
 	harness, ok := config.LookupHarness("claude")
 	if !ok {
@@ -328,6 +336,13 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	}
 	if strings.Contains(out, "tool-cache root") {
 		t.Errorf("read-only workdir was refused over its cache root:\n%s", out)
+	}
+	captured, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("read captured launcher argv: %v", err)
+	}
+	if !strings.Contains(string(captured), "/bin/true") {
+		t.Errorf("captured launcher argv = %q, want it to carry the inner command /bin/true", captured)
 	}
 }
 
