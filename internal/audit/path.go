@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // defaultLogName is the single growing file that accumulates the trail
@@ -15,28 +17,41 @@ const defaultLogName = "audit.jsonl"
 // audit trail. It must survive restarts and live outside the ephemeral
 // per-run runtime dir. Resolution (design D7):
 //
-//   - $XDG_STATE_HOME/omac/audit when the variable is set (Linux and macOS;
-//     omac refuses to start on a relative value, so it is always absolute)
-//   - Linux default: $HOME/.local/state/omac/audit
+//   - $XDG_STATE_HOME/omac/audit when the variable is set: pathutil.StateDir
+//     owns the value, so the audit dir follows the same redirect as the
+//     sandbox log (omac refuses to start on a relative value, so it is
+//     always absolute here)
 //   - macOS default: $HOME/Library/Logs/omac/audit
+//   - other systems: pathutil.StateDir's default $HOME/.local/state/omac/audit
 //   - fallback (no home): ${TMPDIR}/omac/audit, with persistNotGuaranteed=true
 //
 // The returned dir is not yet created; DefaultPath / the sink create it.
 func DefaultDir() (dir string, persistNotGuaranteed bool) {
-	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "omac", "audit"), false
+	if os.Getenv("XDG_STATE_HOME") != "" {
+		dir, err := pathutil.StateDir()
+		if err != nil {
+			return filepath.Join(os.TempDir(), "omac", "audit"), true
+		}
+		return filepath.Join(dir, "audit"), false
 	}
+	return homeDefaultDir()
+}
+
+// homeDefaultDir resolves the audit dir when XDG_STATE_HOME does not
+// redirect it: macOS keeps ~/Library/Logs/omac, other systems share
+// pathutil's state directory below $HOME.
+func homeDefaultDir() (dir string, persistNotGuaranteed bool) {
 	if runtime.GOOS == "darwin" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			return filepath.Join(home, "Library", "Logs", "omac", "audit"), false
 		}
 		return filepath.Join(os.TempDir(), "omac", "audit"), true
 	}
-	// Linux / other unix: XDG state dir.
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".local", "state", "omac", "audit"), false
+	dir, err := pathutil.StateDir()
+	if err != nil {
+		return filepath.Join(os.TempDir(), "omac", "audit"), true
 	}
-	return filepath.Join(os.TempDir(), "omac", "audit"), true
+	return filepath.Join(dir, "audit"), false
 }
 
 // DefaultPath returns the default audit log file path (DefaultDir joined
