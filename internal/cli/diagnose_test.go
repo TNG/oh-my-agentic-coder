@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,6 +153,50 @@ func TestDiagnosePointsAtPreRedirectLogs(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("diagnose output lacks the pre-redirect path %q:\n%s", want, got)
 		}
+	}
+}
+
+// A configured audit.path moves the trail; when that file does not exist
+// yet but runs from before the move still sit at the platform default,
+// diagnose must give the generic no-trail note, not blame an
+// XDG_STATE_HOME redirect the user never set.
+func TestDiagnoseCustomAuditPathGetsNoRedirectNote(t *testing.T) {
+	isolateHome(t)
+	// Unset the redirect so the default and the pre-redirect location are
+	// the same path — the layout whose surviving trail used to trigger the
+	// wrong XDG claim next to a custom path.
+	t.Setenv("XDG_STATE_HOME", "")
+	legacyTrail, _ := audit.HomeDefaultPath()
+	writeAuditTrailAt(t, legacyTrail, `{}`)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customTrail := filepath.Join(t.TempDir(), "moved", "audit.jsonl")
+	configPath := filepath.Join(home, ".config", "omac", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configText := fmt.Sprintf("audit:\n  enabled: true\n  path: %q\n", customTrail)
+	if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	env, out, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose(nil, env)
+	drain()
+
+	if code != ExitOK {
+		t.Fatalf("code=%d, want ExitOK\n%s", code, out.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "no audit trail yet") {
+		t.Errorf("missing the generic no-trail note:\n%s", got)
+	}
+	if strings.Contains(got, "XDG_STATE_HOME redirects") {
+		t.Errorf("diagnose blames an XDG_STATE_HOME redirect for a trail that a configured audit.path moved:\n%s", got)
 	}
 }
 

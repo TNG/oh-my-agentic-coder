@@ -80,9 +80,14 @@ func runDiagnose(args []string, env *Env) int {
 	} else if events, readErr = audit.ReadFile(auditPath); readErr != nil {
 		if os.IsNotExist(readErr) {
 			auditNote = "no audit trail yet — run `omac start` first, then re-run `omac diagnose`"
-			homeAudit, _ := audit.HomeDefaultPath()
-			if legacy, ok := preRedirectPath(auditPath, homeAudit); ok {
-				auditNote = fmt.Sprintf("no audit trail yet at %s — XDG_STATE_HOME redirects omac's state directory; runs from before the redirect are recorded at %s", auditPath, legacy)
+			// The redirect wording fits only the default resolution: a
+			// configured audit.path moved the trail, not XDG_STATE_HOME,
+			// so blame no variable the user never set.
+			if defPath, _ := audit.DefaultPath(); auditPath == defPath {
+				homeAudit, _ := audit.HomeDefaultPath()
+				if legacy, ok := preRedirectPath(auditPath, homeAudit); ok {
+					auditNote = fmt.Sprintf("no audit trail yet at %s — XDG_STATE_HOME redirects omac's state directory; runs from before the redirect are recorded at %s", auditPath, legacy)
+				}
 			}
 		} else {
 			fmt.Fprintln(env.Stderr, "omac diagnose: read audit log:", readErr)
