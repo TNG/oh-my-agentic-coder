@@ -164,7 +164,7 @@ func TestReloadDoesNotRepeatLaunchRefusals(t *testing.T) {
 	if want := "omac start: local will not run: snapshot missing from the host store; run from a host terminal: omac register local --harness opencode"; !strings.Contains(out, want) {
 		t.Errorf("changed reason not reported; want %q in:\n%s", want, out)
 	}
-	if !strings.Contains(out, "omac start: esc will not run:") || strings.Contains(out, "\x1b") {
+	if !strings.Contains(out, "omac start: esc will not run: current version not approved") || strings.Contains(out, "\x1b") {
 		t.Errorf("new skill line missing or unsanitized:\n%q", out)
 	}
 	if strings.Contains(out, "glob will not run") {

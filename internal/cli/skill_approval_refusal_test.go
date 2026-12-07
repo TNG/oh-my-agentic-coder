@@ -181,3 +181,31 @@ func TestSkillCopyStripsControlCharsFromDir(t *testing.T) {
 		t.Errorf("sanitizing must keep the printable path, got %q", c.Dir)
 	}
 }
+
+// TestApprovedSpawnDirHashesTheRealDirectory (F13): a directory name with a
+// control character is sanitized for display only; the gate still hashes the
+// real path, so an approved skill in such a directory is accepted.
+func TestApprovedSpawnDirHashesTheRealDirectory(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	rel := filepath.Join(".opencode", "skills", "esc\x1b[2J")
+	dir := filepath.Join(workdir, rel)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "omac.yaml"), []byte("name: esc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := bundleHashOf(t, dir)
+	if err := skilltrust.Approve("esc", h, dir); err != nil {
+		t.Fatal(err)
+	}
+	c := skillCopyOf(registry.Entry{Name: "esc", Harness: "opencode", SkillDir: rel}, dir, workdir)
+	snap, err := approvedSpawnDir(c, "")
+	if err != nil || snap == "" {
+		t.Fatalf("approved skill refused when hashed from the copy: %v", err)
+	}
+	if strings.Contains(c.String(), "\x1b") {
+		t.Errorf("String() leaked an escape sequence: %q", c.String())
+	}
+}

@@ -90,11 +90,10 @@ func skillCopyOf(e registry.Entry, absDir, workdir string) skillCopy {
 	if h, ok := config.LookupHarness(e.Harness); ok {
 		harness = h.Name
 	}
-	// The directory comes from the same file (or from a directory name on
-	// disk) and is printed by the live-reload line and the audit trail
-	// without a sanitizing step of their own, so strip terminal controls here,
-	// where every consumer gets it (F5).
-	return skillCopy{Name: e.Name, Harness: harness, Dir: stripControlChars(absDir), Global: global}
+	// Dir stays the real path: it is what the gate hashes. Terminal controls
+	// are stripped where the path is printed (String), which every text built
+	// from the copy goes through.
+	return skillCopy{Name: e.Name, Harness: harness, Dir: absDir, Global: global}
 }
 
 // registerCmd is the `omac register` invocation that resolves to exactly this
@@ -123,7 +122,9 @@ func (c skillCopy) String() string {
 		where = append(where, "global")
 	}
 	if c.Dir != "" {
-		where = append(where, c.Dir)
+		// The directory name is agent-chosen and this text reaches the
+		// terminal (reload line, audit trail) without another sanitizer.
+		where = append(where, stripControlChars(c.Dir))
 	}
 	if len(where) == 0 {
 		return q
