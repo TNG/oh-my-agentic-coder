@@ -166,7 +166,12 @@ func runOmacServeShell(t *testing.T, omacBin, home, workdir string, extraArgs []
 // cleanup).
 func cacheTestHome(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	// Outside every platform baseline's write tree (see e2eShortBase): a
+	// t.TempDir() home sits inside the darwin baseline's temp-tree grant
+	// on macOS, and the cache root at $HOME/.cache/omac would then fall
+	// inside a sandbox-writable grant — the gate would refuse every
+	// launch in this suite.
+	home := e2eShortBase(t, "omac-e2e-home-")
 	for _, dir := range []string{
 		".cache", ".local/share", ".local/state", ".config",
 		".claude", ".cargo/bin", ".rustup",

@@ -307,15 +307,14 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(workdir) })
 	// A read-only workdir leaves the agent no way to write a cache root
-	// inside it, so the gate must let this layout launch normally.
+	// inside it, so the gate must let this layout launch normally. Only
+	// the native sandbox can prove that: its resolved plan policy is what
+	// tells the gate the workdir is read-only, while an external launcher
+	// leaves the policy nil and the gate must keep refusing (it cannot
+	// know what an unconfined child can write).
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(workdir, ".cache"))
 	stageProfile(t, home, `{"workdir": {"access": "read"}}`)
-
-	capturePath := filepath.Join(t.TempDir(), "capture")
-	if err := os.WriteFile(capturePath, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	stageCaptureLauncher(t, home, capturePath)
+	stageBuiltinLauncher(t, home)
 
 	harness, ok := config.LookupHarness("claude")
 	if !ok {
@@ -333,7 +332,8 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 }
 
 // stageBuiltinLauncher writes a launcher config selecting omac's native
-// sandbox (`omac sandbox run --profile default`) for serve tests.
+// sandbox (`omac sandbox run --profile default`), the launcher whose plan
+// resolves the staged profile into the policy the cache-root gate checks.
 func stageBuiltinLauncher(t *testing.T, home string) {
 	t.Helper()
 	configPath := filepath.Join(home, ".config", "omac", "config.yaml")
