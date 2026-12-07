@@ -846,9 +846,13 @@ func TestE2ECachePersistentFailureSuggestsEphemeral(t *testing.T) {
 	writeCacheTestProfile(t, home, nil, nil, 0)
 	omacBin := buildOmac(t)
 
-	// Place an unsafe symlink at ~/.cache/omac.
+	// Place an unsafe symlink at ~/.cache/omac. The target must sit outside
+	// every baseline write tree (see e2eShortBase): the cache-root gate
+	// resolves the root through the symlink, and on macOS a t.TempDir()
+	// target inside the darwin temp tree would make the gate refuse
+	// before the symlink preflight can suggest --ephemeral-cache.
 	cacheDir := filepath.Join(home, ".cache")
-	target := t.TempDir()
+	target := e2eShortBase(t, "omac-cache-target-")
 	if err := os.Chmod(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
