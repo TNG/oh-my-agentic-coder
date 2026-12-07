@@ -150,6 +150,13 @@ type spawnRefusal struct {
 	Force bool
 }
 
+// refuse builds the refusal of kind k for c, with --force in the remedy when
+// the registry recorded c at a hash other than the current one.
+func (c skillCopy) refuse(k skillstate.ProblemKind, currentHash string) *spawnRefusal {
+	changed := c.RecordedHash != "" && c.RecordedHash != currentHash
+	return &spawnRefusal{Kind: k, Skill: c, Force: changed}
+}
+
 // remedy is the `omac register` command that resolves this refusal.
 func (r *spawnRefusal) remedy() string {
 	if r.Force {
@@ -210,8 +217,7 @@ func approvalRefusal(c skillCopy, bundleHash string) error {
 		return fmt.Errorf("skill %q: cannot read the host approval store: %w", c.Name, err)
 	}
 	if !approved {
-		changed := c.RecordedHash != "" && c.RecordedHash != h
-		return &spawnRefusal{Kind: skillstate.NotApproved, Skill: c, Force: changed}
+		return c.refuse(skillstate.NotApproved, h)
 	}
 	return nil
 }
@@ -246,9 +252,9 @@ func approvedSpawnDir(c skillCopy, bundleHash string) (snapshotDir string, refus
 	snap, present := skilltrust.SnapshotPath(c.Name, h)
 	if !present {
 		if skilltrust.LegacySnapshotPresent(c.Name, h) {
-			return "", &spawnRefusal{Kind: skillstate.SnapshotStale, Skill: c}
+			return "", c.refuse(skillstate.SnapshotStale, h)
 		}
-		return "", &spawnRefusal{Kind: skillstate.SnapshotMissing, Skill: c}
+		return "", c.refuse(skillstate.SnapshotMissing, h)
 	}
 	return snap, nil
 }
