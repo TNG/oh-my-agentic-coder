@@ -186,7 +186,7 @@ it drops this way. The default profile grants `~/.nvm` and `~/.rustup`, and
 both names are on the skip list, so a launch on a machine with nvm or
 rustup installed prints the notice for each of them. During terminal
 launches the notices go to the sandbox log
-(`~/.local/state/omac/sandbox.log`); those for granted folders the default
+(`$XDG_STATE_HOME/omac/sandbox.log`, default `~/.local/state/omac/sandbox.log`); those for granted folders the default
 profile does not itself grant are also printed on the terminal before the
 harness starts.
 

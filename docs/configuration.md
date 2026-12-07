@@ -215,6 +215,8 @@ omac logs every security-relevant action to an append-only file: process launche
 | WSL2 | `~/.local/state/omac/audit/audit.jsonl` (same as Linux; `~` is the WSL Linux home, not `C:\Users\…`) |
 | macOS | `~/Library/Logs/omac/audit/audit.jsonl` |
 
+When `XDG_STATE_HOME` is set, the trail lives at `$XDG_STATE_HOME/omac/audit/audit.jsonl` on every platform instead of the default paths above.
+
 | Flag | Effect |
 |---|---|
 | `--no-audit` | Disable the audit trail entirely |

@@ -276,7 +276,7 @@ notice is expected at every launch on a machine with nvm or rustup. To hide a
 secret in such a folder anyway, deny its path with `filesystem.deny`
 (`"~/.conan2/.env"`): on Linux this hides a file that exists at launch, while
 one created later stays readable; on macOS it covers later files too. Terminal
-launches log every notice to `~/.local/state/omac/sandbox.log`; notices for
+launches log every notice to the sandbox log (`$XDG_STATE_HOME/omac/sandbox.log`, default `~/.local/state/omac/sandbox.log`); notices for
 grants the default profile does not make are also printed on the screen before
 the harness starts.
 

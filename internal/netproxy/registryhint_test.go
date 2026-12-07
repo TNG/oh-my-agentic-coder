@@ -28,10 +28,12 @@ func closedPort(t *testing.T) int {
 }
 
 // TestServer502BodyCarriesRegistryHint pins the connection-failure hint to the
-// *response*, not the log. Diagnostics go to ~/.local/state/omac/sandbox.log
-// whenever stderr is a terminal, so a log-only hint is invisible to the agent
-// that made the request and to the user until they open that file. The client
-// sees the 502 body, so the explanation has to be in it.
+// *response*, not the log. Diagnostics go to the sandbox log in omac's state
+// directory ($XDG_STATE_HOME/omac/sandbox.log, default
+// ~/.local/state/omac/sandbox.log) whenever stderr is a terminal, so a
+// log-only hint is invisible to the agent that made the request and to the
+// user until they open that file. The client sees the 502 body, so the
+// explanation has to be in it.
 func TestServer502BodyCarriesRegistryHint(t *testing.T) {
 	body := connectToUnreachable(t, "registry.corp.example.com")
 	if !strings.Contains(body, "package registry") {
