@@ -32,6 +32,9 @@ type diagSink struct {
 // terminal, they go to the sandbox log in omac's state directory
 // ($XDG_STATE_HOME/omac/sandbox.log, default ~/.local/state/omac/sandbox.log;
 // created with O_APPEND so concurrent sandboxes interleave whole lines).
+// When the log path cannot be resolved or the file cannot be opened, a
+// warning goes to stderr before the inner harness takes over the
+// terminal, and diagnostics stay on the terminal.
 func newDiagSink(stderr io.Writer) *diagSink {
 	d := &diagSink{w: stderr, stderr: stderr}
 	f, isTTY := stderr.(*os.File)
@@ -40,16 +43,25 @@ func newDiagSink(stderr io.Writer) *diagSink {
 	}
 	path, err := defaultDiagLogPath()
 	if err != nil {
+		warnLogFallback(stderr, "cannot resolve the sandbox log path: %v", err)
 		return d
 	}
 	lf, err := openDiagFile(path)
 	if err != nil {
+		warnLogFallback(stderr, "cannot open the sandbox log %s: %v", path, err)
 		return d
 	}
 	d.w = lf
 	d.file = lf
 	d.path = path
 	return d
+}
+
+// warnLogFallback explains, before the inner harness starts its TUI, why
+// runtime notices will keep appearing on the terminal instead of the log
+// `omac diagnose` points at.
+func warnLogFallback(stderr io.Writer, format string, args ...any) {
+	fmt.Fprintf(stderr, "omac sandbox: warning: "+format+"; runtime notices stay on this terminal\n", args...)
 }
 
 // openDiagFile creates the diagnostics log's parent dir and opens the file
