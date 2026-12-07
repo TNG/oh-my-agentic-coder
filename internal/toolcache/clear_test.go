@@ -542,6 +542,11 @@ func TestClearAllDoesNotReportDefaultRootAsLegacy(t *testing.T) {
 func TestClearAllDoesNotReportSymlinkedRootAsLegacy(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// The link's target must exist: PreparePersistent creates the scope
+	// through it, and MkdirAll cannot pass a dangling symlink.
+	if err := os.MkdirAll(filepath.Join(home, ".cache"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(filepath.Join(home, ".cache"), filepath.Join(home, "cache-link")); err != nil {
 		t.Fatal(err)
 	}
