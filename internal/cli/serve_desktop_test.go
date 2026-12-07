@@ -507,12 +507,19 @@ func TestDesktopServeStopDoesNotHang(t *testing.T) {
 	}()
 	<-locked
 	d.stop()
-	close(release)
 	if !strings.Contains(stderr.String(), "run omac desktop cleanup") {
 		t.Errorf("stderr = %s", stderr.String())
 	}
 	if !strings.Contains(readFile(t, file), d.server.URL) {
 		t.Error("removed despite the lock")
+	}
+	// The removal stop gave up on is still running and rewrites the store
+	// once the lock is free; let it finish before the temp dir is removed.
+	close(release)
+	select {
+	case <-d.removed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("removal still running after 10s")
 	}
 }
 
