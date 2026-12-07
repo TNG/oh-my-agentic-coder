@@ -47,11 +47,23 @@ func homeDefaultDir() (dir string, persistNotGuaranteed bool) {
 		}
 		return filepath.Join(os.TempDir(), "omac", "audit"), true
 	}
-	dir, err := pathutil.StateDir()
+	// HomeStateDir, not StateDir: homeDefaultDir must stay blind to an
+	// XDG_STATE_HOME redirect because HomeDefaultPath reports the
+	// pre-redirect location.
+	dir, err := pathutil.HomeStateDir()
 	if err != nil {
 		return filepath.Join(os.TempDir(), "omac", "audit"), true
 	}
 	return filepath.Join(dir, "audit"), false
+}
+
+// HomeDefaultPath returns the audit log path omac resolves when
+// XDG_STATE_HOME does not redirect it — where runs from before a
+// redirect are recorded. `omac diagnose` points there when the trail at
+// the current path is empty.
+func HomeDefaultPath() (path string, persistNotGuaranteed bool) {
+	dir, warn := homeDefaultDir()
+	return filepath.Join(dir, defaultLogName), warn
 }
 
 // DefaultPath returns the default audit log file path (DefaultDir joined

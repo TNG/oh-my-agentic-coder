@@ -9,6 +9,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
 // writeAuditFixture writes a JSONL audit trail at the default path under the
@@ -16,6 +17,13 @@ import (
 func writeAuditFixture(t *testing.T, lines ...string) {
 	t.Helper()
 	path, _ := audit.DefaultPath()
+	writeAuditTrailAt(t, path, lines...)
+}
+
+// writeAuditTrailAt writes a JSONL audit trail at an explicit path, for
+// trails omac no longer reads (the pre-redirect location).
+func writeAuditTrailAt(t *testing.T, path string, lines ...string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +118,40 @@ func TestDiagnoseNoTrailIsGraceful(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "no audit trail yet") {
 		t.Fatalf("missing friendly no-trail note:\n%s", out.String())
+	}
+}
+
+// XDG_STATE_HOME redirects omac's logs to a fresh directory; when the
+// pre-redirect trail and sandbox log still exist, diagnose must point at
+// them instead of only claiming there is no trail yet.
+func TestDiagnosePointsAtPreRedirectLogs(t *testing.T) {
+	isolateHome(t)
+	legacyTrail, _ := audit.HomeDefaultPath()
+	writeAuditTrailAt(t, legacyTrail, `{}`)
+	legacyLog, err := sandboxrun.LegacyDiagLogPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(legacyLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyLog, []byte("2026-07-18 10:00:01 INFO  net   DENY tracker.example:443 (deny_domain)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, out, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose(nil, env)
+	drain()
+
+	if code != ExitOK {
+		t.Fatalf("code=%d, want ExitOK", code)
+	}
+	got := out.String()
+	for _, want := range []string{legacyTrail, legacyLog} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diagnose output lacks the pre-redirect path %q:\n%s", want, got)
+		}
 	}
 }
 

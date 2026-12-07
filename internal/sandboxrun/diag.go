@@ -90,6 +90,17 @@ func defaultDiagLogPath() (string, error) {
 	return filepath.Join(dir, "sandbox.log"), nil
 }
 
+// LegacyDiagLogPath returns the sandbox log path omac resolved before
+// XDG_STATE_HOME redirected the state directory. `omac diagnose` points
+// there when the log at the current path does not exist yet.
+func LegacyDiagLogPath() (string, error) {
+	dir, err := pathutil.HomeStateDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "sandbox.log"), nil
+}
+
 // Logf writes one diagnostic line (file or stderr, per sink mode),
 // prefixed with a timestamp and aligned level/category columns:
 //

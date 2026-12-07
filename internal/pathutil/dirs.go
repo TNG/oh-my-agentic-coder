@@ -13,6 +13,17 @@ func StateDir() (string, error) {
 	return xdgOrHomeDir("XDG_STATE_HOME", ".local", "state", "omac")
 }
 
+// HomeStateDir returns $HOME/.local/state/omac, the state directory
+// ignoring any XDG_STATE_HOME redirect: where omac's logs lived before
+// the redirect. `omac diagnose` points users there.
+func HomeStateDir() (string, error) {
+	home, err := homeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "state", "omac"), nil
+}
+
 // CacheDir returns the root of omac's per-user tool cache:
 // $XDG_CACHE_HOME/omac when the variable is set, else $HOME/.cache/omac.
 // Cache scopes live in digest-named subdirectories of it.
