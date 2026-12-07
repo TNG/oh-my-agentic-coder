@@ -92,7 +92,7 @@ func stageRefusedSkill(t *testing.T, workdir, name, rel string) registry.Entry {
 	return e
 }
 
-// TestReloadDoesNotRepeatLaunchRefusals (F6): the reloader seeded from the
+// TestReloadDoesNotRepeatLaunchRefusals: the reloader seeded from the
 // launch gate prints nothing for a refusal the launch already reported, for a
 // workdir and a user-global skill alike, prints one short line when a reason
 // changes, and never lets a control character through. The routes it mounts
@@ -173,7 +173,7 @@ func TestReloadDoesNotRepeatLaunchRefusals(t *testing.T) {
 	}
 }
 
-// TestLaunchReportsRefusalsOnce (F16) runs a real launch with one registered
+// TestLaunchReportsRefusalsOnce runs a real launch with one registered
 // but unapproved skill and checks the wiring in runLaunch: the grouped report
 // is printed once and no per-skill "spawn refused" line remains. Like
 // TestRunStart_SkipUnregisteredStartsWithWarning it needs a short socket path

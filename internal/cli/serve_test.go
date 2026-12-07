@@ -1654,7 +1654,7 @@ func TestPreactivationLeavesDirTokenForFirstClient(t *testing.T) {
 	}
 }
 
-// TestServeBrokenRouteNamesTheRegisteredCopy (F6): serve's spawn gate hands
+// TestServeBrokenRouteNamesTheRegisteredCopy: serve's spawn gate hands
 // the agent the same copy-selecting command the launch report prints.
 func TestServeBrokenRouteNamesTheRegisteredCopy(t *testing.T) {
 	s := newServeServerForTest(t)

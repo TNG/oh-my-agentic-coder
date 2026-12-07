@@ -104,7 +104,7 @@ func TestDoctorSpawnGateSilentWithoutSkills(t *testing.T) {
 	}
 }
 
-// TestDoctorReportsMissingSnapshotAndUncheckable (F6): the two remaining
+// TestDoctorReportsMissingSnapshotAndUncheckable: the two remaining
 // classes. A deleted snapshot gets the rebuild command; a skill whose
 // directory cannot be hashed is listed without any `omac register`, because
 // re-registering cannot help there.

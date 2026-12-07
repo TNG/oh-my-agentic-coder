@@ -10,7 +10,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 )
 
-// TestNotApprovedCommandForcesWhenRegisteredAtAnotherHash (F11): a skill still
+// TestNotApprovedCommandForcesWhenRegisteredAtAnotherHash: a skill still
 // registered at an older hash hits register's conflict guard without --force,
 // so the printed command carries it; a never-approved skill whose recorded
 // hash still matches does not need it.

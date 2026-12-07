@@ -143,7 +143,7 @@ func TestRefusalProblemWrapsUntypedErrors(t *testing.T) {
 	}
 }
 
-// TestSkillCopyIgnoresUnknownHarness (F4): the registry's harness field is
+// TestSkillCopyIgnoresUnknownHarness: the registry's harness field is
 // agent-writable and unvalidated, and the command is printed for the user to
 // copy, so only a harness omac knows may be spelled into it.
 func TestSkillCopyIgnoresUnknownHarness(t *testing.T) {
@@ -164,7 +164,7 @@ func TestSkillCopyIgnoresUnknownHarness(t *testing.T) {
 	}
 }
 
-// TestSkillCopyStripsControlCharsFromDir (F5): the reload line and the audit
+// TestSkillCopyStripsControlCharsFromDir: the reload line and the audit
 // event print refusal.Error() without going through sanitizeProblems, so the
 // copy itself must hold no terminal controls.
 func TestSkillCopyStripsControlCharsFromDir(t *testing.T) {
@@ -182,7 +182,7 @@ func TestSkillCopyStripsControlCharsFromDir(t *testing.T) {
 	}
 }
 
-// TestApprovedSpawnDirHashesTheRealDirectory (F13): a directory name with a
+// TestApprovedSpawnDirHashesTheRealDirectory: a directory name with a
 // control character is sanitized for display only; the gate still hashes the
 // real path, so an approved skill in such a directory is accepted.
 func TestApprovedSpawnDirHashesTheRealDirectory(t *testing.T) {

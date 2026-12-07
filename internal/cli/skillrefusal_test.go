@@ -348,7 +348,7 @@ func TestRenderApprovalRefusalsStripsControlChars(t *testing.T) {
 	}
 }
 
-// TestSpawnRefusalClassesCoverEveryKind (F8): the launch report, doctor and
+// TestSpawnRefusalClassesCoverEveryKind: the launch report, doctor and
 // the reload line all take a class's wording from spawnRefusalClasses, so a
 // kind without a class would render as nothing.
 func TestSpawnRefusalClassesCoverEveryKind(t *testing.T) {
@@ -368,7 +368,7 @@ func TestSpawnRefusalClassesCoverEveryKind(t *testing.T) {
 	}
 }
 
-// TestReloadRefusalLine (F7): a refusal that first appears on a live reload is
+// TestReloadRefusalLine: a refusal that first appears on a live reload is
 // printed as one short line in the report's words, not the agent-facing
 // sentence with the full location.
 func TestReloadRefusalLine(t *testing.T) {
@@ -385,7 +385,7 @@ func TestReloadRefusalLine(t *testing.T) {
 	}
 }
 
-// TestRenderApprovalRefusalsWithoutCommands (F14): when no refused skill has a
+// TestRenderApprovalRefusalsWithoutCommands: when no refused skill has a
 // command, the header and footer must not promise one.
 func TestRenderApprovalRefusalsWithoutCommands(t *testing.T) {
 	out := renderApproval([]skillstate.Problem{
@@ -404,7 +404,7 @@ func TestRenderApprovalRefusalsWithoutCommands(t *testing.T) {
 	}
 }
 
-// TestReloadRefusalLineWithoutClass (F17): a kind without a class row falls
+// TestReloadRefusalLineWithoutClass: a kind without a class row falls
 // back to the detail instead of dereferencing a nil class.
 func TestReloadRefusalLineWithoutClass(t *testing.T) {
 	got := reloadRefusalLine(skillstate.Problem{Kind: skillstate.MissingSecret, Skill: "x", Detail: "secret TOKEN missing"})
