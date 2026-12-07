@@ -12,7 +12,7 @@ import (
 // platform. The spec requires absolute values; a relative one would resolve
 // against the directory omac happens to be started from.
 func XDGBaseDirVars() []string {
-	vars := []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"}
+	vars := []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"}
 	if runtime.GOOS == "linux" {
 		vars = append(vars, "XDG_RUNTIME_DIR")
 	}
@@ -44,13 +44,7 @@ func CheckXDGPathsAbsolute(names ...string) error {
 // ConfigDir returns the one directory that holds omac's user-level config:
 // $XDG_CONFIG_HOME/omac when the variable is set, else $HOME/.config/omac.
 func ConfigDir() (string, error) {
-	if err := CheckXDGPathsAbsolute("XDG_CONFIG_HOME"); err != nil {
-		return "", err
-	}
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "omac"), nil
-	}
-	return homeConfigDir()
+	return xdgOrHomeDir("XDG_CONFIG_HOME", ".config", "omac")
 }
 
 // LegacyConfigDir returns $HOME/.config/omac when XDG_CONFIG_HOME redirects

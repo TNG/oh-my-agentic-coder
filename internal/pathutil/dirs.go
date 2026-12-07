@@ -1,0 +1,42 @@
+package pathutil
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+)
+
+// StateDir returns the directory that holds omac's per-user state and logs
+// (the sandbox log, and on Linux the audit log): $XDG_STATE_HOME/omac when
+// the variable is set, else $HOME/.local/state/omac.
+func StateDir() (string, error) {
+	return xdgOrHomeDir("XDG_STATE_HOME", ".local", "state", "omac")
+}
+
+// CacheDir returns the root of omac's per-user tool cache:
+// $XDG_CACHE_HOME/omac when the variable is set, else $HOME/.cache/omac.
+// Cache scopes live in digest-named subdirectories of it.
+func CacheDir() (string, error) {
+	return xdgOrHomeDir("XDG_CACHE_HOME", ".cache", "omac")
+}
+
+// xdgOrHomeDir joins "omac" onto $name when it is set to an absolute path,
+// else joins homeElem onto $HOME. A relative value fails with a
+// *RelativeXDGPathError instead of resolving against the folder omac
+// happens to be started from.
+func xdgOrHomeDir(name string, homeElem ...string) (string, error) {
+	if err := CheckXDGPathsAbsolute(name); err != nil {
+		return "", err
+	}
+	if xdg := os.Getenv(name); xdg != "" {
+		return filepath.Join(xdg, "omac"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if home == "" {
+		return "", errors.New("home directory is empty")
+	}
+	return filepath.Join(append([]string{home}, homeElem...)...), nil
+}

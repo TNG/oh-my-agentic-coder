@@ -227,9 +227,9 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 
 #### Scenario: Default location is a persistent state directory
 
-- **WHEN** no audit path is configured on Linux
-- **THEN** the log is written under `$XDG_STATE_HOME/omac/audit/` when set, otherwise `$HOME/.local/state/omac/audit/`
-- **AND** on macOS it is written under `$HOME/Library/Logs/omac/audit/`
+- **WHEN** no audit path is configured
+- **THEN** the log is written under `$XDG_STATE_HOME/omac/audit/` when the variable is set, on Linux and macOS alike
+- **AND** otherwise it is written under `$HOME/.local/state/omac/audit/` on Linux, and under `$HOME/Library/Logs/omac/audit/` on macOS
 
 #### Scenario: Log survives across restarts
 

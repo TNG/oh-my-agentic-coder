@@ -198,7 +198,8 @@ To fix this:
 // upstreamFailureResponse renders the header and body for a dial that
 // failed *after* the host was allowed. A registry hint, when one
 // applies, is appended to the body rather than left to the log:
-// diagnostics go to ~/.local/state/omac/sandbox.log whenever stderr is
+// diagnostics go to the sandbox log in omac's state directory (default
+// ~/.local/state/omac/sandbox.log) whenever stderr is
 // a terminal, so the response is the only channel the requesting agent
 // can read.
 func upstreamFailureResponse(host string, err error) (header, body string) {

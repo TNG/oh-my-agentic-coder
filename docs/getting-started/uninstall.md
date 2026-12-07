@@ -80,7 +80,7 @@ omac's own folders:
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
 ```
 
-If you set `XDG_CONFIG_HOME`, all of this is in `$XDG_CONFIG_HOME/omac` instead: the registered skills, their configuration, approvals, preferences, the sandbox profiles and `config.yaml`. Delete that folder too.
+If you set `XDG_CONFIG_HOME`, the settings are in `$XDG_CONFIG_HOME/omac` instead: the registered skills, their configuration, approvals, preferences, the sandbox profiles and `config.yaml`. If you set `XDG_STATE_HOME`, the sandbox log is in `$XDG_STATE_HOME/omac`. If you set `XDG_CACHE_HOME`, the tool cache is in `$XDG_CACHE_HOME/omac`. Delete those folders too.
 
 **Keychain:** secrets of skills, stored under names starting with `omac/`. See [step 1](#1-remove-your-skills-secrets).
 
@@ -109,11 +109,17 @@ rm -rf "$XDG_STATE_HOME/omac"
 
 | Location | What is in it |
 |---|---|
-| `~/Library/Logs/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. |
+| `~/Library/Logs/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. If `XDG_STATE_HOME` is set, it is in `$XDG_STATE_HOME/omac/audit` instead. |
 | `$TMPDIR/omac` | Temporary files of running sessions. macOS clears this folder by itself. |
 
 ```bash
 rm -rf ~/Library/Logs/omac
+```
+
+If `XDG_STATE_HOME` is set, also run:
+
+```bash
+rm -rf "$XDG_STATE_HOME/omac"
 ```
 
 ### Harness folders

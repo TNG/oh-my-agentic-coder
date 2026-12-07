@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"golang.org/x/term"
 )
 
@@ -28,8 +29,9 @@ type diagSink struct {
 
 // newDiagSink picks the diagnostics destination. When stderr is not a
 // terminal (CI, pipes, tests) diagnostics stay on stderr. When it is a
-// terminal, they go to ~/.local/state/omac/sandbox.log (created with
-// O_APPEND so concurrent sandboxes interleave whole lines).
+// terminal, they go to the sandbox log in omac's state directory
+// ($XDG_STATE_HOME/omac/sandbox.log, default ~/.local/state/omac/sandbox.log;
+// created with O_APPEND so concurrent sandboxes interleave whole lines).
 func newDiagSink(stderr io.Writer) *diagSink {
 	d := &diagSink{w: stderr, stderr: stderr}
 	f, isTTY := stderr.(*os.File)
@@ -62,17 +64,18 @@ func openDiagFile(path string) (*os.File, error) {
 }
 
 // DiagLogPath returns the path of the sandbox runtime diagnostics log
-// (~/.local/state/omac/sandbox.log), where per-connection allow/deny
+// ($XDG_STATE_HOME/omac/sandbox.log, default
+// ~/.local/state/omac/sandbox.log), where per-connection allow/deny
 // decisions are recorded during TTY sessions. `omac diagnose` uses it to
 // point users at the raw human-readable log.
 func DiagLogPath() (string, error) { return defaultDiagLogPath() }
 
 func defaultDiagLogPath() (string, error) {
-	home, err := os.UserHomeDir()
+	dir, err := pathutil.StateDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "state", "omac", "sandbox.log"), nil
+	return filepath.Join(dir, "sandbox.log"), nil
 }
 
 // Logf writes one diagnostic line (file or stderr, per sink mode),

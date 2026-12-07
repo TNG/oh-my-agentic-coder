@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 type ClearStatus string
@@ -437,11 +439,7 @@ func rootEntries(root *os.Root) ([]os.DirEntry, error) {
 }
 
 func persistentRoot() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".cache", "omac"), nil
+	return pathutil.CacheDir()
 }
 
 func isDigest(name string) bool {

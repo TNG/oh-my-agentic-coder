@@ -15,12 +15,17 @@ const defaultLogName = "audit.jsonl"
 // audit trail. It must survive restarts and live outside the ephemeral
 // per-run runtime dir. Resolution (design D7):
 //
-//   - Linux: $XDG_STATE_HOME/omac/audit, else $HOME/.local/state/omac/audit
-//   - macOS: $HOME/Library/Logs/omac/audit
+//   - $XDG_STATE_HOME/omac/audit when the variable is set (Linux and macOS;
+//     omac refuses to start on a relative value, so it is always absolute)
+//   - Linux default: $HOME/.local/state/omac/audit
+//   - macOS default: $HOME/Library/Logs/omac/audit
 //   - fallback (no home): ${TMPDIR}/omac/audit, with persistNotGuaranteed=true
 //
 // The returned dir is not yet created; DefaultPath / the sink create it.
 func DefaultDir() (dir string, persistNotGuaranteed bool) {
+	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
+		return filepath.Join(xdg, "omac", "audit"), false
+	}
 	if runtime.GOOS == "darwin" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			return filepath.Join(home, "Library", "Logs", "omac", "audit"), false
@@ -28,9 +33,6 @@ func DefaultDir() (dir string, persistNotGuaranteed bool) {
 		return filepath.Join(os.TempDir(), "omac", "audit"), true
 	}
 	// Linux / other unix: XDG state dir.
-	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "omac", "audit"), false
-	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".local", "state", "omac", "audit"), false
 	}

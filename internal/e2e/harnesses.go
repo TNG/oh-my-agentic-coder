@@ -864,7 +864,7 @@ func withHome(environ []string, home string) []string {
 	npmCacheDir := filepath.Join(cacheRoot, "npm")
 	bunCacheDir := filepath.Join(cacheRoot, "bun-install-cache")
 	out := make([]string, 0, len(environ)+8)
-	seenHome, seenNpmPrefix, seenXDG, seenXDGData, seenXDGState := false, false, false, false, false
+	seenHome, seenNpmPrefix, seenXDG, seenXDGData, seenXDGState, seenXDGCache := false, false, false, false, false, false
 	seenNpmCache, seenBunCache := false, false
 	for _, kv := range environ {
 		switch {
@@ -886,6 +886,12 @@ func withHome(environ []string, home string) []string {
 		case strings.HasPrefix(kv, "XDG_STATE_HOME="):
 			out = append(out, "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"))
 			seenXDGState = true
+		case strings.HasPrefix(kv, "XDG_CACHE_HOME="):
+			// Redirected like the other XDG vars so an omac started in this
+			// env (the nested test setup, or a CI run inside omac) keeps its
+			// tool cache under the test HOME instead of the outer cache.
+			out = append(out, "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
+			seenXDGCache = true
 		case strings.HasPrefix(kv, "NPM_CONFIG_CACHE="):
 			out = append(out, "NPM_CONFIG_CACHE="+npmCacheDir)
 			seenNpmCache = true
@@ -910,6 +916,9 @@ func withHome(environ []string, home string) []string {
 	}
 	if !seenXDGState {
 		out = append(out, "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"))
+	}
+	if !seenXDGCache {
+		out = append(out, "XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
 	}
 	if !seenNpmCache {
 		out = append(out, "NPM_CONFIG_CACHE="+npmCacheDir)

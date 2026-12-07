@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 type Mode string
@@ -61,7 +63,7 @@ func DescribeShared() (Scope, error) {
 
 func describe(domain Domain, identity, canonical string) (Scope, error) {
 	digest := sha256.Sum256([]byte(identity))
-	home, err := os.UserHomeDir()
+	root, err := pathutil.CacheDir()
 	if err != nil {
 		return Scope{}, err
 	}
@@ -71,7 +73,7 @@ func describe(domain Domain, identity, canonical string) (Scope, error) {
 		CanonicalPath: canonical,
 		Identity:      identity,
 		Digest:        hex.EncodeToString(digest[:]),
-		Dir:           filepath.Join(home, ".cache", "omac", hex.EncodeToString(digest[:])),
+		Dir:           filepath.Join(root, hex.EncodeToString(digest[:])),
 	}, nil
 }
 
