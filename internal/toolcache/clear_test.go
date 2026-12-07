@@ -488,6 +488,51 @@ func TestClearAllSkipsActiveAndUnsafeEntries(t *testing.T) {
 	}
 }
 
+// A cache tree from before XDG_CACHE_HOME support stays where it was when
+// the root moves elsewhere; clear --all reports it instead of clearing it.
+func TestClearAllReportsLegacyRoot(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	legacy := filepath.Join(home, ".cache", "omac")
+	if err := os.MkdirAll(legacy, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Path != legacy || results[0].Status != ClearSkipped {
+		t.Fatalf("results = %#v, want one skipped entry for %q", results, legacy)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("legacy cache root must not be removed: %v", err)
+	}
+}
+
+// Without XDG_CACHE_HOME the legacy location is the current root and must
+// not surface as a second entry next to the cleared scopes.
+func TestClearAllDoesNotReportDefaultRootAsLegacy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	scope, err := PreparePersistent(DomainWorkdir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || resultStatus(results, scope.Dir) != ClearRemoved {
+		t.Fatalf("results = %#v, want one removed entry for %q", results, scope.Dir)
+	}
+}
+
 func TestClearDoesNotFollowSymlink(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

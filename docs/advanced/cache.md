@@ -72,7 +72,9 @@ omac cache clear --all  # Remove every inactive cache scope (destructive)
 |---|---|
 | `removed` | scope was not in use and has been deleted |
 | `active` | scope is in use by a running omac session — left intact |
-| `skipped` | scope could not be removed safely (missing, or changed while being removed) |
+| `skipped` | scope could not be removed safely (missing, or changed while being removed), or is a legacy location from before `XDG_CACHE_HOME` support |
+
+If `XDG_CACHE_HOME` moves the cache, a tree from before the redirect stays at `~/.cache/omac` and no omac command manages it anymore. `omac cache clear --all` reports that directory as `skipped` so the leftover space cannot go unnoticed; delete it yourself if you no longer need it.
 
 ## Private Cargo registries
 

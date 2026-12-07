@@ -115,5 +115,6 @@ Usage:
 A scope is reported as:
   removed   — inactive scope deleted
   active    — scope lock is held, left intact
-  skipped   — scope is unsafe, missing, or was replaced`)
+  skipped   — scope is unsafe, missing, was replaced, or is a legacy
+              location from before XDG_CACHE_HOME support`)
 }

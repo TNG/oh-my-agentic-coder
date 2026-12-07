@@ -79,6 +79,15 @@ func ClearAll() ([]ClearResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	results, err := clearRoot(root)
+	if err != nil {
+		return results, err
+	}
+	return append(results, legacyRootResult(root)...), nil
+}
+
+// clearRoot removes every inactive scope below the current cache root.
+func clearRoot(root string) ([]ClearResult, error) {
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -440,6 +449,30 @@ func rootEntries(root *os.Root) ([]os.DirEntry, error) {
 
 func persistentRoot() (string, error) {
 	return pathutil.CacheDir()
+}
+
+// legacyRootResult reports a cache tree at the location omac used before it
+// followed XDG_CACHE_HOME (#564): when the variable now redirects the root
+// elsewhere, no omac command manages the old tree anymore, so clear --all
+// points the user at the leftover space instead of leaving it invisible.
+func legacyRootResult(root string) []ClearResult {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	legacy := filepath.Join(home, ".cache", "omac")
+	if legacy == root {
+		return nil
+	}
+	info, err := os.Lstat(legacy)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return []ClearResult{{
+		Path:   legacy,
+		Status: ClearSkipped,
+		Reason: "legacy location from before XDG_CACHE_HOME support; omac no longer manages it",
+	}}
 }
 
 func isDigest(name string) bool {

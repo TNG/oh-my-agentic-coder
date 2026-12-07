@@ -369,8 +369,7 @@ func TestLaunchCreatesRedirectedConfigHome(t *testing.T) {
 
 func TestLaunchCacheNoSandboxPreservesHostEnvironment(t *testing.T) {
 	capture := launchCacheCapture(t, true, false, false)
-	for key := range toolcache.Environment("ignored", toolcache.ModePersistent) {
-		want := "host-" + key
+	for key, want := range capture.hostEnv {
 		if got := capture.env[key]; got != want {
 			t.Errorf("%s = %q, want host value %q", key, got, want)
 		}
@@ -391,6 +390,7 @@ func TestLaunchCacheNoSandboxPreservesHostEnvironment(t *testing.T) {
 type cacheCapture struct {
 	args    []string
 	env     map[string]string
+	hostEnv map[string]string
 	home    string
 	workdir string
 	stderr  string
@@ -410,12 +410,17 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
+	hostEnv := make(map[string]string)
 	for key := range toolcache.Environment("ignored", toolcache.ModePersistent) {
-		value := "host-" + key
+		marker := "host-" + key
 		if harnessName == "opencode" {
-			value = filepath.Join(shortTmp, key)
+			marker = key
 		}
+		// Every marker is an absolute path: omac's own cache setup reads
+		// XDG_CACHE_HOME from this environment and refuses relative values.
+		value := filepath.Join(shortTmp, marker)
 		t.Setenv(key, value)
+		hostEnv[key] = value
 	}
 
 	workdir := t.TempDir()
@@ -471,6 +476,7 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	return cacheCapture{
 		args:    strings.Fields(string(args)),
 		env:     parseEnvironment(string(envData)),
+		hostEnv: hostEnv,
 		home:    home,
 		workdir: workdir,
 		stderr:  stderr(),
