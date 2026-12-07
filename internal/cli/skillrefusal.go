@@ -273,8 +273,11 @@ var spawnRefusalClasses = []spawnRefusalClass{
 		// NotApproved covers both a never-registered skill and one whose files
 		// changed after registration (live reload and doctor skip the drift
 		// check), so the wording must fit both.
-		cause:     "current version not approved from a host terminal (new skill, or changed since it was registered)",
-		label:     "register with",
+		cause: "current version not approved from a host terminal (new skill, or changed since it was registered)",
+		// Every skill the gate sees is in the registry, so the command is
+		// always a re-registration; registerCmd adds --force when the
+		// content changed since it was recorded.
+		label:     "re-register with",
 		doctorTag: "skill registrations"},
 	{kind: skillstate.SnapshotMissing,
 		cause:     "snapshot missing from the host store",

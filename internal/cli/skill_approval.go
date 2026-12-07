@@ -74,6 +74,10 @@ type skillCopy struct {
 	// Global marks a user-global registration (absolute SkillDir outside the
 	// workdir), which `omac register` selects with --global.
 	Global bool
+	// RecordedHash is the bundle hash the registry entry recorded at register
+	// time; "" for a legacy entry. When the current content hashes
+	// differently, `omac register` refuses the copy without --force.
+	RecordedHash string
 }
 
 // skillCopyOf derives the copy a registry entry denotes. absDir is the entry's
@@ -93,12 +97,13 @@ func skillCopyOf(e registry.Entry, absDir, workdir string) skillCopy {
 	// Dir stays the real path: it is what the gate hashes. Terminal controls
 	// are stripped where the path is printed (String), which every text built
 	// from the copy goes through.
-	return skillCopy{Name: e.Name, Harness: harness, Dir: absDir, Global: global}
+	return skillCopy{Name: e.Name, Harness: harness, Dir: absDir, Global: global, RecordedHash: e.BundleHash}
 }
 
 // registerCmd is the `omac register` invocation that resolves to exactly this
 // copy, in the flag order the command documents (see hints.go registerCmd).
-func (c skillCopy) registerCmd() string {
+// extra flags are appended after the selecting ones.
+func (c skillCopy) registerCmd(extra ...string) string {
 	var flags []string
 	if c.Harness != "" {
 		flags = append(flags, "--harness", c.Harness)
@@ -106,7 +111,7 @@ func (c skillCopy) registerCmd() string {
 	if c.Global {
 		flags = append(flags, "--global")
 	}
-	return registerCmd(c.Name, flags...)
+	return registerCmd(c.Name, append(flags, extra...)...)
 }
 
 // String renders the copy for a refusal line: the quoted name, then the
@@ -139,10 +144,22 @@ func (c skillCopy) String() string {
 type spawnRefusal struct {
 	Kind  skillstate.ProblemKind // NotApproved, SnapshotStale or SnapshotMissing
 	Skill skillCopy
+	// Force is set when the content changed since the registry recorded it:
+	// `omac register` then refuses the copy without --force ("already
+	// registered with a different bundle_hash"), so the remedy carries it.
+	Force bool
+}
+
+// remedy is the `omac register` command that resolves this refusal.
+func (r *spawnRefusal) remedy() string {
+	if r.Force {
+		return r.Skill.registerCmd("--force")
+	}
+	return r.Skill.registerCmd()
 }
 
 func (r *spawnRefusal) Error() string {
-	cmd := "run `" + r.Skill.registerCmd() + "` from a host terminal (outside the sandbox)"
+	cmd := "run `" + r.remedy() + "` from a host terminal (outside the sandbox)"
 	switch r.Kind {
 	case skillstate.SnapshotStale:
 		// Names both the policy (so a future bump can reuse the text) and
@@ -160,7 +177,7 @@ func (r *spawnRefusal) Error() string {
 // here: every renderer takes it from spawnRefusalClasses by Kind, so Detail
 // stays empty and Fix carries the command.
 func (r *spawnRefusal) Problem() skillstate.Problem {
-	return skillstate.Problem{Kind: r.Kind, Skill: r.Skill.Name, Fix: r.Skill.registerCmd(), Cause: r}
+	return skillstate.Problem{Kind: r.Kind, Skill: r.Skill.Name, Fix: r.remedy(), Cause: r}
 }
 
 // refusalProblem turns any spawn-gate error for skill name into a Problem: a
@@ -193,7 +210,8 @@ func approvalRefusal(c skillCopy, bundleHash string) error {
 		return fmt.Errorf("skill %q: cannot read the host approval store: %w", c.Name, err)
 	}
 	if !approved {
-		return &spawnRefusal{Kind: skillstate.NotApproved, Skill: c}
+		changed := c.RecordedHash != "" && c.RecordedHash != h
+		return &spawnRefusal{Kind: skillstate.NotApproved, Skill: c, Force: changed}
 	}
 	return nil
 }

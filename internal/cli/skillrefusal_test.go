@@ -298,7 +298,7 @@ func TestRenderApprovalRefusalsGroupsByClass(t *testing.T) {
 			"    omac-gh — rebuild with: omac register omac-gh\n" +
 			"    skill-marketplace — rebuild with: omac register skill-marketplace --harness opencode --global\n",
 		"\n  Current version not approved from a host terminal (new skill, or changed since it was registered):\n" +
-			"    self-audit — register with: omac register self-audit --harness opencode\n",
+			"    self-audit — re-register with: omac register self-audit --harness opencode\n",
 		"\n  Snapshot missing from the host store:\n" +
 			"    gone — rebuild with: omac register gone\n",
 		"\n  Could not be checked (fix the cause, then relaunch):\n" +
@@ -382,5 +382,33 @@ func TestReloadRefusalLine(t *testing.T) {
 	}
 	if got := reloadRefusalLine(skillstate.Problem{Kind: skillstate.NotApproved, Skill: "x\x1b[2J", Fix: "omac register x"}); strings.Contains(got, "\x1b") {
 		t.Errorf("escape sequence leaked: %q", got)
+	}
+}
+
+// TestRenderApprovalRefusalsWithoutCommands (F14): when no refused skill has a
+// command, the header and footer must not promise one.
+func TestRenderApprovalRefusalsWithoutCommands(t *testing.T) {
+	out := renderApproval([]skillstate.Problem{
+		{Kind: skillstate.SpawnRefused, Skill: "odd", Detail: "cannot read the host approval store: boom"},
+	})
+	if !strings.HasPrefix(out, "omac start: 1 skill(s) will not run this session:\n") {
+		t.Errorf("header must end after the count:\n%s", out)
+	}
+	for _, banned := range []string{"Run each command", "Once registered"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("output promises a command (%q) although none is printed:\n%s", banned, out)
+		}
+	}
+	if !strings.Contains(out, "The session starts without them; the agent sees them listed as unavailable.\n") {
+		t.Errorf("footer missing:\n%s", out)
+	}
+}
+
+// TestReloadRefusalLineWithoutClass (F17): a kind without a class row falls
+// back to the detail instead of dereferencing a nil class.
+func TestReloadRefusalLineWithoutClass(t *testing.T) {
+	got := reloadRefusalLine(skillstate.Problem{Kind: skillstate.MissingSecret, Skill: "x", Detail: "secret TOKEN missing"})
+	if want := "omac start: x will not run: secret TOKEN missing"; got != want {
+		t.Errorf("line = %q, want %q", got, want)
 	}
 }
