@@ -23,8 +23,9 @@ func TestGateApprovedSkillsSplitsAndReports(t *testing.T) {
 	isolateHome(t)
 	workdir := stageWorkdir(t, "ok", "no")
 	armed := func(name string) skillstate.Armed {
-		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name)}
-		return skillstate.Armed{Entry: e, AbsDir: filepath.Join(workdir, e.SkillDir), Mount: name}
+		abs := filepath.Join(workdir, ".opencode", "skills", name)
+		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name), BundleHash: bundleHashOf(t, abs)}
+		return skillstate.Armed{Entry: e, AbsDir: abs, Mount: name}
 	}
 	okDir := filepath.Join(workdir, ".opencode", "skills", "ok")
 	h := bundleHashOf(t, okDir)
@@ -65,8 +66,9 @@ func TestNewStartReloaderStartsFromTheLaunchGate(t *testing.T) {
 	isolateHome(t)
 	workdir := stageWorkdir(t, "ok", "no")
 	armed := func(name string) skillstate.Armed {
-		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name)}
-		return skillstate.Armed{Entry: e, AbsDir: filepath.Join(workdir, e.SkillDir), Mount: name}
+		abs := filepath.Join(workdir, ".opencode", "skills", name)
+		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name), BundleHash: bundleHashOf(t, abs)}
+		return skillstate.Armed{Entry: e, AbsDir: abs, Mount: name}
 	}
 	okDir := filepath.Join(workdir, ".opencode", "skills", "ok")
 	if err := skilltrust.Approve("ok", bundleHashOf(t, okDir), okDir); err != nil {
@@ -137,7 +139,7 @@ func TestReloadDoesNotRepeatLaunchRefusals(t *testing.T) {
 	local := stageRefusedSkill(t, workdir, "local", filepath.Join(".opencode", "skills", "local"))
 	globDir := stageUserGlobalSkill(t, "glob")
 	writeSidecarManifest(t, globDir, "glob")
-	glob := registry.Entry{Name: "glob", Harness: "opencode", SkillDir: globDir}
+	glob := registry.Entry{Name: "glob", Harness: "opencode", SkillDir: globDir, BundleHash: bundleHashOf(t, globDir)}
 	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{glob}}); err != nil {
 		t.Fatal(err)
 	}

@@ -75,9 +75,12 @@ func stageLegacySnapshot(t *testing.T, name, src string) string {
 func TestApprovedSpawnDirForClassifiesRefusals(t *testing.T) {
 	isolateHome(t)
 	workdir := stageWorkdir(t, "fresh", "stale", "gone")
+	// Registered at the current files, as `omac register` records them, so
+	// only the missing host approval is what the gate refuses.
 	entry := func(name string) (registry.Entry, string) {
-		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name)}
-		return e, filepath.Join(workdir, e.SkillDir)
+		abs := filepath.Join(workdir, ".opencode", "skills", name)
+		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name), BundleHash: bundleHashOf(t, abs)}
+		return e, abs
 	}
 
 	// Never registered from the host: no approval at all.

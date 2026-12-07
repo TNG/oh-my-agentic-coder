@@ -151,9 +151,11 @@ type spawnRefusal struct {
 }
 
 // refuse builds the refusal of kind k for c, with --force in the remedy when
-// the registry recorded c at a hash other than the current one.
+// the registry recorded c at a hash other than the current one. An entry from
+// before bundle hashes existed recorded none, and register treats that empty
+// hash as a mismatch too, so it counts as changed.
 func (c skillCopy) refuse(k skillstate.ProblemKind, currentHash string) *spawnRefusal {
-	changed := c.RecordedHash != "" && c.RecordedHash != currentHash
+	changed := c.RecordedHash != currentHash
 	return &spawnRefusal{Kind: k, Skill: c, Force: changed}
 }
 

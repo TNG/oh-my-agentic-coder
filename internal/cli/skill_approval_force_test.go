@@ -65,3 +65,21 @@ func TestSnapshotRefusalsForceWhenRegisteredAtAnotherHash(t *testing.T) {
 		t.Errorf("Fix = %q, want the forced command", got)
 	}
 }
+
+// TestNotApprovedCommandForcesLegacyEntryWithoutHash: an entry registered
+// before bundle hashes existed records none, and register compares that empty
+// hash against the current one, so the printed command needs --force as well.
+func TestNotApprovedCommandForcesLegacyEntryWithoutHash(t *testing.T) {
+	isolateHome(t)
+	workdir := stageWorkdir(t, "legacy")
+	dir := filepath.Join(workdir, ".opencode", "skills", "legacy")
+	e := registry.Entry{Name: "legacy", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "legacy")}
+	_, err := approvedSpawnDir(skillCopyOf(e, dir, workdir), "")
+	var r *spawnRefusal
+	if !errors.As(err, &r) || r.Kind != skillstate.NotApproved {
+		t.Fatalf("err = %v, want NotApproved", err)
+	}
+	if got := r.Problem().Fix; got != "omac register legacy --harness opencode --force" {
+		t.Errorf("Fix = %q, want the forced command", got)
+	}
+}
