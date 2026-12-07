@@ -363,7 +363,7 @@ func renderApprovalRefusals(w io.Writer, prefix string, problems []skillstate.Pr
 	// `omac register` asks the running session to reload (notifyReload), so
 	// the fixed skill comes up without a restart; say so, or the user will
 	// restart for nothing.
-	footer := "\n  The session starts without them; the agent sees them listed as unavailable."
+	footer := "\n  The session starts without them."
 	if hasCommand {
 		footer += " Once registered, the running session picks them up."
 	}

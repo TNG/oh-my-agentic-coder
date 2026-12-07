@@ -303,7 +303,7 @@ func TestRenderApprovalRefusalsGroupsByClass(t *testing.T) {
 			"    gone — rebuild with: omac register gone\n",
 		"\n  Could not be checked (fix the cause, then relaunch):\n" +
 			"    odd — cannot read the host approval store: boom\n",
-		"\n  The session starts without them; the agent sees them listed as unavailable. Once registered, the running session picks them up.\n",
+		"\n  The session starts without them. Once registered, the running session picks them up.\n",
 	}
 	for _, w := range want {
 		if !strings.Contains(out, w) {
@@ -399,7 +399,7 @@ func TestRenderApprovalRefusalsWithoutCommands(t *testing.T) {
 			t.Errorf("output promises a command (%q) although none is printed:\n%s", banned, out)
 		}
 	}
-	if !strings.Contains(out, "The session starts without them; the agent sees them listed as unavailable.\n") {
+	if !strings.Contains(out, "The session starts without them.\n") {
 		t.Errorf("footer missing:\n%s", out)
 	}
 }
