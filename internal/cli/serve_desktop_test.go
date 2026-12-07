@@ -378,6 +378,19 @@ func waitDone(t *testing.T, d *desktopServe) {
 	}
 }
 
+// waitRemoved waits for the removal stop started, also one it gave up on.
+func waitRemoved(t *testing.T, d *desktopServe) {
+	t.Helper()
+	if d.removed == nil {
+		t.Fatal("stop started no removal")
+	}
+	select {
+	case <-d.removed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("removal still running after 10s")
+	}
+}
+
 func readFile(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -497,6 +510,17 @@ func TestDesktopServeStopDoesNotHang(t *testing.T) {
 	d.start()
 	waitDone(t, d)
 	locked, release := make(chan struct{}), make(chan struct{})
+	// A failed assertion must not leave the lock holder and the removal
+	// blocked, nor the removal writing while the temp dir is removed, so
+	// cleanup releases the lock and waits for the removal at the latest.
+	var once sync.Once
+	releaseLock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		releaseLock()
+		if d.removed != nil {
+			waitRemoved(t, d)
+		}
+	})
 	lockDir := registry.GlobalDir()
 	go func() {
 		_ = registry.WithLockAt(lockDir, filepath.Join(lockDir, "opencode-desktop.lock"), func() error {
@@ -515,12 +539,8 @@ func TestDesktopServeStopDoesNotHang(t *testing.T) {
 	}
 	// The removal stop gave up on is still running and rewrites the store
 	// once the lock is free; let it finish before the temp dir is removed.
-	close(release)
-	select {
-	case <-d.removed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("removal still running after 10s")
-	}
+	releaseLock()
+	waitRemoved(t, d)
 	if strings.Contains(readFile(t, file), d.server.URL) {
 		t.Error("not removed after the lock was released")
 	}
