@@ -56,7 +56,7 @@ func TestRenderSkillRefusalEveryKind(t *testing.T) {
 			// flag must NOT be recommended: a change the user did not make
 			// may have been written inside the sandbox.
 			want: []string{"files changed since register", "code and SKILL.md instructions are untrusted", "review it on the host",
-				"inside the sandbox", "bravo",
+				"bravo",
 				"re-register", "omac register bravo --force"},
 			banned: []string{"--accept-skill-changes"},
 		},

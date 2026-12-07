@@ -1306,7 +1306,7 @@ func (s *serveServer) checkGlobalDrift() int {
 		}
 	}
 	if len(drifted) > 0 {
-		fmt.Fprintln(s.env.Stderr, "\n  files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register; a change you did not make may have been made inside the sandbox):")
+		fmt.Fprintln(s.env.Stderr, "\n  files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):")
 		for _, n := range drifted {
 			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, n,
 				"re-register", registerCmd(n, "--force")))
