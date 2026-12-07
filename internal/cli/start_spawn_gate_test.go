@@ -7,6 +7,7 @@ package cli
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -169,5 +170,35 @@ func TestReloadDoesNotRepeatLaunchRefusals(t *testing.T) {
 	}
 	if strings.Contains(out, "glob will not run") {
 		t.Errorf("unchanged refusal printed again:\n%s", out)
+	}
+}
+
+// TestLaunchReportsRefusalsOnce (F16) runs a real launch with one registered
+// but unapproved skill and checks the wiring in runLaunch: the grouped report
+// is printed once and no per-skill "spawn refused" line remains. Like
+// TestRunStart_SkipUnregisteredStartsWithWarning it needs a short socket path
+// and a writable TMPDIR, so it runs unsandboxed (CI), not in an omac sandbox.
+func TestLaunchReportsRefusalsOnce(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	stageRefusedSkill(t, wd, "foo", filepath.Join(".opencode", "skills", "foo"))
+	trueBin, err := exec.LookPath("true")
+	if err != nil {
+		t.Skipf("no true binary on PATH: %v", err)
+	}
+	env, stderr := launchTestEnv(t, wd)
+	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	if code := runStart([]string{"--audit-log", auditPath, "--no-sandbox", "--inner", trueBin}, env); code != ExitOK {
+		t.Fatalf("runStart() = %d, want ExitOK\nstderr:\n%s", code, stderr())
+	}
+	out := stderr()
+	if n := strings.Count(out, "1 skill(s) will not run this session"); n != 1 {
+		t.Errorf("grouped report printed %d times, want once:\n%s", n, out)
+	}
+	if !strings.Contains(out, "foo — re-register with: omac register foo --harness opencode") {
+		t.Errorf("report lacks the skill line:\n%s", out)
+	}
+	if strings.Contains(out, "spawn refused") {
+		t.Errorf("a per-skill refusal line survived next to the report:\n%s", out)
 	}
 }
