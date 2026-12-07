@@ -1653,3 +1653,18 @@ func TestPreactivationLeavesDirTokenForFirstClient(t *testing.T) {
 		t.Error("dir_token handed out twice")
 	}
 }
+
+// TestServeBrokenRouteNamesTheRegisteredCopy: serve's spawn gate hands
+// the agent the same copy-selecting command the launch report prints.
+func TestServeBrokenRouteNamesTheRegisteredCopy(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	stageRefusedSkill(t, wd, "foo", filepath.Join(".opencode", "skills", "foo"))
+	manifest, err := s.activate(wd)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if got := fmt.Sprint(manifest); !strings.Contains(got, "`omac register foo --harness opencode`") {
+		t.Errorf("manifest lacks the harness-aware command:\n%s", got)
+	}
+}

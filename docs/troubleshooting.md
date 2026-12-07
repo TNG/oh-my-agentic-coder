@@ -12,12 +12,46 @@ If you set `XDG_CONFIG_HOME`, omac's files are in `$XDG_CONFIG_HOME/omac` and no
 - **OS keychain**: pings the keychain backend (Keychain on macOS, Secret Service on Linux)
 - **Launcher config**: validates the launcher config file if one exists
 - **Skill registry**: loads registered skills with sidecars and checks each one: is a binary/script present, are required secrets present?
+- **Skill approvals**: checks that each registered skill was approved from a host terminal and still has a current frozen copy (snapshot). Warns with the `omac register` command to run for each one that was not, see [Upgrading](#upgrading)
 - **Inner harnesses**: reports which harness CLIs (`opencode`, `claude`, …) are on `PATH`
 - **Built-in skills**: checks whether `omac-write-a-skill` is provisioned for each installed harness
 - **Sandbox backend**: checks the platform sandbox binary (`sandbox-exec` on macOS, `bwrap` on Linux) and warns if the network prompt dialog (osascript / zenity / kdialog) is missing
 - **Sandbox profile**: warns about broad filesystem grants that weaken isolation
 
 ## Common errors
+
+### Upgrading
+
+```
+omac start: 3 skill(s) will not run this session. Run each command from a host terminal, outside the sandbox:
+
+  Registered before v0.13.1, snapshot must be rebuilt once for the new store format (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):
+    omac-gh — rebuild with: omac register omac-gh
+    skill-marketplace — rebuild with: omac register skill-marketplace --harness opencode --global
+```
+
+Inside the session the agent sees the same skill as broken, with this detail:
+
+```
+spawn refused: skill "omac-gh" (...) is approved, but its snapshot was made by an older copy policy (registered before v0.13.1) and must be rebuilt once; run `omac register omac-gh` from a host terminal (outside the sandbox) to rebuild it (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading)
+```
+
+Cause: v0.13.1 changed how omac stores the frozen copy of each approved skill
+(the snapshot a sidecar runs from, see [Security](./security.md)). Snapshots
+made by an older version are no longer accepted. Nothing is lost: the skill is
+still registered and approved, only its frozen copy has to be made again.
+
+Fix: run the command printed for each skill once, from a terminal outside the
+sandbox. The flags in the printed command (`--harness`, `--global`) select the
+right copy when the same skill name is registered more than once; copy the
+command as printed.
+
+```bash
+omac register omac-gh
+```
+
+`omac doctor` lists the same skills under `[warn] skill snapshots` until every
+one is rebuilt.
 
 ### dial unix /run/user/1000/bus — no Secret Service provider found  (WSL2)
 

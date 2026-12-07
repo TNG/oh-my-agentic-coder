@@ -198,6 +198,10 @@ func runDoctor(args []string, env *Env) int {
 		}
 	}
 
+	// Spawn-gate status: which registered skills `omac start` would mount as
+	// unavailable, with the command that fixes each (issue #514).
+	doctorSpawnGate(env, reg)
+
 	// Inner harness binary status.
 	doctorHarnessBinaries(env)
 
@@ -243,6 +247,57 @@ func runDoctor(args []string, env *Env) int {
 		return ExitConfigInvalid
 	}
 	return ExitOK
+}
+
+// doctorSpawnGate runs the launch's spawn-approval gate over every registered
+// skill and prints the refusals as warnings, grouped the way the launch report
+// groups them, with the harness-aware `omac register` command per skill. It is
+// advisory: a skill the gate refuses is still a supported state (the session
+// launches without it), so it never affects doctor's exit code.
+//
+// It hashes each skill tree once, which the readiness loop above avoids
+// (SkipBundleHash); the gate cannot answer without the hash, and `omac
+// register` walks the same tree anyway.
+func doctorSpawnGate(env *Env, reg *registry.Registry) {
+	if len(reg.Registered) == 0 {
+		return // nothing to check; an "[ok] 0 skill(s)" line would be noise
+	}
+	var problems []skillstate.Problem
+	for _, e := range reg.Registered {
+		absDir := e.SkillDir
+		if !filepath.IsAbs(absDir) {
+			absDir = filepath.Join(env.Workdir, absDir)
+		}
+		if _, refusal := approvedSpawnDir(skillCopyOf(e, absDir, env.Workdir), ""); refusal != nil {
+			problems = append(problems, refusalProblem(e.Name, refusal))
+		}
+	}
+	if len(problems) == 0 {
+		fmt.Fprintf(env.Stdout, "[ok] skill approvals: %d skill(s) approved with a current snapshot\n", len(reg.Registered))
+		return
+	}
+	problems = sanitizeProblems(problems)
+	for _, c := range spawnRefusalClasses {
+		var rows []skillstate.Problem
+		for _, p := range problems {
+			if p.Kind == c.kind {
+				rows = append(rows, p)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		fmt.Fprintln(env.Stdout, c.doctorHeader(len(rows)))
+		for _, p := range rows {
+			// A class without a command (could not be checked) shows the
+			// cause of that one skill instead of a remedy.
+			what := p.Fix
+			if what == "" {
+				what = p.Detail
+			}
+			fmt.Fprintf(env.Stdout, "  [warn] %-20s %s\n", p.Skill, what)
+		}
+	}
 }
 
 // doctorProfileLint runs the profileaudit static linter over the resolved

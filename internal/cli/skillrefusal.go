@@ -8,6 +8,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
+	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 )
 
 // renderSkillRefusal prints one consolidated report of why a launch cannot
@@ -53,7 +54,7 @@ func renderSkillRefusal(w io.Writer, prefix string, problems []skillstate.Proble
 	// user did not make may have been written inside the sandbox, and the
 	// flag must not be the recommended way past that.
 	labeledSkills(w, s, problems, skillstate.BundleDrift,
-		"files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register; a change you did not make may have been made inside the sandbox):",
+		"files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):",
 		"re-register")
 
 	perField(w, problems, skillstate.MissingSecret,
@@ -234,4 +235,155 @@ func remedy(p skillstate.Problem) string {
 	default:
 		return p.Detail + " — " + p.Fix
 	}
+}
+
+// upgradeDocsURL is the published troubleshooting entry for the one-time
+// snapshot rebuild after an upgrade. The published site is cited rather than
+// a repository path because most users run an installed binary and have no
+// checkout to look in (issue #514).
+const upgradeDocsURL = "https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading"
+
+// spawnRefusalClass is one class of spawn-gate refusal, described once for
+// every place that shows it: the launch report's section header, the `omac
+// doctor` warning line and the live-reload line (issue #514). A new
+// refusal kind gets a row here and nothing else.
+type spawnRefusalClass struct {
+	kind skillstate.ProblemKind
+	// cause is the plain-words reason, lower-case, without a trailing colon.
+	cause string
+	// docs is an optional pointer appended to the cause in parentheses.
+	docs string
+	// label names what the per-skill command does ("rebuild with"); empty
+	// when the class carries no command and the row shows the cause instead.
+	label string
+	// doctorTag is the `[warn] <tag>:` prefix doctor uses for the class.
+	doctorTag string
+}
+
+// spawnRefusalClasses lists the classes in report order: the stale-snapshot
+// class leads because it is the upgrade case every previously registered
+// skill lands in after a copy-policy bump.
+var spawnRefusalClasses = []spawnRefusalClass{
+	{kind: skillstate.SnapshotStale,
+		cause:     "registered before " + skilltrust.SnapshotPolicySince + ", snapshot must be rebuilt once for the new store format",
+		docs:      "see " + upgradeDocsURL,
+		label:     "rebuild with",
+		doctorTag: "skill snapshots"},
+	{kind: skillstate.NotApproved,
+		// NotApproved covers both a never-registered skill and one whose files
+		// changed after registration (live reload and doctor skip the drift
+		// check), so the wording must fit both.
+		cause: "current version not approved (new skill, or changed since it was registered)",
+		// Every skill the gate sees is in the registry, so the command is
+		// always a re-registration; registerCmd adds --force when the
+		// content changed since it was recorded.
+		label:     "re-register with",
+		doctorTag: "skill registrations"},
+	{kind: skillstate.SnapshotMissing,
+		cause:     "snapshot missing from the host store",
+		label:     "rebuild with",
+		doctorTag: "skill snapshots"},
+	{kind: skillstate.SpawnRefused,
+		cause:     "could not be checked (fix the cause, then relaunch)",
+		doctorTag: "skill approvals"},
+}
+
+// spawnRefusalClassOf returns the class for kind, or nil for a kind the spawn
+// gate never produces.
+func spawnRefusalClassOf(kind skillstate.ProblemKind) *spawnRefusalClass {
+	for i := range spawnRefusalClasses {
+		if spawnRefusalClasses[i].kind == kind {
+			return &spawnRefusalClasses[i]
+		}
+	}
+	return nil
+}
+
+// header is the launch report's section header: the cause with a capital
+// first letter, the docs pointer, and a colon.
+func (c spawnRefusalClass) header() string {
+	h := c.cause
+	if h != "" {
+		h = strings.ToUpper(h[:1]) + h[1:]
+	}
+	if c.docs != "" {
+		h += " (" + c.docs + ")"
+	}
+	return h + ":"
+}
+
+// doctorHeader is the `omac doctor` warning line for n skills of this class.
+func (c spawnRefusalClass) doctorHeader(n int) string {
+	// The cause is a noun phrase (it doubles as the launch report's heading),
+	// so it is set off from the count rather than read as its predicate.
+	h := fmt.Sprintf("[warn] %s: %d skill(s) — %s", c.doctorTag, n, c.cause)
+	if c.label != "" {
+		h += ". Run each command from a host terminal"
+	}
+	if c.docs != "" {
+		h += " (" + c.docs + ")"
+	}
+	return h + ":"
+}
+
+// renderApprovalRefusals prints one grouped report of the skills the spawn
+// gate refused at launch (issue #514). Unlike renderSkillRefusal the launch
+// goes on: the refused skills are mounted as broken routes the agent can see,
+// so there is no exit code, and the header says so instead of "refusing to
+// start". The remedy sentence appears once in the header and each class
+// states its cause once, with one skillProblemLine per skill under it.
+func renderApprovalRefusals(w io.Writer, prefix string, problems []skillstate.Problem) {
+	if len(problems) == 0 {
+		return
+	}
+	problems = sanitizeProblems(problems)
+	s := stylerFor(w)
+	skills := map[string]bool{}
+	hasCommand := false
+	for _, p := range problems {
+		skills[p.Skill] = true
+		hasCommand = hasCommand || p.Fix != ""
+	}
+	// The could-not-be-checked class carries no command, so when it is all
+	// there is, the header and footer must not promise one.
+	header := fmt.Sprintf("%s: %d skill(s) will not run this session", prefix, len(skills))
+	if hasCommand {
+		header += ". Run each command from a host terminal, outside the sandbox"
+	}
+	fmt.Fprintln(w, header+":")
+
+	for _, c := range spawnRefusalClasses {
+		if c.label != "" {
+			labeledSkills(w, s, problems, c.kind, c.header(), c.label)
+		} else {
+			perSkill(w, problems, c.kind, c.header())
+		}
+	}
+
+	// `omac register` asks the running session to reload (notifyReload), so
+	// the fixed skill comes up without a restart; say so, or the user will
+	// restart for nothing.
+	footer := "\n  The session starts without them."
+	if hasCommand {
+		footer += " Once registered, the running session picks them up."
+	}
+	fmt.Fprintln(w, footer)
+}
+
+// reloadRefusalLine is the one-line form live reload prints for a refusal
+// that was not in the launch report (a skill registered or changed
+// mid-session). It uses the report's words and the copy-selecting command,
+// not the agent-facing sentence with the full location (issue #514).
+func reloadRefusalLine(p skillstate.Problem) string {
+	p = sanitizeProblems([]skillstate.Problem{p})[0]
+	what := p.Detail
+	if what == "" {
+		if c := spawnRefusalClassOf(p.Kind); c != nil {
+			what = c.cause
+		}
+	}
+	if p.Fix != "" {
+		what += "; run from a host terminal: " + p.Fix
+	}
+	return "omac start: " + p.Skill + " will not run: " + what
 }

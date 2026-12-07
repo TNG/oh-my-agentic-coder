@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
+	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
 )
@@ -57,56 +59,204 @@ func skillBundleHash(name, skillDir, bundleHash string) (string, error) {
 	return h, nil
 }
 
-// approvalRefusal reports whether skill `name` may spawn given the content
-// currently on disk at skillDir. A nil error means approved.
+// skillCopy names which registered copy of a skill a refusal is about. The
+// same name can be registered once per harness and both workdir-local and
+// user-global, and `omac register <name>` refuses such a name as ambiguous, so
+// the remedy must carry the flags that select this copy (issue #514).
+type skillCopy struct {
+	Name string
+	// Harness is the registry entry's harness scope ("opencode",
+	// "claude-code"); "" for a legacy entry or a skill under the shared
+	// .agents base, which every harness sees.
+	Harness string
+	// Dir is the absolute skill directory the content was read from.
+	Dir string
+	// Global marks a user-global registration (absolute SkillDir outside the
+	// workdir), which `omac register` selects with --global.
+	Global bool
+	// RecordedHash is the bundle hash the registry entry recorded at register
+	// time; "" for a legacy entry. When the current content hashes
+	// differently, `omac register` refuses the copy without --force.
+	RecordedHash string
+}
+
+// skillCopyOf derives the copy a registry entry denotes. absDir is the entry's
+// SkillDir resolved against workdir; workdir may be "" for a user-global
+// layer, whose entries are absolute by construction.
+//
+// The registry file is agent-writable and validates only the skill name, yet
+// the harness ends up in a command the user is told to copy. So only a harness
+// omac knows is kept, spelled by its canonical name; anything else leaves
+// Harness empty and the command falls back to the bare form (issue #514).
+func skillCopyOf(e registry.Entry, absDir, workdir string) skillCopy {
+	global := filepath.IsAbs(e.SkillDir) && (workdir == "" || !isUnderDir(workdir, absDir))
+	harness := ""
+	if h, ok := config.LookupHarness(e.Harness); ok {
+		harness = h.Name
+	}
+	// Dir stays the real path: it is what the gate hashes. Terminal controls
+	// are stripped where the path is printed (String), which every text built
+	// from the copy goes through.
+	return skillCopy{Name: e.Name, Harness: harness, Dir: absDir, Global: global, RecordedHash: e.BundleHash}
+}
+
+// registerCmd is the `omac register` invocation that resolves to exactly this
+// copy, in the flag order the command documents (see hints.go registerCmd).
+// extra flags are appended after the selecting ones.
+func (c skillCopy) registerCmd(extra ...string) string {
+	var flags []string
+	if c.Harness != "" {
+		flags = append(flags, "--harness", c.Harness)
+	}
+	if c.Global {
+		flags = append(flags, "--global")
+	}
+	return registerCmd(c.Name, append(flags, extra...)...)
+}
+
+// String renders the copy for a refusal line: the quoted name, then the
+// harness, scope and directory when they are known, so a user with the same
+// name registered twice can see which one is meant.
+func (c skillCopy) String() string {
+	q := fmt.Sprintf("%q", c.Name)
+	var where []string
+	if c.Harness != "" {
+		where = append(where, c.Harness)
+	}
+	if c.Global {
+		where = append(where, "global")
+	}
+	if c.Dir != "" {
+		// The directory name is agent-chosen and this text reaches the
+		// terminal (reload line, audit trail) without another sanitizer.
+		where = append(where, stripControlChars(c.Dir))
+	}
+	if len(where) == 0 {
+		return q
+	}
+	return q + " (" + strings.Join(where, ", ") + ")"
+}
+
+// spawnRefusal is a spawn-gate refusal that re-registering from a host
+// terminal resolves. Error() is the agent-facing detail (broken-route Detail,
+// audit event); Problem() is what the human-facing launch report, the one-line
+// reload notice (reloadRefusalLine) and `omac doctor` group by.
+type spawnRefusal struct {
+	Kind  skillstate.ProblemKind // NotApproved, SnapshotStale or SnapshotMissing
+	Skill skillCopy
+	// Force is set when the content changed since the registry recorded it:
+	// `omac register` then refuses the copy without --force ("already
+	// registered with a different bundle_hash"), so the remedy carries it.
+	Force bool
+}
+
+// refuse builds the refusal of kind k for c, with --force in the remedy when
+// the registry recorded c at a hash other than the current one. An entry from
+// before bundle hashes existed recorded none, and register treats that empty
+// hash as a mismatch too, so it counts as changed.
+func (c skillCopy) refuse(k skillstate.ProblemKind, currentHash string) *spawnRefusal {
+	changed := c.RecordedHash != currentHash
+	return &spawnRefusal{Kind: k, Skill: c, Force: changed}
+}
+
+// remedy is the `omac register` command that resolves this refusal.
+func (r *spawnRefusal) remedy() string {
+	if r.Force {
+		return r.Skill.registerCmd("--force")
+	}
+	return r.Skill.registerCmd()
+}
+
+func (r *spawnRefusal) Error() string {
+	cmd := "run `" + r.remedy() + "` from a host terminal (outside the sandbox)"
+	switch r.Kind {
+	case skillstate.SnapshotStale:
+		// Names both the policy (so a future bump can reuse the text) and
+		// the release that bumped it (so the user can tie it to the upgrade).
+		return fmt.Sprintf("spawn refused: skill %s is approved, but its snapshot was made by an older copy policy (registered before %s) and must be rebuilt once; %s to rebuild it (see %s)",
+			r.Skill, skilltrust.SnapshotPolicySince, cmd, upgradeDocsURL)
+	case skillstate.SnapshotMissing:
+		return fmt.Sprintf("spawn refused: skill %s is approved, but its snapshot is missing from the host store; %s to rebuild it", r.Skill, cmd)
+	default:
+		return fmt.Sprintf("spawn refused: skill %s is not host-approved; %s to approve its current code", r.Skill, cmd)
+	}
+}
+
+// Problem is the refusal as a skillstate.Problem. The cause is not repeated
+// here: every renderer takes it from spawnRefusalClasses by Kind, so Detail
+// stays empty and Fix carries the command.
+func (r *spawnRefusal) Problem() skillstate.Problem {
+	return skillstate.Problem{Kind: r.Kind, Skill: r.Skill.Name, Fix: r.remedy(), Cause: r}
+}
+
+// refusalProblem turns any spawn-gate error for skill name into a Problem: a
+// spawnRefusal keeps its class and remedy; anything else (unreadable dir,
+// corrupt store) becomes SpawnRefused with the cause verbatim and no Fix, so
+// the report never tells the user to re-register when that cannot help.
+func refusalProblem(name string, err error) skillstate.Problem {
+	var r *spawnRefusal
+	if errors.As(err, &r) {
+		return r.Problem()
+	}
+	return skillstate.Problem{Kind: skillstate.SpawnRefused, Skill: name, Detail: err.Error(), Cause: err}
+}
+
+// approvalRefusal reports whether the registered copy c may spawn given the
+// content currently on disk at c.Dir. A nil error means approved.
 //
 // A non-nil error is the refusal reason, suitable verbatim as a broken-route
-// Detail — errSkillNotApproved when there is simply no approval, or the
-// underlying cause (unreadable skill dir, corrupt approval store) so the
-// operator is not told to re-register when that cannot help. Any error fails
-// closed: the skill does not spawn.
-func approvalRefusal(name, skillDir, bundleHash string) error {
-	h, err := skillBundleHash(name, skillDir, bundleHash)
+// Detail: a *spawnRefusal naming the command that selects this copy when there
+// is simply no approval, or the underlying cause (unreadable skill dir, corrupt
+// approval store) so the operator is not told to re-register when that cannot
+// help. Any error fails closed: the skill does not spawn.
+func approvalRefusal(c skillCopy, bundleHash string) error {
+	h, err := skillBundleHash(c.Name, c.Dir, bundleHash)
 	if err != nil {
 		return err
 	}
-	approved, err := skilltrust.IsApproved(name, h)
+	approved, err := skilltrust.IsApproved(c.Name, h)
 	if err != nil {
-		return fmt.Errorf("skill %q: cannot read the host approval store: %w", name, err)
+		return fmt.Errorf("skill %q: cannot read the host approval store: %w", c.Name, err)
 	}
 	if !approved {
-		return errSkillNotApproved(name)
+		return c.refuse(skillstate.NotApproved, h)
 	}
 	return nil
 }
 
 // approvedSpawnDir resolves the directory a skill's sidecar must be spawned
 // FROM: the immutable, host-only snapshot frozen at approval time (see
-// internal/skilltrust snapshot.go). workdirSkillDir is the agent-writable
-// source; its content is matched against the approval, then the corresponding
-// snapshot is returned. Spawning from the snapshot, not the workdir, is what
-// makes the executed bytes exactly the approved bytes.
+// internal/skilltrust snapshot.go). c.Dir is the agent-writable source; its
+// content is matched against the approval, then the corresponding snapshot is
+// returned. Spawning from the snapshot, not the workdir, is what makes the
+// executed bytes exactly the approved bytes.
 //
-// bundleHash may be a hash the caller already computed for workdirSkillDir;
-// pass "" to hash it here. A nil error means approved; a non-nil error is the
-// refusal detail (see approvalRefusal).
-func approvedSpawnDir(name, workdirSkillDir, bundleHash string) (snapshotDir string, refusal error) {
-	if err := config.ValidSkillName(name); err != nil {
+// bundleHash may be a hash the caller already computed for c.Dir; pass "" to
+// hash it here. A nil error means approved. A refusal that re-registering
+// fixes is a *spawnRefusal whose Kind says which case applies: no approval, a
+// snapshot from before skilltrust.SnapshotPolicySince, or no snapshot at all.
+func approvedSpawnDir(c skillCopy, bundleHash string) (snapshotDir string, refusal error) {
+	if err := config.ValidSkillName(c.Name); err != nil {
 		return "", fmt.Errorf("spawn refused: %w", err)
 	}
-	h, err := skillBundleHash(name, workdirSkillDir, bundleHash)
+	h, err := skillBundleHash(c.Name, c.Dir, bundleHash)
 	if err != nil {
 		return "", err
 	}
-	if refusal := approvalRefusal(name, workdirSkillDir, h); refusal != nil {
+	if refusal := approvalRefusal(c, h); refusal != nil {
 		return "", refusal
 	}
-	// An approval whose snapshot is missing (a hand-deleted ~/.config/omac
-	// tree) is recoverable by re-registering, so refuse this one skill here
-	// rather than letting the supervisor backstop fail the whole launch.
-	snap, present := skilltrust.SnapshotPath(name, h)
+	// An approval whose snapshot is unusable is recoverable by re-registering,
+	// so refuse this one skill here rather than letting the supervisor
+	// backstop fail the whole launch. Nothing deletes the retired snapshot
+	// root on upgrade, so a legacy copy still being there is what tells the
+	// upgrade case apart from a hand-deleted store.
+	snap, present := skilltrust.SnapshotPath(c.Name, h)
 	if !present {
-		return "", errSkillSnapshotMissing(name)
+		if skilltrust.LegacySnapshotPresent(c.Name, h) {
+			return "", c.refuse(skillstate.SnapshotStale, h)
+		}
+		return "", c.refuse(skillstate.SnapshotMissing, h)
 	}
 	return snap, nil
 }
@@ -152,27 +302,10 @@ func routeIdleTimeout(m *config.Meta) time.Duration {
 	return time.Duration(m.Sidecar.Limits.IdleTimeoutSecs) * time.Second
 }
 
-// errSkillNotApproved is the uniform refusal error/detail; it names the
-// host-side remedy the sandboxed agent cannot perform itself.
+// errSkillNotApproved is the refusal for the supervisor backstop, which only
+// knows a spec name: the bare remedy, since no registry entry is at hand.
 func errSkillNotApproved(name string) error {
-	return fmt.Errorf("spawn refused: skill %q is not host-approved; run `omac register %s` from a host terminal (outside the sandbox) to approve its current code", name, name)
-}
-
-// errSkillSnapshotMissing is the refusal for an approved skill whose snapshot
-// is unavailable under the current copy policy: the host store was partly
-// deleted, or the snapshot was written by an older policy (and so may contain
-// bytes the approval hash never covered). The wording deliberately names the
-// policy rather than a release, so a future policy bump can reuse it.
-func errSkillSnapshotMissing(name string) error {
-	return fmt.Errorf("spawn refused: skill %q is approved, but its snapshot is missing or was made by an older copy policy; run `omac register %s` from a host terminal (outside the sandbox) to rebuild it", name, name)
-}
-
-// refusalNotice is the operator-facing line the launch paths print when a
-// skill is left unavailable, kept in one place so start and reload agree. The
-// refusal already names the skill and the remedy, so this only adds what
-// happened to the route.
-func refusalNotice(refusal error) string {
-	return fmt.Sprintf("%v (mounted as unavailable)", refusal)
+	return &spawnRefusal{Kind: skillstate.NotApproved, Skill: skillCopy{Name: name}}
 }
 
 // brokenApprovalRoute is the facade route an unapproved skill is mounted as:

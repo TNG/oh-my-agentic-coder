@@ -56,7 +56,7 @@ func TestRenderSkillRefusalEveryKind(t *testing.T) {
 			// flag must NOT be recommended: a change the user did not make
 			// may have been written inside the sandbox.
 			want: []string{"files changed since register", "code and SKILL.md instructions are untrusted", "review it on the host",
-				"inside the sandbox", "bravo",
+				"bravo",
 				"re-register", "omac register bravo --force"},
 			banned: []string{"--accept-skill-changes"},
 		},
@@ -272,5 +272,143 @@ func TestRenderSkillRefusalPrintsKeychainHintOnce(t *testing.T) {
 	}
 	if code != ExitKeychainError {
 		t.Errorf("code = %d, want ExitKeychainError", code)
+	}
+}
+
+func renderApproval(problems []skillstate.Problem) string {
+	var buf bytes.Buffer
+	renderApprovalRefusals(&buf, "omac start", problems)
+	return buf.String()
+}
+
+// TestRenderApprovalRefusalsGroupsByClass (issue #514): spawn-gate refusals are
+// one report with the remedy stated once per class and one labelled line per
+// skill, instead of one ~250-character sentence per skill.
+func TestRenderApprovalRefusalsGroupsByClass(t *testing.T) {
+	out := renderApproval([]skillstate.Problem{
+		{Kind: skillstate.SnapshotStale, Skill: "omac-gh", Fix: "omac register omac-gh"},
+		{Kind: skillstate.SnapshotStale, Skill: "skill-marketplace", Fix: "omac register skill-marketplace --harness opencode --global"},
+		{Kind: skillstate.NotApproved, Skill: "self-audit", Fix: "omac register self-audit --harness opencode"},
+		{Kind: skillstate.SnapshotMissing, Skill: "gone", Fix: "omac register gone"},
+		{Kind: skillstate.SpawnRefused, Skill: "odd", Detail: "cannot read the host approval store: boom"},
+	})
+	want := []string{
+		"omac start: 5 skill(s) will not run this session. Run each command from a host terminal, outside the sandbox:",
+		"\n  Registered before v0.13.1, snapshot must be rebuilt once for the new store format (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):\n" +
+			"    omac-gh — rebuild with: omac register omac-gh\n" +
+			"    skill-marketplace — rebuild with: omac register skill-marketplace --harness opencode --global\n",
+		"\n  Current version not approved (new skill, or changed since it was registered):\n" +
+			"    self-audit — re-register with: omac register self-audit --harness opencode\n",
+		"\n  Snapshot missing from the host store:\n" +
+			"    gone — rebuild with: omac register gone\n",
+		"\n  Could not be checked (fix the cause, then relaunch):\n" +
+			"    odd — cannot read the host approval store: boom\n",
+		"\n  The session starts without them. Once registered, the running session picks them up.\n",
+	}
+	for _, w := range want {
+		if !strings.Contains(out, w) {
+			t.Errorf("output missing %q:\n%s", w, out)
+		}
+	}
+	if strings.Count(out, "host terminal") != 1 {
+		t.Errorf("the remedy sentence must appear once in the header, not per section or per skill:\n%s", out)
+	}
+	if strings.Contains(out, "refusing to start") {
+		t.Errorf("the launch continues; the report must not claim a refusal to start:\n%s", out)
+	}
+}
+
+func TestRenderApprovalRefusalsOmitsAbsentSectionsAndCountsSkills(t *testing.T) {
+	if out := renderApproval(nil); out != "" {
+		t.Errorf("no refusals must print nothing, got %q", out)
+	}
+	out := renderApproval([]skillstate.Problem{
+		{Kind: skillstate.NotApproved, Skill: "a", Fix: "omac register a"},
+		{Kind: skillstate.NotApproved, Skill: "a", Fix: "omac register a"},
+	})
+	if !strings.HasPrefix(out, "omac start: 1 skill(s) will not run") {
+		t.Errorf("header must count distinct skills:\n%s", out)
+	}
+	for _, banned := range []string{"Registered before", "Snapshot missing", "Could not be checked"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("empty section %q rendered:\n%s", banned, out)
+		}
+	}
+}
+
+// TestRenderApprovalRefusalsStripsControlChars: skill names and details come
+// from agent-writable files, so the report sanitizes them like the start
+// refusal does.
+func TestRenderApprovalRefusalsStripsControlChars(t *testing.T) {
+	out := renderApproval([]skillstate.Problem{
+		{Kind: skillstate.SpawnRefused, Skill: "x\x1b[2J", Detail: "bad\x1b[31m"},
+	})
+	if strings.Contains(out, "\x1b") {
+		t.Errorf("escape sequence leaked into the report: %q", out)
+	}
+}
+
+// TestSpawnRefusalClassesCoverEveryKind: the launch report, doctor and
+// the reload line all take a class's wording from spawnRefusalClasses, so a
+// kind without a class would render as nothing.
+func TestSpawnRefusalClassesCoverEveryKind(t *testing.T) {
+	for _, k := range []skillstate.ProblemKind{skillstate.SnapshotStale, skillstate.NotApproved, skillstate.SnapshotMissing, skillstate.SpawnRefused} {
+		c := spawnRefusalClassOf(k)
+		if c == nil || c.cause == "" {
+			t.Errorf("kind %q has no class with a cause", k)
+		}
+	}
+	if spawnRefusalClassOf(skillstate.MissingSecret) != nil {
+		t.Error("a resolver problem kind must not have a spawn-refusal class")
+	}
+	// The same wording the report prints as a header is what the doctor and
+	// reload lines use, so the stale cause must carry its docs pointer once.
+	if c := spawnRefusalClassOf(skillstate.SnapshotStale); !strings.Contains(c.header(), "troubleshooting") {
+		t.Errorf("stale header lacks the docs pointer: %q", c.header())
+	}
+}
+
+// TestReloadRefusalLine: a refusal that first appears on a live reload is
+// printed as one short line in the report's words, not the agent-facing
+// sentence with the full location.
+func TestReloadRefusalLine(t *testing.T) {
+	stale := skillstate.Problem{Kind: skillstate.SnapshotStale, Skill: "omac-gh", Fix: "omac register omac-gh"}
+	if got, want := reloadRefusalLine(stale), "omac start: omac-gh will not run: registered before v0.13.1, snapshot must be rebuilt once for the new store format; run from a host terminal: omac register omac-gh"; got != want {
+		t.Errorf("stale line = %q\nwant %q", got, want)
+	}
+	odd := skillstate.Problem{Kind: skillstate.SpawnRefused, Skill: "odd", Detail: "cannot read the host approval store: boom"}
+	if got, want := reloadRefusalLine(odd), "omac start: odd will not run: cannot read the host approval store: boom"; got != want {
+		t.Errorf("untyped line = %q\nwant %q", got, want)
+	}
+	if got := reloadRefusalLine(skillstate.Problem{Kind: skillstate.NotApproved, Skill: "x\x1b[2J", Fix: "omac register x"}); strings.Contains(got, "\x1b") {
+		t.Errorf("escape sequence leaked: %q", got)
+	}
+}
+
+// TestRenderApprovalRefusalsWithoutCommands: when no refused skill has a
+// command, the header and footer must not promise one.
+func TestRenderApprovalRefusalsWithoutCommands(t *testing.T) {
+	out := renderApproval([]skillstate.Problem{
+		{Kind: skillstate.SpawnRefused, Skill: "odd", Detail: "cannot read the host approval store: boom"},
+	})
+	if !strings.HasPrefix(out, "omac start: 1 skill(s) will not run this session:\n") {
+		t.Errorf("header must end after the count:\n%s", out)
+	}
+	for _, banned := range []string{"Run each command", "Once registered"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("output promises a command (%q) although none is printed:\n%s", banned, out)
+		}
+	}
+	if !strings.Contains(out, "The session starts without them.\n") {
+		t.Errorf("footer missing:\n%s", out)
+	}
+}
+
+// TestReloadRefusalLineWithoutClass: a kind without a class row falls
+// back to the detail instead of dereferencing a nil class.
+func TestReloadRefusalLineWithoutClass(t *testing.T) {
+	got := reloadRefusalLine(skillstate.Problem{Kind: skillstate.MissingSecret, Skill: "x", Detail: "secret TOKEN missing"})
+	if want := "omac start: x will not run: secret TOKEN missing"; got != want {
+		t.Errorf("line = %q, want %q", got, want)
 	}
 }
