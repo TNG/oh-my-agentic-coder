@@ -6,12 +6,14 @@ import (
 	"io"
 	"os"
 	"sync"
+	"syscall"
 )
 
 // fileSink is the authoritative append-only JSON Lines sink. It opens the
-// file O_APPEND|O_CREATE|O_WRONLY with mode 0600. Each record is written
-// as a single Write call (body + newline in one buffer) so concurrent
-// O_APPEND writers on the same file cannot interleave within a record.
+// file O_APPEND|O_CREATE|O_WRONLY|O_NOFOLLOW with mode 0600. Each record is
+// written as a single Write call (body + newline in one buffer) so
+// concurrent O_APPEND writers on the same file cannot interleave within a
+// record.
 type fileSink struct {
 	mu sync.Mutex
 	f  *os.File
@@ -19,13 +21,16 @@ type fileSink struct {
 }
 
 // openFileSink creates the parent dir (0700), opens the file (0600), and
-// returns the sink. A failure here is fatal for strict mode and reported
-// to the caller.
+// returns the sink. O_NOFOLLOW refuses a symlink planted at the audit
+// path: XDG_STATE_HOME can move the log into a sandbox-writable tree, and
+// without the flag a planted link there would make omac append audit
+// lines into any host file the user can write. A failure here is fatal
+// for strict mode and reported to the caller.
 func openFileSink(path string) (*fileSink, error) {
 	if err := ensureDir(path); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("audit: open %s: %w", path, err)
 	}

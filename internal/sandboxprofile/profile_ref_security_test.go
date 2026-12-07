@@ -100,7 +100,7 @@ func TestSecurityLearnedGrantsDoNotWidenOnReexpansion(t *testing.T) {
 //
 // The skill-approval trust model assumes this directory is unreachable from
 // inside the sandbox: an agent that can write to it can forge its own
-// approvals. Today nothing puts it on the list.
+// approvals.
 func TestSecurityConfigDirIsProtected(t *testing.T) {
 	for name, b := range map[string]Baseline{
 		"linux":  linuxBaseline(),
@@ -115,6 +115,32 @@ func TestSecurityConfigDirIsProtected(t *testing.T) {
 			}
 			if !found {
 				t.Errorf("%s baseline's ProtectedPaths does not include ~/.config/omac: the skill-approval store it holds is reachable and forgeable from inside the sandbox", name)
+			}
+		})
+	}
+}
+
+// TestSecurityStateDirIsProtected asserts that omac's state directory
+// (~/.local/state/omac, holding the audit trail and sandbox log) is on the
+// protected-path list every baseline enforces.
+//
+// The audit trail is the tamper-evident record of what a session did; a
+// workdir grant that covers the state directory would let the session read
+// the shared trail and truncate or delete it.
+func TestSecurityStateDirIsProtected(t *testing.T) {
+	for name, b := range map[string]Baseline{
+		"linux":  linuxBaseline(),
+		"darwin": darwinBaseline(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			found := false
+			for _, p := range b.ProtectedPaths {
+				if p == "~/.local/state/omac" || p == "$XDG_STATE_HOME/omac" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s baseline's ProtectedPaths does not include ~/.local/state/omac: the audit trail and sandbox log it holds would be writable from inside the sandbox", name)
 			}
 		})
 	}

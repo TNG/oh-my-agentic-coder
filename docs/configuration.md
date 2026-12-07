@@ -207,7 +207,7 @@ omac cannot pass on your access token, so packages that require login still fail
 
 ## Audit trail
 
-omac logs every security-relevant action to an append-only file: process launches, network decisions, secret injections. The file is outside the sandbox so the agent cannot tamper with it.
+omac logs every security-relevant action to an append-only file: process launches, network decisions, secret injections. The file is outside the agent's reach: by default it lives outside the sandbox, and omac's sandbox baseline protects omac's state directory even when `XDG_STATE_HOME` moves the log into a sandbox-writable tree.
 
 | Platform | Default path |
 |---|---|

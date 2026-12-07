@@ -68,6 +68,13 @@ func protectedCommon() []string {
 		// $XDG_CONFIG_HOME overrides it on systems that set it.
 		"~/.config/omac",
 		"$XDG_CONFIG_HOME/omac",
+		// omac state dir: holds the audit trail and sandbox log, the
+		// evidence of what a session did. Writable from inside the
+		// sandbox, a session could read the shared trail (process
+		// launches, network decisions, secret injections) and truncate
+		// or delete it. Both spellings covered like the config pair.
+		"~/.local/state/omac",
+		"$XDG_STATE_HOME/omac",
 		// credentials
 		"~/.ssh",
 		"~/.gnupg",
