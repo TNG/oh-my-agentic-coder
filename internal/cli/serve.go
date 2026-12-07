@@ -337,6 +337,13 @@ func runServe(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, "omac serve: cache:", err)
 		return ExitConfigInvalid
 	}
+	serveWorkdir := workdir
+	if serveWorkdir == "" {
+		serveWorkdir = env.Workdir
+	}
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, "serve", noSandbox || noInner, serveWorkdir, sandboxTmp); refusal != ExitOK {
+		return refusal
+	}
 	cacheScope, err := prepareServeCache(noSandbox, noInner, ephemeralCache, scope, workdir, env.Workdir, cfgPath, sandboxTmp)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve: cache:", err)
