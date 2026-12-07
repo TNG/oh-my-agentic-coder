@@ -305,6 +305,12 @@ func TestOpenCodeProjectDiscoveryDeniedLaunch(t *testing.T) {
 			args := append(append([]string{}, tc.args...), "--inner", bin, "--no-audit")
 			cmd := exec.CommandContext(ctx, omac, args...)
 			cmd.Dir = root
+			// The child inherits HOME from isolateHome, which lands its
+			// default cache root inside the darwin baseline's temp tree —
+			// a sandbox-writable location the child's cache-root gate
+			// refuses. Point the child at a root outside every writable
+			// tree; os.Environ picks the variable up for the child.
+			outsideBaselineCacheHome(t)
 			cmd.Env = append(os.Environ(), "TMPDIR=.")
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr

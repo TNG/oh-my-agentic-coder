@@ -25,6 +25,9 @@ func TestSecurityColdStartSpawnedArgvComesFromApprovedSnapshot(t *testing.T) {
 	sectest.RequireLoopbackListener(t)
 	isolateHome(t)
 	shortTmpDir(t)
+	// The cache root must clear the cache-root gate, or the launch stops
+	// before the spawn site this test exists to check.
+	outsideBaselineCacheHome(t)
 
 	workdir := t.TempDir()
 	// The hostile command in the workdir manifest writes to this marker.

@@ -264,6 +264,18 @@ Fix it in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json
 
 To find the right limit, run `omac start` in a terminal once and choose "continue". When the session ends, omac prints the value it needed. See [Security model](./security.md#filesystem) for what "start with incomplete protection" leaves readable.
 
+### omac start: the tool-cache root ... is inside the sandbox-writable ...
+
+```
+omac start: the tool-cache root /work/.cache/omac is inside the sandbox-writable /work.
+  Every session in it could write any scope's cache, so one project can plant artifacts that another project's session builds or runs.
+  Point XDG_CACHE_HOME outside the sandbox-writable directory to move the root.
+```
+
+Cause: the tool-cache root — `$XDG_CACHE_HOME/omac`, or the default `~/.cache/omac` when the variable is unset (the message says so) — resolved into a directory the sandbox gets read-write, typically the working directory. A session could then write every project's cache, not just its own scope, undoing the isolation described in [Tool cache](./advanced/cache.md).
+
+Fix: point `XDG_CACHE_HOME` at a directory outside every sandbox-writable path, such as anywhere outside your project folders, or start omac from outside the conflicting directory. `--ephemeral-cache` skips the persistent root for a session that does not need one.
+
 ### omac prints a `not scanning` notice at launch
 
 omac announces a granted folder when the `.env` scan skips it because its

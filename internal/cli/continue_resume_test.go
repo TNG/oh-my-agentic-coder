@@ -302,10 +302,14 @@ func TestLaunchCachePersistentSetupFailureHasRecoveryHint(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	workdir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, ".cache"), 0o700); err != nil {
+	// The blocked root must sit outside the sandbox's writable trees, or
+	// the cache-root gate stops the launch with a different error before
+	// the persistent setup this test exercises.
+	cacheHome := outsideBaselineCacheHome(t)
+	if err := os.MkdirAll(cacheHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, ".cache", "omac"), []byte("not a directory"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cacheHome, "omac"), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

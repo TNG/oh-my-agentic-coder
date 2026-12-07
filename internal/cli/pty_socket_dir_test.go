@@ -240,6 +240,9 @@ func launchForPTYSocketDir(t *testing.T, command string, spec ptyLaunchSpec) pty
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("OPENCODE_PTY_SOCKET_DIR", "/host/value")
+	// Clear the cache-root gate: the default root under t.TempDir sits
+	// inside the darwin baseline's temp tree on macOS.
+	outsideBaselineCacheHome(t)
 
 	argsPath := filepath.Join(t.TempDir(), "args")
 	envPath := filepath.Join(t.TempDir(), "env")

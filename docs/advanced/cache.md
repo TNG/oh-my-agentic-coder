@@ -3,7 +3,7 @@ title: Tool cache isolation
 description: How omac isolates tool caches per scope
 ---
 
-omac redirects the tool caches (npm, pip, cargo, Go, uv, and others) into a directory it controls (`$XDG_CACHE_HOME/omac/` when you set `XDG_CACHE_HOME`, else `~/.cache/omac/`), rather than letting the agent use your real `~/.cache`. This isolation is **always on**, at every scope: the agent can never read or write your host's package caches directly.
+omac redirects the tool caches (npm, pip, cargo, Go, uv, and others) into a directory it controls (`$XDG_CACHE_HOME/omac/` when you set `XDG_CACHE_HOME`, else `~/.cache/omac/`), rather than letting the agent use your real `~/.cache`. This isolation is **always on**, at every scope: the agent can never read or write your host's package caches directly. It also requires the cache *root* to stay outside every sandbox-writable directory: `omac start` and `omac serve` refuse to launch (exit code 3) when `XDG_CACHE_HOME` points into a directory the sandbox can write, such as your working directory — the sandbox would hold the whole root, not just its own scope, and one project could plant artifacts that another project's session later builds or runs.
 ## Cache scopes
 
 The scope controls how widely a single omac cache directory is shared between different projects:
