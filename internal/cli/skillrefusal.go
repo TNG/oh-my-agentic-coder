@@ -240,12 +240,12 @@ func remedy(p skillstate.Problem) string {
 // upgradeDocsURL is the published troubleshooting entry for the one-time
 // snapshot rebuild after an upgrade. The published site is cited rather than
 // a repository path because most users run an installed binary and have no
-// checkout to look in (issue #514, F3).
+// checkout to look in (issue #514).
 const upgradeDocsURL = "https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading"
 
 // spawnRefusalClass is one class of spawn-gate refusal, described once for
 // every place that shows it: the launch report's section header, the `omac
-// doctor` warning line and the live-reload line (issue #514, F8). A new
+// doctor` warning line and the live-reload line (issue #514). A new
 // refusal kind gets a row here and nothing else.
 type spawnRefusalClass struct {
 	kind skillstate.ProblemKind
@@ -373,18 +373,17 @@ func renderApprovalRefusals(w io.Writer, prefix string, problems []skillstate.Pr
 // reloadRefusalLine is the one-line form live reload prints for a refusal
 // that was not in the launch report (a skill registered or changed
 // mid-session). It uses the report's words and the copy-selecting command,
-// not the agent-facing sentence with the full location (issue #514, F7).
+// not the agent-facing sentence with the full location (issue #514).
 func reloadRefusalLine(p skillstate.Problem) string {
 	p = sanitizeProblems([]skillstate.Problem{p})[0]
-	line := "omac start: " + p.Skill + " will not run: "
-	c := spawnRefusalClassOf(p.Kind)
-	switch {
-	case p.Fix == "" || c == nil:
-		if p.Detail != "" {
-			return line + p.Detail
+	what := p.Detail
+	if what == "" {
+		if c := spawnRefusalClassOf(p.Kind); c != nil {
+			what = c.cause
 		}
-		return line + c.cause
-	default:
-		return line + c.cause + "; run from a host terminal: " + p.Fix
 	}
+	if p.Fix != "" {
+		what += "; run from a host terminal: " + p.Fix
+	}
+	return "omac start: " + p.Skill + " will not run: " + what
 }

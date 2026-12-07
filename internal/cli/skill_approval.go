@@ -87,7 +87,7 @@ type skillCopy struct {
 // The registry file is agent-writable and validates only the skill name, yet
 // the harness ends up in a command the user is told to copy. So only a harness
 // omac knows is kept, spelled by its canonical name; anything else leaves
-// Harness empty and the command falls back to the bare form (issue #514, F4).
+// Harness empty and the command falls back to the bare form (issue #514).
 func skillCopyOf(e registry.Entry, absDir, workdir string) skillCopy {
 	global := filepath.IsAbs(e.SkillDir) && (workdir == "" || !isUnderDir(workdir, absDir))
 	harness := ""
@@ -139,8 +139,8 @@ func (c skillCopy) String() string {
 
 // spawnRefusal is a spawn-gate refusal that re-registering from a host
 // terminal resolves. Error() is the agent-facing detail (broken-route Detail,
-// reload log line); Problem() is what the human-facing launch report and
-// `omac doctor` group by.
+// audit event); Problem() is what the human-facing launch report, the one-line
+// reload notice (reloadRefusalLine) and `omac doctor` group by.
 type spawnRefusal struct {
 	Kind  skillstate.ProblemKind // NotApproved, SnapshotStale or SnapshotMissing
 	Skill skillCopy
