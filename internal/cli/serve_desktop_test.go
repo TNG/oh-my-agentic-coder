@@ -521,6 +521,9 @@ func TestDesktopServeStopDoesNotHang(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("removal still running after 10s")
 	}
+	if strings.Contains(readFile(t, file), d.server.URL) {
+		t.Error("not removed after the lock was released")
+	}
 }
 
 // stop can run on the main goroutine and from a strict-audit failure at the
