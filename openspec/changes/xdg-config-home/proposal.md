@@ -39,8 +39,8 @@ from `$XDG_CONFIG_HOME/omac` when the variable is set, and from
 **2. A value that is not an absolute path stops omac.** omac exits with an
 error that shows the value and how to fix it. It does not use the value, does
 not fall back to `~/.config`, and does not expand `~`. The same holds for the
-other XDG variables omac already reads: `XDG_STATE_HOME`, `XDG_DATA_HOME`
-and, on Linux, `XDG_RUNTIME_DIR`. Only `omac version` and help texts
+other XDG variables omac reads: `XDG_STATE_HOME`, `XDG_CACHE_HOME`,
+`XDG_DATA_HOME` and, on Linux, `XDG_RUNTIME_DIR`. Only `omac version` and help texts
 (`omac --help`, `omac <command> --help`) still work.
 
 ```console
@@ -116,7 +116,7 @@ Decided by the maintainer:
   unchanged, and OpenCode uses it as-is. If omac expanded the tilde, omac and
   OpenCode would use different folders.
 - **The absolute-path check covers every XDG variable omac reads today**:
-  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`.
+  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`.
   A relative `XDG_STATE_HOME` puts the Linux audit log inside the project,
   where the agent can write to it. Where these files go for a valid value does
   not change.

@@ -83,7 +83,7 @@ func ClearAll() ([]ClearResult, error) {
 	if err != nil {
 		return results, err
 	}
-	return append(results, legacyRootResult(root)...), nil
+	return append(results, legacyRootResult()...), nil
 }
 
 // clearRoot removes every inactive scope below the current cache root.
@@ -455,11 +455,12 @@ func persistentRoot() (string, error) {
 // followed XDG_CACHE_HOME (#564): when the variable now redirects the root
 // elsewhere, no omac command manages the old tree anymore, so clear --all
 // points the user at the leftover space instead of leaving it invisible.
-// A tree that only spells the current root differently (a case-insensitive
-// volume) is the live root, not a leftover, and neither is the host root
+// LegacyCacheDir owns the whole same-directory rule — a tree that only
+// spells the current root differently (a symlink, a case-insensitive
+// volume) is the live root, not a leftover — and neither is the host root
 // seen by a nested omac: its XDG_CACHE_HOME is omac's own injection into
 // the sandbox, not a user redirect.
-func legacyRootResult(root string) []ClearResult {
+func legacyRootResult() []ClearResult {
 	if os.Getenv("OMAC_CACHE_DIR") != "" {
 		return nil
 	}
@@ -470,13 +471,6 @@ func legacyRootResult(root string) []ClearResult {
 	info, err := os.Lstat(legacy)
 	if err != nil || !info.IsDir() {
 		return nil
-	}
-	if rootInfo, err := os.Lstat(root); err == nil {
-		legacyStat, legacyOK := info.Sys().(*syscall.Stat_t)
-		rootStat, rootOK := rootInfo.Sys().(*syscall.Stat_t)
-		if legacyOK && rootOK && sameDirectory(legacyStat, rootStat) {
-			return nil
-		}
 	}
 	return []ClearResult{{
 		Path:   legacy,

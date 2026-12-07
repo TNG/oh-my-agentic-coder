@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -138,4 +139,62 @@ func TestLegacyCacheDir(t *testing.T) {
 			t.Fatalf("LegacyCacheDir() = %q, want empty when the link resolves to the home cache", got)
 		}
 	})
+
+	t.Run("case-variant spelling of the same root is not legacy", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("default macOS volumes are case-insensitive; other platforms are not")
+		}
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "OmacHome")
+		if err := os.Mkdir(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		aliased := filepath.Join(tmp, "omacHome")
+		if info, err := os.Stat(aliased); err != nil || !info.IsDir() {
+			t.Skipf("volume is case-sensitive: %s does not name %s", aliased, home)
+		}
+		t.Setenv("HOME", home)
+		// Both spellings must stat, so the dev+ino identity — not the
+		// spelling — decides: Canonical keeps the case and cannot see
+		// that both name the same root.
+		if err := os.MkdirAll(filepath.Join(aliased, ".cache", "omac"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(aliased, ".cache"))
+		if got := LegacyCacheDir(); got != "" {
+			t.Fatalf("LegacyCacheDir() = %q, want empty when the case variant names the same root", got)
+		}
+	})
+}
+
+// With the variables unset, the home-only spellings must resolve to the
+// same directories their XDG-aware twins do — `omac diagnose`'s
+// pre-redirect pointer relies on the state pair being one path.
+func TestHomeDirsMatchXDGTwinsWhenUnset(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+
+	state, err := StateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeState, err := HomeStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if homeState != state {
+		t.Errorf("HomeStateDir() = %q, want StateDir() = %q", homeState, state)
+	}
+	cache, err := CacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeCache, err := homeJoin(cacheHomeElems...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if homeCache != cache {
+		t.Errorf("home cache dir = %q, want CacheDir() = %q", homeCache, cache)
+	}
 }
