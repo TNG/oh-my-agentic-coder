@@ -618,6 +618,32 @@ func TestClearAllReportsNothingWithoutLegacyTree(t *testing.T) {
 	}
 }
 
+// A regular file at the legacy location is not a leftover tree: clear
+// --all must neither report it nor touch it.
+func TestClearAllDoesNotReportRegularFileAtLegacyLocation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	legacy := filepath.Join(home, ".cache", "omac")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("a file, not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("results = %#v, want none: a regular file is not a legacy tree", results)
+	}
+	if got, rerr := os.ReadFile(legacy); rerr != nil || string(got) != "a file, not a directory" {
+		t.Fatalf("the file at the legacy location was touched: %q, %v", got, rerr)
+	}
+}
+
 // A nested omac sees XDG_CACHE_HOME only because the outer omac injected
 // it; the host's actively managed root is not legacy there.
 func TestClearAllSkipsLegacyReportInsideOmacSandbox(t *testing.T) {

@@ -36,9 +36,16 @@ type diagSink struct {
 // warning goes to stderr before the inner harness takes over the
 // terminal, and diagnostics stay on the terminal.
 func newDiagSink(stderr io.Writer) *diagSink {
+	f, isFile := stderr.(*os.File)
+	return newDiagSinkForTTY(stderr, isFile && term.IsTerminal(int(f.Fd())))
+}
+
+// newDiagSinkForTTY is newDiagSink with the terminal decision made by the
+// caller, so tests can drive the logging paths (and their fallback
+// warnings) without a real controlling terminal.
+func newDiagSinkForTTY(stderr io.Writer, isTTY bool) *diagSink {
 	d := &diagSink{w: stderr, stderr: stderr}
-	f, isTTY := stderr.(*os.File)
-	if !isTTY || !term.IsTerminal(int(f.Fd())) {
+	if !isTTY {
 		return d
 	}
 	path, err := defaultDiagLogPath()
