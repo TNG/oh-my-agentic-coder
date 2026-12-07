@@ -237,10 +237,11 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 - **THEN** the second run appends to the existing log file rather than replacing it
 - **AND** events from the two runs carry different `run_id` values
 
-#### Scenario: Default location is outside sandbox writable grants
+#### Scenario: Default location stays out of the confined child's reach
 
 - **WHEN** the default persistent path is used
-- **THEN** the audit directory is not among the sandbox's writable grants, so the confined child cannot modify the host audit trail
+- **THEN** the audit directory is not among the sandbox's writable grants
+- **AND** the baseline's protected paths cover it, so even a broader grant over its parent tree (for example over `~` or `~/Library` on macOS) cannot read or truncate the trail
 
 #### Scenario: Directory and file permissions
 

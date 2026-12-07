@@ -3,6 +3,7 @@ package sandboxprofile
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -120,27 +121,29 @@ func TestSecurityConfigDirIsProtected(t *testing.T) {
 	}
 }
 
-// TestSecurityStateDirIsProtected asserts that omac's state directory
-// (~/.local/state/omac, holding the audit trail and sandbox log) is on the
-// protected-path list every baseline enforces.
+// TestSecurityStateDirIsProtected asserts that every baseline protects the
+// directories omac's session records live in: the state directory
+// (~/.local/state/omac, holding the sandbox log everywhere and the audit
+// trail wherever that spelling is its default) in both spellings, and on
+// macOS also the audit trail's platform default ~/Library/Logs/omac.
 //
 // The audit trail is the tamper-evident record of what a session did; a
-// workdir grant that covers the state directory would let the session read
-// the shared trail and truncate or delete it.
+// grant covering its directory would let the session read the shared
+// trail and truncate or delete it.
 func TestSecurityStateDirIsProtected(t *testing.T) {
 	for name, b := range map[string]Baseline{
 		"linux":  linuxBaseline(),
 		"darwin": darwinBaseline(),
 	} {
 		t.Run(name, func(t *testing.T) {
-			found := false
-			for _, p := range b.ProtectedPaths {
-				if p == "~/.local/state/omac" || p == "$XDG_STATE_HOME/omac" {
-					found = true
-				}
+			want := []string{"~/.local/state/omac", "$XDG_STATE_HOME/omac"}
+			if name == "darwin" {
+				want = append(want, "~/Library/Logs/omac")
 			}
-			if !found {
-				t.Errorf("%s baseline's ProtectedPaths does not include ~/.local/state/omac: the audit trail and sandbox log it holds would be writable from inside the sandbox", name)
+			for _, w := range want {
+				if !slices.Contains(b.ProtectedPaths, w) {
+					t.Errorf("%s baseline's ProtectedPaths lacks %s: the audit trail and sandbox log omac keeps there would be readable, truncatable and deletable from inside the sandbox", name, w)
+				}
 			}
 		})
 	}

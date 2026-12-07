@@ -68,11 +68,15 @@ func protectedCommon() []string {
 		// $XDG_CONFIG_HOME overrides it on systems that set it.
 		"~/.config/omac",
 		"$XDG_CONFIG_HOME/omac",
-		// omac state dir: holds the audit trail and sandbox log, the
-		// evidence of what a session did. Writable from inside the
+		// omac state dir: holds the sandbox log everywhere and the
+		// audit trail wherever this spelling is its default (the
+		// XDG_STATE_HOME redirect, and the non-macOS default) — the
+		// evidence of what a session did. Reachable from inside the
 		// sandbox, a session could read the shared trail (process
 		// launches, network decisions, secret injections) and truncate
-		// or delete it. Both spellings covered like the config pair.
+		// or delete it. Both spellings covered like the config pair;
+		// macOS without the redirect defaults the trail to
+		// ~/Library/Logs/omac, protected in the darwin list below.
 		"~/.local/state/omac",
 		"$XDG_STATE_HOME/omac",
 		// credentials
@@ -185,6 +189,12 @@ func darwinBaseline() Baseline {
 			// container sockets: root-equivalent host access if reachable
 			"/var/run/docker.sock",
 			SharedOpenCodePTYDir(),
+			// omac's darwin audit dir: without an XDG_STATE_HOME
+			// redirect the audit trail defaults to
+			// ~/Library/Logs/omac/audit while the sandbox log stays
+			// in the state dir. A grant covering ~/Library must not
+			// reach the record of what a session did.
+			"~/Library/Logs/omac",
 			// keychains / password stores
 			"~/Library/Keychains",
 			"/Library/Keychains",

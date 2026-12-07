@@ -207,7 +207,7 @@ omac cannot pass on your access token, so packages that require login still fail
 
 ## Audit trail
 
-omac logs every security-relevant action to an append-only file: process launches, network decisions, secret injections. The file is outside the agent's reach: by default it lives outside the sandbox, and omac's sandbox baseline protects omac's state directory even when `XDG_STATE_HOME` moves the log into a sandbox-writable tree.
+omac logs every security-relevant action to an append-only file: process launches, network decisions, secret injections. The file is outside the agent's reach: by default it lives outside the sandbox, and omac's sandbox baseline keeps it protected even under a grant that would cover it — the state directory, which holds the sandbox log on every platform and the trail itself when `XDG_STATE_HOME` moves it into a sandbox-writable tree, and on macOS the trail's default location `~/Library/Logs/omac`.
 
 | Platform | Default path |
 |---|---|
