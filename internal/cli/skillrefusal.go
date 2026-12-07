@@ -337,10 +337,18 @@ func renderApprovalRefusals(w io.Writer, prefix string, problems []skillstate.Pr
 	problems = sanitizeProblems(problems)
 	s := stylerFor(w)
 	skills := map[string]bool{}
+	hasCommand := false
 	for _, p := range problems {
 		skills[p.Skill] = true
+		hasCommand = hasCommand || p.Fix != ""
 	}
-	fmt.Fprintf(w, "%s: %d skill(s) will not run this session. Run each command from a host terminal, outside the sandbox:\n", prefix, len(skills))
+	// The could-not-be-checked class carries no command, so when it is all
+	// there is, the header and footer must not promise one.
+	header := fmt.Sprintf("%s: %d skill(s) will not run this session", prefix, len(skills))
+	if hasCommand {
+		header += ". Run each command from a host terminal, outside the sandbox"
+	}
+	fmt.Fprintln(w, header+":")
 
 	for _, c := range spawnRefusalClasses {
 		if c.label != "" {
@@ -353,7 +361,11 @@ func renderApprovalRefusals(w io.Writer, prefix string, problems []skillstate.Pr
 	// `omac register` asks the running session to reload (notifyReload), so
 	// the fixed skill comes up without a restart; say so, or the user will
 	// restart for nothing.
-	fmt.Fprintln(w, "\n  The session starts without them; the agent sees them listed as unavailable. Once registered, the running session picks them up.")
+	footer := "\n  The session starts without them; the agent sees them listed as unavailable."
+	if hasCommand {
+		footer += " Once registered, the running session picks them up."
+	}
+	fmt.Fprintln(w, footer)
 }
 
 // reloadRefusalLine is the one-line form live reload prints for a refusal
