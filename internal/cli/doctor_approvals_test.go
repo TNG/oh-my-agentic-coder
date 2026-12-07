@@ -58,7 +58,7 @@ func TestDoctorReportsSpawnGateRefusals(t *testing.T) {
 	for _, want := range []string{
 		"[warn] skill snapshots: 1 skill(s) — registered before " + skilltrust.SnapshotPolicySince + ", snapshot must be rebuilt once for the new store format. Run each command from a host terminal (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):",
 		"  [warn] stale                omac register stale --harness opencode",
-		"[warn] skill registrations: 1 skill(s) — current version not approved from a host terminal (new skill, or changed since it was registered). Run each command from a host terminal:",
+		"[warn] skill registrations: 1 skill(s) — current version not approved (new skill, or changed since it was registered). Run each command from a host terminal:",
 		"  [warn] fresh                omac register fresh --harness opencode",
 	} {
 		if !strings.Contains(out, want) {

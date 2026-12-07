@@ -297,7 +297,7 @@ func TestRenderApprovalRefusalsGroupsByClass(t *testing.T) {
 		"\n  Registered before v0.13.1, snapshot must be rebuilt once for the new store format (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):\n" +
 			"    omac-gh — rebuild with: omac register omac-gh\n" +
 			"    skill-marketplace — rebuild with: omac register skill-marketplace --harness opencode --global\n",
-		"\n  Current version not approved from a host terminal (new skill, or changed since it was registered):\n" +
+		"\n  Current version not approved (new skill, or changed since it was registered):\n" +
 			"    self-audit — re-register with: omac register self-audit --harness opencode\n",
 		"\n  Snapshot missing from the host store:\n" +
 			"    gone — rebuild with: omac register gone\n",
@@ -310,8 +310,8 @@ func TestRenderApprovalRefusalsGroupsByClass(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", w, out)
 		}
 	}
-	if strings.Count(out, "host terminal") != 2 {
-		t.Errorf("the remedy sentence must appear once in the header and once in a section header, not per skill:\n%s", out)
+	if strings.Count(out, "host terminal") != 1 {
+		t.Errorf("the remedy sentence must appear once in the header, not per section or per skill:\n%s", out)
 	}
 	if strings.Contains(out, "refusing to start") {
 		t.Errorf("the launch continues; the report must not claim a refusal to start:\n%s", out)
