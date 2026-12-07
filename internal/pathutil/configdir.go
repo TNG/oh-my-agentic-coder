@@ -1,7 +1,6 @@
 package pathutil
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,12 +62,9 @@ func LegacyConfigDir() string {
 }
 
 func homeConfigDir() (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := homeDir()
 	if err != nil {
 		return "", err
-	}
-	if home == "" {
-		return "", errors.New("home directory is empty")
 	}
 	return filepath.Join(home, ".config", "omac"), nil
 }
@@ -95,7 +91,7 @@ func SandboxProfileHint(fileName string) string {
 		return fileName + " in omac's " + SandboxProfilesDirName + " folder"
 	}
 	path := filepath.Join(dir, fileName)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home, err := homeDir(); err == nil {
 		if rel, err := filepath.Rel(home, path); err == nil && filepath.IsLocal(rel) {
 			return filepath.Join("~", rel)
 		}

@@ -31,6 +31,17 @@ func xdgOrHomeDir(name string, homeElem ...string) (string, error) {
 	if xdg := os.Getenv(name); xdg != "" {
 		return filepath.Join(xdg, "omac"), nil
 	}
+	home, err := homeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(append([]string{home}, homeElem...)...), nil
+}
+
+// homeDir returns $HOME, failing when the OS cannot resolve it or it is
+// empty: paths below the home directory must not silently fall back to
+// the directory omac happens to be started from.
+func homeDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -38,5 +49,5 @@ func xdgOrHomeDir(name string, homeElem ...string) (string, error) {
 	if home == "" {
 		return "", errors.New("home directory is empty")
 	}
-	return filepath.Join(append([]string{home}, homeElem...)...), nil
+	return home, nil
 }
