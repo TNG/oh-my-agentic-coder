@@ -5,6 +5,7 @@ package cli
 // after launch does not print every refusal a second time.
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"os/exec"
@@ -53,6 +54,39 @@ func TestGateApprovedSkillsSplitsAndReports(t *testing.T) {
 	}
 	if _, seeded := gate.warned["ok"]; seeded {
 		t.Error("an approved skill must not be seeded as warned")
+	}
+}
+
+// TestNewStartReloaderStartsFromTheLaunchGate: the reloader that runLaunch
+// hands to the control plane starts from the launch's result, so the first
+// reload neither repeats a refusal the launch report printed nor treats an
+// approved skill as new.
+func TestNewStartReloaderStartsFromTheLaunchGate(t *testing.T) {
+	isolateHome(t)
+	workdir := stageWorkdir(t, "ok", "no")
+	armed := func(name string) skillstate.Armed {
+		e := registry.Entry{Name: name, Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", name)}
+		return skillstate.Armed{Entry: e, AbsDir: filepath.Join(workdir, e.SkillDir), Mount: name}
+	}
+	okDir := filepath.Join(workdir, ".opencode", "skills", "ok")
+	if err := skilltrust.Approve("ok", bundleHashOf(t, okDir), okDir); err != nil {
+		t.Fatal(err)
+	}
+	gate := gateApprovedSkills([]skillstate.Armed{armed("ok"), armed("no")}, workdir)
+	if len(gate.approved) != 1 || len(gate.refused) != 1 {
+		t.Fatalf("gate = %+v, want one approved and one refused skill", gate)
+	}
+
+	r := newStartReloader(&Env{Workdir: workdir}, nil, nil, nil, context.Background(), "", "", 0, false, false, gate)
+
+	if r.warnOnce("no", gate.refused[0].Detail) {
+		t.Error("the first reload would repeat the refusal the launch report printed")
+	}
+	if !r.isMounted("ok") {
+		t.Error("the approved skill does not count as mounted, so the first reload would mount it again")
+	}
+	if r.isMounted("no") {
+		t.Error("a refused skill must not count as mounted")
 	}
 }
 

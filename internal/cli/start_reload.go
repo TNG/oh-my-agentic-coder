@@ -156,6 +156,24 @@ func startControlPlane(r *startReloader) (controlURL string, closeFn func(), ok 
 
 // markMounted records a skill (name -> facade mount) as mounted, clearing any
 // not-ready state it had from an earlier reload (it has just been promoted).
+// newStartReloader builds the reloader runLaunch hands to the control plane.
+// It starts from the launch's spawn gate: approved skills already count as
+// mounted, and a refusal the launch report printed is repeated on a reload
+// only when its reason changes.
+func newStartReloader(env *Env, f *facade.Facade, sup *supervisor.Supervisor, auditor audit.Auditor, ctx context.Context, rtDir, socket string, tcpPort int, verbose, skipSecretPattern bool, gate spawnGate) *startReloader {
+	r := &startReloader{
+		env: env, facade: f, sup: sup, auditor: auditor, ctx: ctx,
+		rtDir: rtDir, socket: socket, tcpPort: tcpPort, verbose: verbose,
+		skipSecretPattern: skipSecretPattern,
+		mounted:           map[string]string{},
+		warned:            gate.warned,
+	}
+	for _, a := range gate.approved {
+		r.markMounted(a.Entry.Name, a.Mount)
+	}
+	return r
+}
+
 func (r *startReloader) markMounted(name, mount string) {
 	r.mu.Lock()
 	if r.mounted == nil {

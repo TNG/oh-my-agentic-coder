@@ -739,18 +739,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// Live-reload control plane: lets `omac register` from an outside
 	// terminal mount a new skill onto this running session without a
 	// restart (mirrors serve). Non-fatal if it can't bind.
-	reloader := &startReloader{
-		env: env, facade: f, sup: sup, auditor: auditor, ctx: ctx,
-		rtDir: rtDir, socket: socketPath, tcpPort: tcpPort, verbose: verbose,
-		skipSecretPattern: skipSecretPattern,
-		mounted:           map[string]string{},
-		// Seed with what the launch report already covered, so the first
-		// reload after launch repeats a refusal only when its reason changed.
-		warned: gate.warned,
-	}
-	for _, a := range approved {
-		reloader.markMounted(a.Entry.Name, a.Mount)
-	}
+	reloader := newStartReloader(env, f, sup, auditor, ctx, rtDir, socketPath, tcpPort, verbose, skipSecretPattern, gate)
 	controlURL, closeControl, controlOK := startControlPlane(reloader)
 	defer closeControl()
 	if controlOK && verbose {
