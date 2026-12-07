@@ -314,9 +314,11 @@ func (c spawnRefusalClass) header() string {
 
 // doctorHeader is the `omac doctor` warning line for n skills of this class.
 func (c spawnRefusalClass) doctorHeader(n int) string {
-	h := fmt.Sprintf("[warn] %s: %d skill(s) %s", c.doctorTag, n, c.cause)
+	// The cause is a noun phrase (it doubles as the launch report's heading),
+	// so it is set off from the count rather than read as its predicate.
+	h := fmt.Sprintf("[warn] %s: %d skill(s) — %s", c.doctorTag, n, c.cause)
 	if c.label != "" {
-		h += "; run each command from a host terminal"
+		h += ". Run each command from a host terminal"
 	}
 	if c.docs != "" {
 		h += " (" + c.docs + ")"

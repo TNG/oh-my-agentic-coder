@@ -56,9 +56,9 @@ func TestDoctorReportsSpawnGateRefusals(t *testing.T) {
 		t.Errorf("doctor exit = %d, want ExitOK (refusals are warnings)", code)
 	}
 	for _, want := range []string{
-		"[warn] skill snapshots: 1 skill(s) registered before " + skilltrust.SnapshotPolicySince + ", snapshot must be rebuilt once for the new store format; run each command from a host terminal (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):",
+		"[warn] skill snapshots: 1 skill(s) — registered before " + skilltrust.SnapshotPolicySince + ", snapshot must be rebuilt once for the new store format. Run each command from a host terminal (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):",
 		"  [warn] stale                omac register stale --harness opencode",
-		"[warn] skill registrations: 1 skill(s) current version not approved from a host terminal (new skill, or changed since it was registered); run each command from a host terminal:",
+		"[warn] skill registrations: 1 skill(s) — current version not approved from a host terminal (new skill, or changed since it was registered). Run each command from a host terminal:",
 		"  [warn] fresh                omac register fresh --harness opencode",
 	} {
 		if !strings.Contains(out, want) {
@@ -134,9 +134,9 @@ func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 	drain()
 	out := outBuf.String()
 	for _, want := range []string{
-		"[warn] skill snapshots: 1 skill(s) snapshot missing from the host store; run each command from a host terminal:",
+		"[warn] skill snapshots: 1 skill(s) — snapshot missing from the host store. Run each command from a host terminal:",
 		"  [warn] gone                 omac register gone --harness opencode",
-		"[warn] skill approvals: 1 skill(s) could not be checked (fix the cause, then relaunch):",
+		"[warn] skill approvals: 1 skill(s) — could not be checked (fix the cause, then relaunch):",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor output missing %q:\n%s", want, out)
