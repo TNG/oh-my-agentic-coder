@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"syscall"
 )
 
 // maxLineBytes bounds a single audit line so a corrupt file cannot make
@@ -14,15 +15,26 @@ import (
 // is far above any legitimate line.
 const maxLineBytes = 4 << 20
 
-// ReadFile decodes the audit trail at path into events. A non-existent
-// file is reported via the returned error (os.IsNotExist detectable), so
+// ReadFile decodes the audit trail at path into events. The open refuses
+// a symlink or a FIFO planted at the path: without O_NOFOLLOW a link
+// would steer the read at any host file, and without O_NONBLOCK a FIFO
+// would block the open until a writer appears, hanging `omac diagnose`
+// instead of letting it explain the state it found. A non-existent file
+// is reported via the returned error (os.IsNotExist detectable), so
 // callers can distinguish "no trail yet" from a decode problem.
 func ReadFile(path string) ([]Event, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file, refusing to read it", path)
+	}
 	return ReadLog(f)
 }
 
