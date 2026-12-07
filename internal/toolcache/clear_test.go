@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -494,6 +495,9 @@ func TestClearAllReportsLegacyRoot(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	// An omac sandbox injects OMAC_CACHE_DIR, which silences the legacy
+	// report; this test pins the report, so it opts out.
+	t.Setenv("OMAC_CACHE_DIR", "")
 	legacy := filepath.Join(home, ".cache", "omac")
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
@@ -530,6 +534,102 @@ func TestClearAllDoesNotReportDefaultRootAsLegacy(t *testing.T) {
 	}
 	if len(results) != 1 || resultStatus(results, scope.Dir) != ClearRemoved {
 		t.Fatalf("results = %#v, want one removed entry for %q", results, scope.Dir)
+	}
+}
+
+// A cache root reached through a symlink is the same directory, not a
+// leftover: clear --all must not call the directory it just cleared legacy.
+func TestClearAllDoesNotReportSymlinkedRootAsLegacy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Symlink(filepath.Join(home, ".cache"), filepath.Join(home, "cache-link")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache-link"))
+	scope, err := PreparePersistent(DomainWorkdir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || resultStatus(results, scope.Dir) != ClearRemoved {
+		t.Fatalf("results = %#v, want one removed entry for %q and no legacy entry", results, scope.Dir)
+	}
+}
+
+// On a case-insensitive volume the same directory can be spelled with
+// different case; Canonical keeps the spelling, so only the dev+ino
+// comparison recognizes that root as live and not a leftover.
+func TestClearAllDoesNotReportCaseVariantRootAsLegacy(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("default macOS volumes are case-insensitive; other platforms are not")
+	}
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "OmacHome")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	aliased := filepath.Join(tmp, "omacHome")
+	if info, err := os.Stat(aliased); err != nil || !info.IsDir() {
+		t.Skipf("volume is case-sensitive: %s does not name %s", aliased, home)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(aliased, ".cache"))
+	scope, err := PreparePersistent(DomainWorkdir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || resultStatus(results, scope.Dir) != ClearRemoved {
+		t.Fatalf("results = %#v, want one removed entry for %q and no legacy entry", results, scope.Dir)
+	}
+}
+
+// With XDG_CACHE_HOME redirecting and nothing left at the old default,
+// clear --all has nothing to report at all.
+func TestClearAllReportsNothingWithoutLegacyTree(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("results = %#v, want none", results)
+	}
+}
+
+// A nested omac sees XDG_CACHE_HOME only because the outer omac injected
+// it; the host's actively managed root is not legacy there.
+func TestClearAllSkipsLegacyReportInsideOmacSandbox(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("OMAC_CACHE_DIR", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(home, ".cache", "omac"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 0 {
+		t.Fatalf("results = %#v, want none inside a nested omac", results)
 	}
 }
 

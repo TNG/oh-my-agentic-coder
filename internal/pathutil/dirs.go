@@ -20,6 +20,30 @@ func CacheDir() (string, error) {
 	return xdgOrHomeDir("XDG_CACHE_HOME", ".cache", "omac")
 }
 
+// LegacyCacheDir returns $HOME/.cache/omac when XDG_CACHE_HOME redirects
+// CacheDir elsewhere, and "" when both spellings name the same directory
+// (directly or via symlink) or cannot be resolved. A tree there is
+// leftover space from before the redirect.
+func LegacyCacheDir() string {
+	current, err := CacheDir()
+	if err != nil {
+		return ""
+	}
+	legacy, err := homeCacheDir()
+	if err != nil || Canonical(legacy) == Canonical(current) {
+		return ""
+	}
+	return legacy
+}
+
+func homeCacheDir() (string, error) {
+	home, err := homeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".cache", "omac"), nil
+}
+
 // xdgOrHomeDir joins "omac" onto $name when it is set to an absolute path,
 // else joins homeElem onto $HOME. A relative value fails with a
 // *RelativeXDGPathError instead of resolving against the folder omac

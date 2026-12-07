@@ -2,6 +2,7 @@ package pathutil
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -99,4 +100,42 @@ func TestStateAndCacheDirFailWithoutHomeAndVariable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// LegacyCacheDir distinguishes a real pre-redirect leftover from the
+// current root spelled differently: only a redirect to another location
+// makes the home default legacy.
+func TestLegacyCacheDir(t *testing.T) {
+	t.Run("default root is not legacy", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CACHE_HOME", "")
+		if got := LegacyCacheDir(); got != "" {
+			t.Fatalf("LegacyCacheDir() = %q, want empty when both spellings name the default root", got)
+		}
+	})
+
+	t.Run("home cache dir when the variable redirects elsewhere", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
+		if want := filepath.Join(home, ".cache", "omac"); LegacyCacheDir() != want {
+			t.Fatalf("LegacyCacheDir() = %q, want %q", LegacyCacheDir(), want)
+		}
+	})
+
+	t.Run("symlinked spelling of the same root is not legacy", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		if err := os.MkdirAll(filepath.Join(home, ".cache"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(home, ".cache"), filepath.Join(home, "cache-link")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache-link"))
+		if got := LegacyCacheDir(); got != "" {
+			t.Fatalf("LegacyCacheDir() = %q, want empty when the link resolves to the home cache", got)
+		}
+	})
 }
