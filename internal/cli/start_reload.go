@@ -154,8 +154,6 @@ func startControlPlane(r *startReloader) (controlURL string, closeFn func(), ok 
 	}, true
 }
 
-// markMounted records a skill (name -> facade mount) as mounted, clearing any
-// not-ready state it had from an earlier reload (it has just been promoted).
 // newStartReloader builds the reloader runLaunch hands to the control plane.
 // It starts from the launch's spawn gate: approved skills already count as
 // mounted, and a refusal the launch report printed is repeated on a reload
@@ -174,6 +172,8 @@ func newStartReloader(env *Env, f *facade.Facade, sup *supervisor.Supervisor, au
 	return r
 }
 
+// markMounted records a skill (name -> facade mount) as mounted, clearing any
+// not-ready state it had from an earlier reload (it has just been promoted).
 func (r *startReloader) markMounted(name, mount string) {
 	r.mu.Lock()
 	if r.mounted == nil {
