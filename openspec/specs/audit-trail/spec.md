@@ -240,8 +240,7 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 #### Scenario: Default location stays out of the confined child's reach
 
 - **WHEN** the default persistent path is used
-- **THEN** the audit directory is not among the sandbox's writable grants
-- **AND** the baseline's protected paths cover it, so even a broader grant over its parent tree (for example over `~` or `~/Library` on macOS) cannot read or truncate the trail
+- **THEN** the baseline's protected paths cover the audit directory, so no grant — including a broader grant over its parent tree (over `~`, `~/Library` on macOS, or a workdir containing `XDG_STATE_HOME`) — lets the confined child read the shared trail or truncate its own
 
 #### Scenario: Directory and file permissions
 
