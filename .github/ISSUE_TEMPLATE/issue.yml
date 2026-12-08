@@ -14,41 +14,59 @@ body:
   - type: markdown
     attributes:
       value: |
-        Keep this issue **concise**. See
-        [`COLLABORATION.md`](../COLLABORATION.md) for the full spec.
+        Keep this issue **concise**. Describe the problem you face; leave the
+        discovery and implementation details to the assignee. See
+        [`COLLABORATION.md`](../../COLLABORATION.md) for the full spec.
         Assign yourself before starting work.
   - type: textarea
-    id: context
+    id: summary
     attributes:
-      label: Context / Summary
-      description: Why this issue exists; origin (prior PR/issue refs).
+      label: Summary
+      description: "TL/DR of the request. One or two sentences: what is broken or missing, and for whom."
     validations:
       required: true
   - type: textarea
-    id: problem
+    id: reproduction
     attributes:
-      label: Problem / What
-      description: The gap, with `file:line` references and evidence.
+      label: Reproduction
+      description: |
+        How the issue can be reproduced. Include:
+        - What steps need to be performed to trigger the relevant scenario
+        - For bugs: What happens when the broken behavior is observed
+        - For new features: How the user expects the new behavior to work
+        - Key outputs and logs, if applicable
     validations:
       required: true
   - type: textarea
-    id: ask
+    id: expected-behavior
     attributes:
-      label: Suggested fix / Ask
-      description: Proposed direction; checklist of sub-items (`- [ ]`).
+      label: Expected behavior
+      description: The outcome a reasonable user should get, stated as an outcome, not a fix.
     validations:
       required: true
   - type: textarea
-    id: non_goals
+    id: impact
     attributes:
-      label: Non-goals
-      description: Explicitly out of scope — prevents scope creep.
+      label: Impact
+      description: What is blocked by not having this feature available.
     validations:
-      required: false
+      required: true
   - type: textarea
     id: evidence
     attributes:
-      label: Evidence / Environment
-      description: Repro commands, CI links, logs (when relevant).
+      label: Evidence
+      description: omac & harness version, OS, logs, `omac doctor` output.
+    validations:
+      required: true
+  - type: textarea
+    id: suggested-fix
+    attributes:
+      label: Suggested fix (optional)
+      description: |
+        If any research was already done, include a suggestion for how to address
+        the issue. Only do this if you reviewed it and thought it through
+        yourself: if a suggested fix was created by a coding agent and you did
+        not read and understand it, we prefer just the issue description
+        without any suggestion.
     validations:
       required: false
