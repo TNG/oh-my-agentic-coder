@@ -5,25 +5,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
-)
 
-// withinDeadline runs call and fails the test if it does not return within
-// the deadline; the FIFO test exists because the unguarded open blocks
-// forever, so a regressed guard must fail promptly instead of hanging the
-// suite.
-func withinDeadline(t *testing.T, name string, call func() error) error {
-	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- call() }()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatalf("%s still blocked after 5s: the nonblocking/FIFO guard is gone", name)
-		return nil
-	}
-}
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
+)
 
 // TestSecurityDiagnosticsLogRefusesPlantedSymlink asserts that the sandbox
 // log's open does not follow a symlink planted at its path, which would
@@ -63,7 +47,7 @@ func TestSecurityDiagnosticsLogRefusesPlantedFIFO(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := withinDeadline(t, "openDiagFile", func() error {
+	err := sectest.WithinDeadline(t, "openDiagFile", func() error {
 		f, err := openDiagFile(path)
 		if err == nil {
 			f.Close()
@@ -72,5 +56,40 @@ func TestSecurityDiagnosticsLogRefusesPlantedFIFO(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("openDiagFile accepted a FIFO as the sandbox log")
+	}
+}
+
+// TestSecurityDiagnosticsLogRefusesFIFOWithReaderHeldOpen is the decisive
+// FIFO case: with a read end held open the write-side open itself
+// succeeds, so only the regular-file refusal keeps the log's record
+// stream out of the attacker's pipe.
+func TestSecurityDiagnosticsLogRefusesFIFOWithReaderHeldOpen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sandbox.log")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	err = sectest.WithinDeadline(t, "openDiagFile", func() error {
+		f, err := openDiagFile(path)
+		if err == nil {
+			f.Close()
+		}
+		return err
+	})
+	if err == nil {
+		t.Fatal("openDiagFile accepted a FIFO with a reader as the sandbox log")
+	}
+	// The refusal must fire before any write, so nothing reaches the
+	// pipe. FIFOs support no read deadlines, but the read end is
+	// O_NONBLOCK, so this returns immediately instead of hanging.
+	var buf [1]byte
+	if n, _ := reader.Read(buf[:]); n > 0 {
+		t.Errorf("%d byte(s) reached the FIFO although the open was refused", n)
 	}
 }

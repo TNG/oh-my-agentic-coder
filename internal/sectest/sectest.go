@@ -5,6 +5,7 @@ package sectest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
@@ -23,4 +24,21 @@ func RequireLoopbackListener(tb testing.TB) {
 func RequireUnixSocket(tb testing.TB) {
 	tb.Helper()
 	testenv.RequireUnixSocketStrict(tb)
+}
+
+// WithinDeadline runs call and fails the test if it does not return within
+// the deadline. The FIFO guard tests exist because the unguarded open
+// blocks forever, so a regressed guard must fail the test promptly
+// instead of hanging the whole suite until its timeout.
+func WithinDeadline(tb testing.TB, name string, call func() error) error {
+	tb.Helper()
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		tb.Fatalf("%s still blocked after 5s: the nonblocking/FIFO guard is gone", name)
+		return nil
+	}
 }

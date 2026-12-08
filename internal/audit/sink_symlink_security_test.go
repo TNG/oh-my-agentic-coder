@@ -5,25 +5,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
-)
 
-// withinDeadline runs call and fails the test if it does not return within
-// the deadline. The FIFO tests exist because the unguarded open blocks
-// forever, so a regressed guard must fail the test promptly instead of
-// hanging the whole suite until its timeout.
-func withinDeadline(t *testing.T, name string, call func() error) error {
-	t.Helper()
-	done := make(chan error, 1)
-	go func() { done <- call() }()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatalf("%s still blocked after 5s: the nonblocking/FIFO guard is gone", name)
-		return nil
-	}
-}
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
+)
 
 // TestSecurityAuditSinkRefusesPlantedSymlink asserts that the sink's open
 // does not follow a symlink at the audit path. XDG_STATE_HOME can move the
@@ -63,7 +47,7 @@ func TestSecurityAuditSinkRefusesPlantedFIFO(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := withinDeadline(t, "openFileSink", func() error {
+	err := sectest.WithinDeadline(t, "openFileSink", func() error {
 		sink, err := openFileSink(path)
 		if err == nil {
 			sink.close()
@@ -72,6 +56,41 @@ func TestSecurityAuditSinkRefusesPlantedFIFO(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("openFileSink accepted a FIFO as the audit log")
+	}
+}
+
+// TestSecurityAuditSinkRefusesFIFOWithReaderHeldOpen is the decisive FIFO
+// case: with a read end held open the write-side open itself succeeds, so
+// only the regular-file refusal keeps the audit trail from being diverted
+// into the attacker's pipe.
+func TestSecurityAuditSinkRefusesFIFOWithReaderHeldOpen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	err = sectest.WithinDeadline(t, "openFileSink", func() error {
+		sink, err := openFileSink(path)
+		if err == nil {
+			sink.close()
+		}
+		return err
+	})
+	if err == nil {
+		t.Fatal("openFileSink accepted a FIFO with a reader as the audit log")
+	}
+	// The refusal must fire before any write, so nothing reaches the
+	// pipe. FIFOs support no read deadlines, but the read end is
+	// O_NONBLOCK, so this returns immediately instead of hanging.
+	var buf [1]byte
+	if n, _ := reader.Read(buf[:]); n > 0 {
+		t.Errorf("%d byte(s) reached the FIFO although the open was refused", n)
 	}
 }
 
@@ -102,7 +121,7 @@ func TestSecurityAuditReadRefusesPlantedFIFO(t *testing.T) {
 	if err := syscall.Mkfifo(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := withinDeadline(t, "ReadFile", func() error {
+	err := sectest.WithinDeadline(t, "ReadFile", func() error {
 		_, err := ReadFile(path)
 		return err
 	})

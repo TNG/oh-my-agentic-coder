@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/safeio"
 	"golang.org/x/term"
 )
 
@@ -93,27 +93,14 @@ func warnLogFallback(stderr io.Writer, format string, args ...any) {
 // openDiagFile creates the diagnostics log's parent dir and opens the file
 // itself, isolated from newDiagSink's terminal-detection gate so a test can
 // exercise the file modes directly without needing a real controlling
-// terminal. O_NONBLOCK plus the regular-file check refuse a FIFO planted
+// terminal. safeio.OpenRegularFile refuses a symlink and a FIFO planted
 // at the path — the write-side open would otherwise block until a reader
 // appears, silently hanging every later launch.
 func openDiagFile(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	info, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		f.Close()
-		return nil, fmt.Errorf("%s is not a regular file, refusing to write it", path)
-	}
-	return f, nil
+	return safeio.OpenRegularFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
 // DiagLogPath returns the path of the sandbox runtime diagnostics log
