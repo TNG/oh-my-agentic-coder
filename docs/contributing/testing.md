@@ -46,7 +46,7 @@ Terminal resize on Linux is covered at two levels, because bwrap detaches the sa
 
 A test that needs a compiled binary, such as `omac` or a fake sidecar, builds it with `testbuild.Omac(t)` or `testbuild.Binary(t, …)` from `internal/testbuild`, so the build also works in a checkout that `git` refuses. A guard test flags direct `os/exec` calls with literal `go build` or `go install` arguments.
 
-Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output.
+Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output. Security tests deliberately do not skip: a `TestSecurity*` test that cannot reach loopback fails, so a missing capability never reads as the property holding. In a sandbox that denies loopback, skip that suite explicitly with `go test -skip 'TestSecurity' ./...` and let CI run it.
 
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
 

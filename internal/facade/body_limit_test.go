@@ -14,7 +14,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 func TestLimitedBody(t *testing.T) {
@@ -104,7 +104,7 @@ func bodyOfSize(n int64) []byte { return bytes.Repeat([]byte("x"), int(n)) }
 // byte more is refused with 413, whether it announces its length or is chunked,
 // on the plain path and on the WebSocket upgrade path.
 func TestFacadeBodyLimitIsInclusive(t *testing.T) {
-	sectest.RequireLoopbackListener(t)
+	testenv.RequireLoopback(t)
 	const limit = 4096
 
 	t.Run("plain", func(t *testing.T) {

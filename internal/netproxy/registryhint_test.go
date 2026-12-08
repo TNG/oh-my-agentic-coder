@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // closedPort returns an address nothing listens on, so a dial to it is
@@ -57,6 +59,7 @@ func TestServer502BodyWrapWidth(t *testing.T) {
 // lines, and it prepends timestamp/level/category columns to each. The hint is
 // wrapped prose for the response body, so the logged form must be flattened.
 func TestRegistryUpstreamHintLogsOneLine(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var mu sync.Mutex
 	var logged []string
 	filter := NewFilter(FilterConfig{
@@ -112,6 +115,7 @@ func TestRegistryUpstreamHintLogsOneLine(t *testing.T) {
 // filter. Returns the body the client receives.
 func connectToUnreachable(t *testing.T, host string) string {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	port := closedPort(t)
 	s := startProxy(t, FilterConfig{
 		AllowDomains: []string{host},

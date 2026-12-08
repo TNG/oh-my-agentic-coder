@@ -1,4 +1,5 @@
-// Package testenv prepares the process environment of a test binary.
+// Package testenv prepares the process environment of a test binary and
+// probes capabilities that differ between hosts.
 package testenv
 
 import "os"

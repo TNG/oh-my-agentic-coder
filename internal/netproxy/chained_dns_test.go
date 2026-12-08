@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // TestChainedPathAllowsInternalOnlyHost pins the chained-path DNS
@@ -20,6 +22,7 @@ import (
 // corporate-internal host that only resolves behind the proxy still
 // tunnels through. Regression guard for the local-pre-resolution gap.
 func TestChainedPathAllowsInternalOnlyHost(t *testing.T) {
+	testenv.RequireLoopback(t)
 	echo := startEchoListener(t)
 	defer echo.Close()
 	targetAddr := echo.Addr().String()
@@ -149,6 +152,7 @@ func TestChainedPathDeniesOnLocalDNSFailure(t *testing.T) {
 // ResolveOnCheckHost set) is refused with 403 and the resolution-failure
 // body, and the upstream proxy is never contacted.
 func TestChainedPathDeniesOnLocalDNSFailureEndToEnd(t *testing.T) {
+	testenv.RequireLoopback(t)
 	const host = "internal.corp"
 
 	// Upstream proxy that must never be reached for this host.
@@ -198,6 +202,7 @@ func TestChainedPathDeniesOnLocalDNSFailureEndToEnd(t *testing.T) {
 // resolved and pinned locally (anti-DNS-rebinding). CheckHost's
 // no-resolve path must not leak onto the bypass path.
 func TestNoProxyBypassStillResolvesLocally(t *testing.T) {
+	testenv.RequireLoopback(t)
 	echo := startEchoListener(t)
 	defer echo.Close()
 	echoPort := echo.Addr().(*net.TCPAddr).Port

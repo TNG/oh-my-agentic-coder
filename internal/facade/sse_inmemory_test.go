@@ -1,11 +1,11 @@
 package facade
 
-// In-memory SSE test that does not need kernel socket support.
+// In-memory SSE test.
 //
 // Pipes a client HTTP connection (via net.Pipe) straight into the facade's
-// http.Server.Handler. This proves the facade's streaming+flush path end
-// to end without touching the OS network stack — useful in restricted
-// execution environments where unix/loopback connect is denied.
+// http.Server.Handler, so the client side needs no kernel socket. The
+// upstream side still needs loopback: the facade's reverse proxy dials it
+// with a real http.Transport.
 
 import (
 	"bufio"
@@ -17,11 +17,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
-// TestFacadeSSE_InMemory exercises the SSE code path end to end without
-// requiring any socket capabilities.
+// TestFacadeSSE_InMemory exercises the streaming path end to end, with the
+// client connection in memory and only the upstream on loopback.
 func TestFacadeSSE_InMemory(t *testing.T) {
+	testenv.RequireLoopback(t)
 	// 1. Upstream: SSE emitter with per-frame flush.
 	upstream := &sseHTTPServer{framesSent: new(int32)}
 	upstreamPort := upstream.startLoopback(t)

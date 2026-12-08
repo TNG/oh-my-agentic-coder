@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // countingPrompter counts interactive prompts and always answers
@@ -30,6 +32,7 @@ func (p *countingPrompter) Prompt(ctx context.Context, host string, port int) Pr
 // the default (direct) path that means: double DNS resolution, double
 // audit log lines, and — for an "allow once" verdict — a double prompt.
 func TestDirectPathRunsFilterOnce(t *testing.T) {
+	testenv.RequireLoopback(t)
 	// Real upstream so the CONNECT tunnel establishes end to end.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

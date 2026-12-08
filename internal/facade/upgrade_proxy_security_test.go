@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // The Upgrade path.
@@ -47,6 +48,7 @@ type fakeSidecar struct {
 // connection before reading begins; empty means answer nothing at all.
 func startSidecar(t *testing.T, reply string) *fakeSidecar {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("sidecar listen: %v", err)
