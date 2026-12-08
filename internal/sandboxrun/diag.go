@@ -27,38 +27,32 @@ type diagSink struct {
 	stderr io.Writer
 }
 
-// newDiagSink picks the diagnostics destination. When stderr is not a
-// terminal (CI, pipes, tests) diagnostics stay on stderr. When it is a
-// terminal, they go to the sandbox log in omac's state directory
+// newDiagSinkWithLog picks the diagnostics destination. When stderr is
+// not a terminal (CI, pipes, tests) diagnostics stay on stderr. When it
+// is a terminal, they go to the sandbox log in omac's state directory
 // ($XDG_STATE_HOME/omac/sandbox.log, default ~/.local/state/omac/sandbox.log;
-// created with O_APPEND so concurrent sandboxes interleave whole lines).
-// When the log path cannot be resolved or the file cannot be opened, a
-// warning goes to stderr before the inner harness takes over the
-// terminal, and diagnostics stay on the terminal.
-func newDiagSink(stderr io.Writer) *diagSink {
-	return newDiagSinkWithLog(stderr, "")
-}
-
-// newDiagSinkWithLog is newDiagSink with the log path decided by the
-// caller: an empty path keeps the default resolution. The launch parent
-// passes the host state dir's path explicitly, so a pinned
-// XDG_STATE_HOME in this process's env (the opencode v2 service pin)
-// cannot drag the session log into the per-launch tmp the parent
-// removes on exit.
+// created with O_APPEND so concurrent sandboxes interleave whole lines),
+// unless logPath names another file: the launch parent passes the host
+// state dir's path explicitly, so a pinned XDG_STATE_HOME in this
+// process's env (the opencode v2 service pin) cannot drag the session log
+// into the per-launch tmp the parent removes on exit. When the log path
+// cannot be resolved or the file cannot be opened, a warning goes to
+// stderr before the inner harness takes over the terminal, and
+// diagnostics stay on the terminal.
 func newDiagSinkWithLog(stderr io.Writer, logPath string) *diagSink {
 	f, isFile := stderr.(*os.File)
 	return newDiagSinkForTTYPath(stderr, isFile && term.IsTerminal(int(f.Fd())), logPath)
 }
 
-// newDiagSinkForTTY is newDiagSinkForTTYPath with the default log path,
-// so tests can drive the logging paths (and their fallback warnings)
-// without a real controlling terminal.
+// newDiagSinkForTTY is newDiagSinkWithLog with the terminal decision made
+// by the caller and the default log path, so tests can drive the logging
+// paths (and their fallback warnings) without a real controlling terminal.
 func newDiagSinkForTTY(stderr io.Writer, isTTY bool) *diagSink {
 	return newDiagSinkForTTYPath(stderr, isTTY, "")
 }
 
-// newDiagSinkForTTYPath is newDiagSink with the terminal decision and the
-// log path made by the caller.
+// newDiagSinkForTTYPath is newDiagSinkWithLog with the terminal decision
+// and the log path both made by the caller.
 func newDiagSinkForTTYPath(stderr io.Writer, isTTY bool, logPath string) *diagSink {
 	d := &diagSink{w: stderr, stderr: stderr}
 	if !isTTY {
