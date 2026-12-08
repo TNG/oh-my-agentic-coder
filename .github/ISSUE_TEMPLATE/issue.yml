@@ -22,7 +22,7 @@ body:
     id: summary
     attributes:
       label: Summary
-      description: "TL/DR of the request. One or two sentences: what is broken or missing, and for whom."
+      description: "One or two sentences: what is broken or missing, and for whom."
     validations:
       required: true
   - type: textarea
@@ -30,11 +30,9 @@ body:
     attributes:
       label: Reproduction
       description: |
-        How the issue can be reproduced. Include:
-        - What steps need to be performed to trigger the relevant scenario
-        - For bugs: What happens when the broken behavior is observed
-        - For new features: How the user expects the new behavior to work
-        - Key outputs and logs, if applicable
+        The steps that trigger the problem, and what happens when you follow
+        them. Leave empty if there is nothing to reproduce, for example for a
+        feature request or a chore.
     validations:
       required: false
   - type: textarea
@@ -48,7 +46,7 @@ body:
     id: impact
     attributes:
       label: Impact
-      description: What is blocked by not having this feature available.
+      description: What this blocks or makes harder today.
     validations:
       required: true
   - type: textarea
