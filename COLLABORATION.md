@@ -30,6 +30,8 @@
 - **Title:** plain descriptive sentence or noun phrase framing the
   problem (e.g. `WSL: keychain registration fails with unhelpful D-Bus
   error`).
+- Pick the matching form: **Bug report** for a broken behavior, **Feature or
+  task** for a feature, refactor, docs change or other work.
 - Describe the problem, not the solution: what is broken or missing, how
   to reproduce it, the outcome you expect, what it blocks, and the evidence
   that applies (for bugs: omac and harness version, OS, `omac doctor`

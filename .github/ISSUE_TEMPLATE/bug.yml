@@ -1,6 +1,6 @@
-name: Default issue
-description: Describe the problem or need. Keep it concise.
-labels: []
+name: Bug report
+description: Something is broken. Describe the problem and how to reproduce it.
+labels: ["bug"]
 assignees: []
 body:
   - type: checkboxes
@@ -14,15 +14,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Keep this issue **concise**. Describe the problem or need; leave the
-        discovery and implementation details to the assignee. See
+        Keep this report **concise**. Describe the problem; leave the discovery
+        and implementation details to the assignee. See
         [`COLLABORATION.md`](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) for the full spec.
         If you plan to work on this, assign yourself before starting.
   - type: textarea
     id: summary
     attributes:
       label: Summary
-      description: "One or two sentences: what is broken or missing, and for whom."
+      description: "One or two sentences: what is broken, and for whom."
       placeholder: |
         Deleting a skill folder makes omac refuse to start until the leftover
         registration is removed.
@@ -32,24 +32,24 @@ body:
     id: reproduction
     attributes:
       label: Reproduction
-      description: |
-        The steps that trigger the problem and how it can be observed. For
-        feature requests, describe the setup that would benefit from the new
-        behavior.
+      description: The steps that trigger the problem, and what you observe.
+      placeholder: |
+        1. Run `omac ...`
+        2. Observe ...
     validations:
-      required: false
+      required: true
   - type: textarea
     id: expected-behavior
     attributes:
       label: Expected behavior
-      description: How you expect the application to behave.
+      description: The outcome you expected, stated as an outcome rather than as a fix.
     validations:
       required: true
   - type: textarea
     id: impact
     attributes:
       label: Impact
-      description: What this blocks or makes harder today.
+      description: What this blocks or makes harder today, and for whom.
     validations:
       required: true
   - type: textarea
@@ -57,18 +57,16 @@ body:
     attributes:
       label: Evidence
       description: |
-        For a bug: paste the output of `omac doctor` (it contains the omac
-        version and OS), name the harness and version you ran (for example
-        `claude-code`), and attach relevant logs.
-        For other work: link the issues, discussions or docs that back the
-        request.
-        Issues are public: remove private details such as user names in paths,
-        internal hostnames and tokens before posting.
+        Paste the output of `omac doctor` (it contains the omac version and
+        OS), name the harness and version you ran (for example `claude-code`),
+        and attach relevant logs. Issues are public: remove private details
+        such as user names in paths, internal hostnames and tokens before
+        posting.
       placeholder: |
         omac 0.15.0, macOS 15.2, claude-code
         Then paste the output of omac doctor.
     validations:
-      required: false
+      required: true
   - type: textarea
     id: suggested-fix
     attributes:

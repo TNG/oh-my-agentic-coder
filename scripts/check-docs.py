@@ -25,7 +25,7 @@ DOCS = [REPO / "README.md", REPO / "COLLABORATION.md"]
 DOCS += sorted((REPO / "docs").glob("*.md"))
 # Issue forms render Markdown links too; a broken relative link there is a
 # doc bug just like one in a page.
-DOCS.append(REPO / ".github" / "ISSUE_TEMPLATE" / "issue.yml")
+DOCS += sorted((REPO / ".github" / "ISSUE_TEMPLATE").glob("*.yml"))
 
 LINK = re.compile(r"\[(?:[^\]]*)\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
