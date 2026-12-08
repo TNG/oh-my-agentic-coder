@@ -240,7 +240,9 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 #### Scenario: Default location stays out of the confined child's reach
 
 - **WHEN** the default persistent path is used
-- **THEN** the baseline's protected paths cover the audit directory, so no grant — including a broader grant over its parent tree (over `~`, `~/Library` on macOS, or a workdir containing `XDG_STATE_HOME`) — lets the confined child read the shared trail or truncate its own
+- **THEN** the baseline's protected paths cover the audit directory, so the confined child cannot read the shared trail or truncate its own while it stays at the protected path
+- **AND** on Linux a broader grant over its parent tree (for example over `~`) cannot move it, because the mask is a mount point
+- **AND** on macOS a grant that also covers a folder above the audit directory can rename that folder and move the tree out from under the deny, so the trail's parent must stay outside granted trees
 
 #### Scenario: Directory and file permissions
 

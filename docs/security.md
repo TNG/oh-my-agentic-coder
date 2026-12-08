@@ -168,12 +168,13 @@ grant covers folders *above* a protected path, the agent can rename one of
 those ancestors and the protected tree moves with it, out from under every
 deny. A protected path directly inside a granted folder is safe (renaming
 it needs a write on the protected path itself); it matters when a protected
-path sits below intermediate folders inside a granted tree. The built-in
-layouts are safe with omac's own grants, which never cover a folder above a
-protected path; it matters when you place omac's state dir inside a granted
-folder by setting `XDG_STATE_HOME` — keep that outside folders you grant
-on macOS. On Linux this cannot happen: the mask is a mount point, and
-renaming it or any folder above it fails with `EBUSY`.
+path sits below intermediate folders inside a granted tree. With omac's
+default grants and a workdir outside the protected paths, the built-in
+audit, state and config locations are safe; a workdir that is your home
+folder, or `XDG_STATE_HOME` set inside a granted folder, puts protected
+paths under a grant and lets the agent move them. Avoid granting a folder
+above a protected path on macOS. On Linux this cannot happen: the mask is a
+mount point, and renaming it or any folder above it fails with `EBUSY`.
 
 The `.env` / `.envrc` scan covers your working directory, even when its name
 is on the skip list below (unless the profile grants the workdir no access,
