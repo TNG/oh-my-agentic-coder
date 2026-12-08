@@ -12,8 +12,7 @@ import (
 // EAFNOSUPPORT and EPROTONOSUPPORT are deliberately absent: a seccomp or LSM
 // profile that forbids AF_UNIX returns them, and that denial must stay fatal.
 // EOPNOTSUPP is accepted because that is what a Windows drive mounted into WSL
-// returns; a profile could return it too, which is why the caller still fails
-// under GitHub Actions.
+// returns; the caller skips only on WSL and fails everywhere else.
 func unixSocketUnsupported(err error) bool {
 	return errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOTSUP)
 }

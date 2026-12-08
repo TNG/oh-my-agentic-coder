@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
 )
 
 // SkipOrFailCI skips a test locally but fails it under GitHub Actions. CI is
@@ -69,21 +71,21 @@ func RequireUnixSocket(tb testing.TB) {
 	}
 }
 
-// RequireUnixSocketStrict fails when the environment denies AF_UNIX sockets.
-// Security tests use it so a denied capability cannot read as the property
-// holding. When the filesystem cannot host AF_UNIX sockets at all, such as a
-// WSL2 checkout on a DrvFs mount, it skips outside CI and fails under GitHub
-// Actions, where the runner is expected to offer the capability.
+// RequireUnixSocketStrict fails when the environment denies AF_UNIX sockets,
+// or when the filesystem cannot host them. Security tests use it so neither
+// case can read as the property holding. The one exception is WSL: its CI job
+// checks out on a DrvFs mount where no probe can succeed, so that host skips
+// with a reason instead of failing permanently.
 func RequireUnixSocketStrict(tb testing.TB) {
 	tb.Helper()
 	err := probeUnixSocket()
 	if err == nil {
 		return
 	}
-	if unixSocketUnsupported(err) {
-		SkipOrFailCI(tb, "%v: this filesystem cannot host AF_UNIX sockets here, so the property is untested", err)
+	if unixSocketUnsupported(err) && osinfo.Detect() == osinfo.WSL {
+		tb.Skipf("%v: this filesystem cannot host AF_UNIX sockets here, so the property is untested", err)
 	}
-	tb.Fatalf("%v: this test needs a working AF_UNIX socket; run the security suite outside a sandbox that forbids it", err)
+	tb.Fatalf("%v: this test needs a working AF_UNIX socket; run the security suite on a filesystem that can host one", err)
 }
 
 func probeUnixSocket() error {
