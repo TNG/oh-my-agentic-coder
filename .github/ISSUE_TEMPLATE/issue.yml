@@ -16,7 +16,7 @@ body:
       value: |
         Keep this issue **concise**. Describe the problem you face; leave the
         discovery and implementation details to the assignee. See
-        [`COLLABORATION.md`](../../COLLABORATION.md) for the full spec.
+        [`COLLABORATION.md`](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) for the full spec.
         Assign yourself before starting work.
   - type: textarea
     id: summary
