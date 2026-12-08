@@ -468,6 +468,12 @@ func legacyRootResult() []ClearResult {
 	if legacy == "" {
 		return nil
 	}
+	// XDG_CACHE_HOME may point inside the old default (for example
+	// "$HOME/.cache/omac"), which puts the current root below the legacy
+	// tree: that tree holds the live root and is not leftover space.
+	if current, err := pathutil.CacheDir(); err == nil && pathutil.Under(legacy, current) {
+		return nil
+	}
 	info, err := os.Lstat(legacy)
 	if err != nil || !info.IsDir() {
 		return nil

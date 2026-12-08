@@ -515,6 +515,34 @@ func TestClearAllReportsLegacyRoot(t *testing.T) {
 	}
 }
 
+// XDG_CACHE_HOME can point inside the old default (for example
+// "$HOME/.cache/omac"), which makes the current root a child of the legacy
+// tree: that tree holds the live root, not leftover space.
+func TestClearAllDoesNotReportParentOfCurrentRootAsLegacy(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache", "omac"))
+	t.Setenv("OMAC_CACHE_DIR", "")
+	legacy := filepath.Join(home, ".cache", "omac")
+	scope, err := PreparePersistent(DomainWorkdir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scope.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	results, err := ClearAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.Path == legacy {
+			t.Fatalf("results = %#v, must not report %q, which holds the current root", results, legacy)
+		}
+	}
+}
+
 // Without XDG_CACHE_HOME the legacy location is the current root and must
 // not surface as a second entry next to the cleared scopes.
 func TestClearAllDoesNotReportDefaultRootAsLegacy(t *testing.T) {
