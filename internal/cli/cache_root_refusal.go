@@ -32,9 +32,10 @@ import (
 // failed) the profile's own grants are unknown, so the workdir, the
 // baseline writes and the tmp are checked; a launcher that applies no
 // omac baseline can be over-refused. Not checked: harness runtime-dir
-// grants, git worktree admin grants and learn mode — and a direct
-// `omac sandbox run` never runs this gate. The cache scope leaf is
-// injected below the root after this check and cannot contain it.
+// grants, git worktree admin grants, flags a custom launcher command
+// template adds (--allow, --write, --workdir-access), and learn mode —
+// and a direct `omac sandbox run` never runs this gate. The cache scope
+// leaf is injected below the root after this check and cannot contain it.
 func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy *sandboxprofile.Profile, skip bool, workdir, sandboxTmp string) int {
 	if skip {
 		return ExitOK
