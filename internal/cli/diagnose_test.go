@@ -340,3 +340,25 @@ func TestDiagnoseJSONRunAllOmitsExitCode(t *testing.T) {
 		t.Fatalf("want exit_code omitted under --run all, got %d", *got.ExitCode)
 	}
 }
+
+// A stat error other than "does not exist" must not count as a missing
+// current log: the note would point at the legacy path although the current
+// log may be there, only unreadable. A regular file where the current log's
+// directory should be produces ENOTDIR, a non-NotExist error, without
+// relying on file permissions.
+func TestPreRedirectPathIgnoresNonNotExistError(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy.jsonl")
+	if err := os.WriteFile(legacy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notADir := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(notADir, "audit.jsonl")
+
+	if got, ok := preRedirectPath(current, legacy); ok {
+		t.Fatalf("preRedirectPath(%q, %q) = %q, true; want false for a stat error that is not NotExist", current, legacy, got)
+	}
+}

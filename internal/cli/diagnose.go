@@ -144,7 +144,10 @@ func preRedirectPath(current, legacy string) (string, bool) {
 	if current == "" || legacy == "" || legacy == current {
 		return "", false
 	}
-	if _, err := os.Stat(current); err == nil {
+	// Only a genuinely missing current file redirects to the legacy path:
+	// a stat error such as an unreadable parent must not read as absent,
+	// or the note points past a log that is there.
+	if _, err := os.Stat(current); !os.IsNotExist(err) {
 		return "", false
 	}
 	if _, err := os.Stat(legacy); err != nil {
