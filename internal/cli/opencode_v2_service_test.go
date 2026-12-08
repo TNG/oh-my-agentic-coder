@@ -328,6 +328,47 @@ func TestStartPassesHostSandboxLogToLauncher(t *testing.T) {
 	}
 }
 
+// TestStartDoesNotPassSandboxLogToOpaqueLauncher pins the native-only
+// contract: --sandbox-log belongs to `omac sandbox run`; an external
+// launcher such as nono rejects it.
+func TestStartDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
+	shortTmp := shortTmpDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	outsideBaselineCacheHome(t)
+	workdir := t.TempDir()
+
+	argsPath := filepath.Join(t.TempDir(), "args")
+	t.Setenv("OMAC_TEST_ARGS", argsPath)
+	capturePath := filepath.Join(t.TempDir(), "capture")
+	if err := os.WriteFile(capturePath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$OMAC_TEST_ARGS\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stageCaptureLauncher(t, home, capturePath)
+
+	harness, ok := config.LookupHarness("claude")
+	if !ok {
+		t.Fatal("claude harness missing")
+	}
+	env, stderr := launchTestEnv(t, workdir)
+	code := runLaunch(env, launchOpts{label: "start", harness: harness, innerCmdOverride: "/bin/true"})
+	out := stderr()
+	if code != ExitOK {
+		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitOK, out)
+	}
+	captured, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("read captured launcher argv: %v", err)
+	}
+	if strings.Contains(string(captured), "--sandbox-log") {
+		t.Errorf("captured launcher argv = %q, must not carry --sandbox-log", captured)
+	}
+}
+
 // v1 (the pinned e2e suite) keeps the unchanged path: no pin, no dirs, no extra grants.
 func TestPinOpenCodeV2ServiceSkipsV1(t *testing.T) {
 	h, _ := config.LookupHarness("opencode")

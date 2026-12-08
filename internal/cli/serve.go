@@ -641,9 +641,13 @@ func runServe(args []string, env *Env) int {
 		// The launcher child inherits this process's env, where a pin
 		// (the opencode v2 service) may redirect XDG_STATE_HOME into the
 		// per-launch tmp this launch removes on exit. Pass the host
-		// sandbox log path explicitly, so the session log survives.
-		if lp, lerr := sandboxrun.DiagLogPath(); lerr == nil {
-			argv = injectSandboxFlag(argv, "--sandbox-log", lp)
+		// sandbox log path explicitly, so the session log survives. Only
+		// omac's native `sandbox run` parses the flag; an external
+		// launcher (nono) must not receive it.
+		if plan.Native {
+			if lp, lerr := sandboxrun.DiagLogPath(); lerr == nil {
+				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
+			}
 		}
 		// --learn: pass through to the built-in sandbox, which lifts
 		// filesystem restrictions and records folder usage.

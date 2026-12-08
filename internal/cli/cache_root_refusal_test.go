@@ -475,6 +475,41 @@ func TestServeEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 	}
 }
 
+// TestServeDoesNotPassSandboxLogToOpaqueLauncher pins the native-only
+// contract on the serve path too: an external launcher (nono) rejects
+// omac's --sandbox-log flag.
+func TestServeDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
+	isolateHome(t)
+	outsideBaselineCacheHome(t)
+	workdir := t.TempDir()
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsPath := filepath.Join(t.TempDir(), "args")
+	t.Setenv("OMAC_TEST_ARGS", argsPath)
+	capturePath := filepath.Join(t.TempDir(), "capture")
+	if err := os.WriteFile(capturePath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$OMAC_TEST_ARGS\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stageCaptureLauncher(t, home, capturePath)
+
+	env, stderr := launchTestEnv(t, workdir)
+	code := runServe([]string{"claude", "--inner", "/bin/true"}, env)
+	out := stderr()
+	if code != ExitOK {
+		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitOK, out)
+	}
+	captured, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("read captured launcher argv: %v", err)
+	}
+	if strings.Contains(string(captured), "--sandbox-log") {
+		t.Errorf("captured launcher argv = %q, must not carry --sandbox-log", captured)
+	}
+}
+
 func TestServeWorkdirFlagDoesNotHideLaunchWorkdir(t *testing.T) {
 	isolateHome(t)
 	workdir := t.TempDir()
