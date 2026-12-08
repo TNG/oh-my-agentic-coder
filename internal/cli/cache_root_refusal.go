@@ -18,9 +18,11 @@ import (
 // per-scope leaves are meant to be writable; the root itself must stay
 // outside every writable grant.
 //
-// skip covers the launches the invariant cannot apply to: --no-sandbox
-// (serve also --no-inner) runs no sandbox that could reach the cache, and
-// --ephemeral-cache never touches the persistent root.
+// skip covers the launches that run no sandbox able to reach the cache:
+// --no-sandbox, and for serve also --no-inner. --ephemeral-cache is no
+// skip: it moves only this session's own cache scope into the per-launch
+// tmp while the sandbox keeps every grant, so the persistent root stays
+// agent-writable and must keep being refused.
 //
 // The checked set mirrors what sandboxrun.ResolveGrants grants the harness
 // for this launch: the policy's write/allow/unix-dir grants, the platform

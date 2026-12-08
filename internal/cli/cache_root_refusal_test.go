@@ -196,7 +196,7 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		}
 	})
 
-	t.Run("allows when no sandbox will run or the cache is ephemeral", func(t *testing.T) {
+	t.Run("allows when no sandbox will run", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))
 		var stderr bytes.Buffer
 		if code := refuseCacheRootInsideWritableGrants(&stderr, "start", readWrite, true, outsideWorkdir, sandboxTmp); code != ExitOK {
@@ -253,18 +253,16 @@ func TestStartRefusesCacheRootInsideWorkdir(t *testing.T) {
 	}
 }
 
-func TestStartEphemeralCacheSkipsCacheRootRefusal(t *testing.T) {
-	// The runtime dir must stay short for the bridge socket's path limit.
-	shortTmp := shortTmpDir(t)
-	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+func TestStartEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	workdir := t.TempDir()
-	// Inside the workdir: the gate would refuse this layout for a
-	// persistent cache; --ephemeral-cache never touches the root.
+	// --ephemeral-cache moves only this session's own cache scope into
+	// the per-launch tmp; the sandbox keeps every grant, so a persistent
+	// root inside the workdir must keep being refused.
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(workdir, ".cache"))
 
 	capturePath := filepath.Join(t.TempDir(), "capture")
@@ -280,11 +278,11 @@ func TestStartEphemeralCacheSkipsCacheRootRefusal(t *testing.T) {
 	env, stderr := launchTestEnv(t, workdir)
 	code := runLaunch(env, launchOpts{label: "start", harness: harness, innerCmdOverride: "/bin/true", ephemeralCache: true})
 	out := stderr()
-	if code != ExitOK {
-		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitOK, out)
+	if code != ExitConfigInvalid {
+		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if strings.Contains(out, "tool-cache root") {
-		t.Errorf("ephemeral launch was refused over the persistent root:\n%s", out)
+	if !strings.Contains(out, "tool-cache root") {
+		t.Errorf("stderr = %q, want the cache-root refusal", out)
 	}
 }
 
@@ -374,6 +372,30 @@ func TestServeRefusesCacheRootInsideLaunchWorkdir(t *testing.T) {
 
 	env, stderr := launchTestEnv(t, workdir)
 	code := runServe([]string{"claude", "--inner", "/bin/true"}, env)
+	out := stderr()
+	if code != ExitConfigInvalid {
+		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
+	}
+	if !strings.Contains(out, "tool-cache root") {
+		t.Errorf("stderr = %q, want the cache-root refusal", out)
+	}
+}
+
+func TestServeEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(workdir, ".cache"))
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageBuiltinLauncher(t, home)
+
+	env, stderr := launchTestEnv(t, workdir)
+	// --ephemeral-cache changes only this session's own cache scope, so
+	// serve's skip composition must keep the gate active.
+	code := runServe([]string{"claude", "--ephemeral-cache", "--inner", "/bin/true"}, env)
 	out := stderr()
 	if code != ExitConfigInvalid {
 		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)

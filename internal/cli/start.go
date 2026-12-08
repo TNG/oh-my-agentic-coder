@@ -613,7 +613,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": cache:", err)
 		return ExitConfigInvalid
 	}
-	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox || opts.ephemeralCache, env.Workdir, sandboxTmp); refusal != ExitOK {
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox, env.Workdir, sandboxTmp); refusal != ExitOK {
 		return refusal
 	}
 	cacheScope, err := prepareLaunchCache(noSandbox, opts.ephemeralCache, scope, env.Workdir, cfgPath, sandboxTmp)

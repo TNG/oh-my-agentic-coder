@@ -274,7 +274,7 @@ omac start: the tool-cache root /work/.cache/omac is inside the sandbox-writable
 
 Cause: the tool-cache root — `$XDG_CACHE_HOME/omac`, or the default `~/.cache/omac` when the variable is unset (the message says so) — resolved into a directory the sandbox gets read-write, typically the working directory. A session could then write every project's cache, not just its own scope, undoing the isolation described in [Tool cache](./advanced/cache.md).
 
-Fix: point `XDG_CACHE_HOME` at a directory outside every sandbox-writable path, such as anywhere outside your project folders, or start omac from outside the conflicting directory. `--ephemeral-cache` skips the persistent root for a session that does not need one.
+Fix: point `XDG_CACHE_HOME` at a directory outside every sandbox-writable path, such as anywhere outside your project folders, or start omac from outside the conflicting directory. `--ephemeral-cache` does not lift the refusal: it changes only this session's own cache, not what the sandbox can write.
 
 ### omac prints a `not scanning` notice at launch
 
