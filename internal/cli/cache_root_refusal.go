@@ -26,11 +26,13 @@ import (
 //
 // The checked set mirrors what sandboxrun.ResolveGrants grants the harness
 // for this launch: the policy's write/allow/unix-dir grants, the platform
-// baseline's write paths, the workdir when its access mode grants write,
-// and the per-launch sandbox tmp. With a nil policy (an external launcher,
-// or resolution failed) only the workdir and sandbox tmp are checked, so
-// the refusal errs toward firing. Not checked: harness runtime-dir grants,
-// git worktree admin grants and learn mode — and a direct
+// baseline's write paths (which every launch gets, resolved policy or
+// not), the workdir when its access mode grants write, and the per-launch
+// sandbox tmp. With a nil policy (an external launcher, or resolution
+// failed) the profile's own grants are unknown, so the workdir, the
+// baseline writes and the tmp are checked; a launcher that applies no
+// omac baseline can be over-refused. Not checked: harness runtime-dir
+// grants, git worktree admin grants and learn mode — and a direct
 // `omac sandbox run` never runs this gate. The cache scope leaf is
 // injected below the root after this check and cannot contain it.
 func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy *sandboxprofile.Profile, skip bool, workdir, sandboxTmp string) int {
@@ -62,13 +64,17 @@ func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy 
 // this deliberately leaves out).
 func writableGrants(policy *sandboxprofile.Profile, workdir, sandboxTmp string) []string {
 	raw := []string{sandboxTmp}
+	// The baseline writes apply to every launch, resolved policy or not
+	// (resolveGrants starts from base.Write for every policy), so the
+	// gate checks them unconditionally; a launcher that applies no omac
+	// baseline can only be over-refused.
+	raw = append(raw, sandboxprofile.PlatformBaseline().Write...)
 	if policy == nil {
 		raw = append(raw, workdir)
 	} else {
 		raw = append(raw, policy.Filesystem.Write...)
 		raw = append(raw, policy.Filesystem.Allow...)
 		raw = append(raw, policy.Filesystem.AllowUnixDir...)
-		raw = append(raw, sandboxprofile.PlatformBaseline().Write...)
 		switch policy.Workdir.Access {
 		case sandboxprofile.AccessWrite, sandboxprofile.AccessReadWrite:
 			raw = append(raw, workdir)

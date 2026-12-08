@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
 // Gate subtests compare paths only, so "outside" locations never need to
@@ -164,7 +166,28 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to workdir and tmp when the policy is unresolved", func(t *testing.T) {
+	t.Run("refuses a unix-dir grant containing the root", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideRoot, "nested"))
+		policy := &sandboxprofile.Profile{
+			Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessRead},
+			Filesystem: sandboxprofile.Filesystem{AllowUnixDir: []string{outsideRoot}},
+		}
+		code, msg := refuse(t, policy, outsideWorkdir)
+		if code != ExitConfigInvalid {
+			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+		}
+	})
+
+	t.Run("refuses a write-only workdir grant containing the root", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))
+		policy := &sandboxprofile.Profile{Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessWrite}}
+		code, msg := refuse(t, policy, outsideWorkdir)
+		if code != ExitConfigInvalid {
+			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+		}
+	})
+
+	t.Run("falls back to workdir, tmp and baseline when the policy is unresolved", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))
 		if code, msg := refuse(t, nil, outsideWorkdir); code != ExitConfigInvalid {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
@@ -172,6 +195,14 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", outsideRoot)
 		if code, msg := refuse(t, nil, outsideWorkdir); code != ExitOK {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitOK, msg)
+		}
+		if runtime.GOOS == "darwin" {
+			// The baseline writes apply to every launch, so a nil policy
+			// must not let a root under the platform temp tree pass.
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(os.TempDir(), "omac-gate-test-cache"))
+			if code, msg := refuse(t, nil, outsideWorkdir); code != ExitConfigInvalid {
+				t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+			}
 		}
 	})
 
@@ -220,6 +251,45 @@ func stageCaptureLauncher(t *testing.T, home, scriptPath string) {
 	configText := fmt.Sprintf("sandbox:\n  default_profile: capture\n  profiles:\n    capture:\n      command: [%q, %q, %q, %q]\n", scriptPath, "--", "{{inner_cmd}}", "{{inner_args}}")
 	if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestWritableGrantsCoverResolveGrants ties the gate's writable-set copy
+// to its source: every path the resolved grants hand the sandbox
+// read-write must lie inside an entry writableGrants returns, so the
+// next writable-grant source fails CI at the gate instead of shipping
+// past it — the drift class that produced F10 and F18 inside this PR,
+// and issue #564 before it.
+func TestWritableGrantsCoverResolveGrants(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	workdir := t.TempDir()
+	writeGrant := t.TempDir()
+	allowGrant := t.TempDir()
+	unixDir := t.TempDir()
+	policy := &sandboxprofile.Profile{
+		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{
+			Write:        []string{writeGrant},
+			Allow:        []string{allowGrant},
+			AllowUnixDir: []string{unixDir},
+		},
+	}
+	grants, err := sandboxrun.ResolveGrants(policy, workdir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := writableGrants(policy, workdir, "/omac-gate-test-outside-sandbox-tmp")
+	for _, path := range append(append([]string{}, grants.WritePaths...), grants.AllowPaths...) {
+		covered := false
+		for _, grant := range gate {
+			if pathutil.Under(grant, path) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Errorf("resolved writable grant %s is outside the gate's checked set %v", path, gate)
+		}
 	}
 }
 
