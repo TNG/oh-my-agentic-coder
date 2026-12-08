@@ -39,7 +39,7 @@
   sub-items belong in that section.
 - Always include the *why* — an issue without motivation is untriageable.
 - Labels are helpful and recommended (`bug`, `enhancement`,
-  `security`, `documentation`, `agent-created`).
+  `security`, `documentation`).
 
 ## Pull Request rules
 
