@@ -55,7 +55,10 @@ body:
     id: evidence
     attributes:
       label: Evidence
-      description: omac & harness version, OS, logs, `omac doctor` output.
+      description: |
+        omac and harness version, OS, logs, `omac doctor` output. Issues are
+        public: first remove private details such as user names in paths,
+        internal hostnames and tokens.
     validations:
       required: false
   - type: textarea
