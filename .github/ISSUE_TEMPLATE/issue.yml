@@ -30,9 +30,9 @@ body:
     attributes:
       label: Reproduction
       description: |
-        The steps that trigger the problem, and what happens when you follow
-        them. Leave empty if there is nothing to reproduce, for example for a
-        feature request or a chore.
+        The steps that trigger the problem and how it can be observed. For
+        feature requests, describe the setup that would benefit from the new
+        behavior.
     validations:
       required: false
   - type: textarea
