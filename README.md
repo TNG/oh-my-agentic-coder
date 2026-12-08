@@ -51,9 +51,9 @@ The same pages are also readable as plain markdown in the
 
 ## Reporting bugs
 
-Found a bug? Please open a GitHub issue at
-<https://github.com/TNG/oh-my-agentic-coder/issues>. See
-[Reporting a bug](./docs/troubleshooting.md#reporting-a-bug) for the full guide.
+Found a bug? Please open a GitHub issue with the
+[new issue form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=issue.yml).
+See [Reporting a bug](./docs/troubleshooting.md#reporting-a-bug) for the full guide.
 
 ## Contributing
 

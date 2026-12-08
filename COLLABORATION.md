@@ -31,8 +31,10 @@
   problem (e.g. `WSL: keychain registration fails with unhelpful D-Bus
   error`).
 - Describe the problem, not the solution: what is broken or missing, how
-  to reproduce it, the outcome you expect and what it blocks. Leave the
-  discovery and implementation details to the assignee.
+  to reproduce it, the outcome you expect, what it blocks, and the evidence
+  that applies (for bugs: omac and harness version, OS, `omac doctor`
+  output, relevant logs). Leave the discovery and implementation details to
+  the assignee.
 - A suggested fix is optional. Include one only if you reviewed and
   understood it yourself; leave out a proposal a coding agent wrote that
   you did not read. Code references (`path/to/file.go:NN`) and `- [ ]`

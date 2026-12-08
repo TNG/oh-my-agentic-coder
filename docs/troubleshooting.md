@@ -298,13 +298,15 @@ Before opening one:
 1. **Search first.** Look through the [existing issues](https://github.com/TNG/oh-my-agentic-coder/issues?q=is%3Aissue)
    for your problem. If you find a match, add your details there instead of
    opening a duplicate.
-2. **Use the issue template.** The "New issue" form guides you through the fields
-   we need: a short summary, how to reproduce the problem, the behavior you
-   expected, and what it blocks.
-3. **Include your environment.** Paste the output of `omac doctor`, your OS and
-   version, and the harness you were running (for example `claude-code` on
-   Ubuntu 24.04). Issues are public: remove private details such as user
-   names in paths, internal hostnames and tokens before posting.
+2. **Use the issue template.** Open the
+   [new issue form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=issue.yml).
+   It guides you through the fields we need: a short summary, how to reproduce
+   the problem, the behavior you expected, and what it blocks.
+3. **Include your environment.** Paste the output of `omac doctor` (it contains
+   the omac version and OS), and name the harness and version you were running
+   (for example `claude-code` on Ubuntu 24.04). Issues are public: remove
+   private details such as user names in paths, internal hostnames and tokens
+   before posting.
 
 Keep it concise. The [collaboration guide](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) has
 the full set of expectations for issue formatting.
