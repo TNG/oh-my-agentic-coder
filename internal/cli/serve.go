@@ -670,6 +670,9 @@ func runServe(args []string, env *Env) int {
 		}
 	}
 	ptyDir.apply(extra)
+	if !noSandbox && !noInner {
+		argv = injectHostProtectedPaths(argv, extra, plan)
+	}
 	if verbose {
 		fmt.Fprintf(env.Stderr, "[verbose] inner argv: %v\n", argv)
 	}

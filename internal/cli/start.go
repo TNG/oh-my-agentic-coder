@@ -966,6 +966,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 			}
 		}
 	}
+	if !noSandbox {
+		argv = injectHostProtectedPaths(argv, extra, plan)
+	}
 
 	// Now that the supervisor, facade, and control plane exist, give the
 	// strict-mode fatal handler a real teardown: stop sidecars, close the
