@@ -104,6 +104,15 @@ func pinOpenCodeV2Service(h config.Harness, inner []string, sandboxTmp string) (
 		hold:      hold,
 		hostPorts: hostPorts,
 	}
+	// The pinned state dir's omac leaf must exist before the sandbox
+	// starts: bwrap masks a protected path only where it exists at
+	// launch, and the TTY-only diag sink is its only other creator, so
+	// a non-TTY launch would leave the leaf unmasked inside the
+	// read-write sandbox tmp.
+	if err := os.MkdirAll(filepath.Join(p.StateDir, "omac"), 0o700); err != nil {
+		_ = hold.Close()
+		return nil, err
+	}
 	// Best-effort: a missing host file is the normal first launch. A
 	// read error only loses the saved model choice, never the session.
 	_ = p.seedModelState()

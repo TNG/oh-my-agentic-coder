@@ -84,7 +84,7 @@ func Run(opts Options) int {
 	// yet). Runtime diagnostics — proxy decisions, prompt notices —
 	// fire while the inner TUI owns the terminal, so they go through
 	// the diag sink (a log file when stderr is a terminal).
-	diag := newDiagSink(stderr)
+	diag := newDiagSinkWithLog(stderr, opts.Flags.SandboxLog)
 	defer diag.Close()
 
 	fail := func(format string, args ...any) int {

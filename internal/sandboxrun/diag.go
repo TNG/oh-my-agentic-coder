@@ -36,22 +36,41 @@ type diagSink struct {
 // warning goes to stderr before the inner harness takes over the
 // terminal, and diagnostics stay on the terminal.
 func newDiagSink(stderr io.Writer) *diagSink {
-	f, isFile := stderr.(*os.File)
-	return newDiagSinkForTTY(stderr, isFile && term.IsTerminal(int(f.Fd())))
+	return newDiagSinkWithLog(stderr, "")
 }
 
-// newDiagSinkForTTY is newDiagSink with the terminal decision made by the
-// caller, so tests can drive the logging paths (and their fallback
-// warnings) without a real controlling terminal.
+// newDiagSinkWithLog is newDiagSink with the log path decided by the
+// caller: an empty path keeps the default resolution. The launch parent
+// passes the host state dir's path explicitly, so a pinned
+// XDG_STATE_HOME in this process's env (the opencode v2 service pin)
+// cannot drag the session log into the per-launch tmp the parent
+// removes on exit.
+func newDiagSinkWithLog(stderr io.Writer, logPath string) *diagSink {
+	f, isFile := stderr.(*os.File)
+	return newDiagSinkForTTYPath(stderr, isFile && term.IsTerminal(int(f.Fd())), logPath)
+}
+
+// newDiagSinkForTTY is newDiagSinkForTTYPath with the default log path,
+// so tests can drive the logging paths (and their fallback warnings)
+// without a real controlling terminal.
 func newDiagSinkForTTY(stderr io.Writer, isTTY bool) *diagSink {
+	return newDiagSinkForTTYPath(stderr, isTTY, "")
+}
+
+// newDiagSinkForTTYPath is newDiagSink with the terminal decision and the
+// log path made by the caller.
+func newDiagSinkForTTYPath(stderr io.Writer, isTTY bool, logPath string) *diagSink {
 	d := &diagSink{w: stderr, stderr: stderr}
 	if !isTTY {
 		return d
 	}
-	path, err := defaultDiagLogPath()
-	if err != nil {
-		warnLogFallback(stderr, "cannot resolve the sandbox log path: %v", err)
-		return d
+	path := logPath
+	if path == "" {
+		var err error
+		if path, err = defaultDiagLogPath(); err != nil {
+			warnLogFallback(stderr, "cannot resolve the sandbox log path: %v", err)
+			return d
+		}
 	}
 	lf, err := openDiagFile(path)
 	if err != nil {

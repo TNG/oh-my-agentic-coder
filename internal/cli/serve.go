@@ -638,6 +638,13 @@ func runServe(args []string, env *Env) int {
 			argv = injectSandboxFlag(argv, "--audit-run-id", auditor.RunID())
 			argv = injectSandboxFlag(argv, "--audit-mode", string(auditCfg.Mode))
 		}
+		// The launcher child inherits this process's env, where a pin
+		// (the opencode v2 service) may redirect XDG_STATE_HOME into the
+		// per-launch tmp this launch removes on exit. Pass the host
+		// sandbox log path explicitly, so the session log survives.
+		if lp, lerr := sandboxrun.DiagLogPath(); lerr == nil {
+			argv = injectSandboxFlag(argv, "--sandbox-log", lp)
+		}
 		// --learn: pass through to the built-in sandbox, which lifts
 		// filesystem restrictions and records folder usage.
 		if learn {
