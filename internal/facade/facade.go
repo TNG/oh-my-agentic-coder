@@ -1161,7 +1161,8 @@ func isHealthCheck(r *http.Request, route *Route, rest string) bool {
 }
 
 // hopByHopHeaders lists headers that must not be forwarded across a proxy
-// boundary (RFC 7230 §6.1).
+// boundary (RFC 7230 §6.1). proxyUpgrade restores Connection and Upgrade
+// after the strip, because there they are the handshake itself.
 var hopByHopHeaders = []string{
 	"Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
 	"TE", "Trailer", "Transfer-Encoding", "Upgrade",
@@ -1192,7 +1193,7 @@ func (f *Facade) proxyUpgrade(w http.ResponseWriter, r *http.Request, route *Rou
 	}
 	defer upConn.Close()
 
-	// Write the rewritten request to the upstream, stripping hop-by-hop headers.
+	// Write the rewritten request to the upstream.
 	clone := r.Clone(r.Context())
 	clone.URL = &url.URL{Scheme: "http", Host: upstreamAddr, Path: "/" + rest, RawQuery: r.URL.RawQuery}
 	clone.Host = upstreamAddr
@@ -1206,6 +1207,10 @@ func (f *Facade) proxyUpgrade(w http.ResponseWriter, r *http.Request, route *Rou
 	// Strip other hop-by-hop tokens, then restore exactly these two.
 	clone.Header.Set("Connection", "Upgrade")
 	clone.Header.Set("Upgrade", r.Header.Get("Upgrade"))
+	// A client's "Connection: close, Upgrade" sets Close, and Request.Write
+	// would then emit a second "Connection: close" line that servers reading
+	// only the first Connection value take as "not an upgrade".
+	clone.Close = false
 	clone.Header.Set("X-Forwarded-Prefix", "/"+route.key())
 	if err := clone.Write(upConn); err != nil {
 		if capped != nil && capped.exceeded {

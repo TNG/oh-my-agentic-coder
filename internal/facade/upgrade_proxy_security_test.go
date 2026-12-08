@@ -27,11 +27,12 @@ import (
 // the sidecar rather than arbitrary bytes — is enforced on the ordinary
 // proxy path.
 //
-// A request carrying "Connection: upgrade" and any non-empty "Upgrade"
-// header takes a different path instead, which dials the sidecar, forwards
-// the request verbatim, hijacks the client connection and splices the two
-// together. The switch is driven purely by two request headers the caller
-// chooses, so a caller opts out of the ordinary path simply by asking to.
+// A request carrying "Connection: upgrade", "Upgrade: websocket" and a
+// "Sec-WebSocket-Key" header (see isUpgrade) takes a different path instead,
+// which dials the sidecar, forwards the request, hijacks the client
+// connection and splices the two together. The switch is driven purely by
+// three request headers the caller chooses, so a caller opts out of the
+// ordinary path simply by asking to.
 //
 // These tests need real loopback listeners (the facade binds one, the fake
 // sidecar another) and therefore cannot run in an environment that forbids
@@ -45,6 +46,18 @@ type fakeSidecar struct {
 
 	mu       sync.Mutex
 	received bytes.Buffer
+}
+
+const badHandshakeReply = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+
+// wsHandshake reports whether r carries the two headers a real WebSocket
+// server requires before it answers 101 (RFC 6455 §4.1). It reads only the
+// first Connection line, as golang.org/x/net/websocket does. It is kept
+// apart from the facade's own isUpgrade so the fixtures model a third-party
+// server.
+func wsHandshake(r *http.Request) bool {
+	return headerHasToken(r.Header.Get("Connection"), "upgrade") &&
+		strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 }
 
 // startSidecar listens on loopback, reads each HTTP request, then writes
@@ -88,11 +101,8 @@ func startSidecar(t *testing.T, reply string) *fakeSidecar {
 				s.mu.Unlock()
 
 				out := s.reply
-				if out != "" && strings.HasPrefix(out, "HTTP/1.1 101") {
-					if !headerHasToken(req.Header.Get("Connection"), "upgrade") ||
-						!strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
-						out = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
-					}
+				if strings.HasPrefix(out, "HTTP/1.1 101") && !wsHandshake(req) {
+					out = badHandshakeReply
 				}
 				if out != "" {
 					_, _ = io.WriteString(c, out)
@@ -124,9 +134,16 @@ func (s *fakeSidecar) saw() string {
 // startFacade runs a facade on loopback TCP with one route to the sidecar.
 func startFacade(t *testing.T, s *fakeSidecar, maxBody int64) int {
 	t.Helper()
+	return startFacadeOn(t, s.port, maxBody)
+}
+
+// startFacadeOn runs a facade on loopback TCP with one route to
+// upstreamPort and returns the facade's own port.
+func startFacadeOn(t *testing.T, upstreamPort int, maxBody int64) int {
+	t.Helper()
 	f := New("", "127.0.0.1:0", []Route{{
 		Mount:        "skill",
-		UpstreamPort: s.port,
+		UpstreamPort: upstreamPort,
 		State:        RouteReady,
 	}}, maxBody, time.Minute, "", "test")
 	if err := f.Start(context.Background()); err != nil {
@@ -262,18 +279,13 @@ func TestSecurityUpgradeProxyRequiresSwitchingProtocols(t *testing.T) {
 	}
 }
 
-// TestUpgradeForwardsHandshakeHeaders asserts that proxyUpgrade restores
-// Connection and Upgrade on the request it writes to the sidecar after
-// stripping hop-by-hop headers. Without them a real WebSocket server
-// rejects the handshake.
-func TestUpgradeForwardsHandshakeHeaders(t *testing.T) {
-	sectest.RequireLoopbackListener(t)
-
-	s := startSidecar(t, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-	port := startFacade(t, s, 0)
-	c := dialFacade(t, port, "GET /skill/live/7 HTTP/1.1\r\n"+
+// upgradeThroughFacade sends a WebSocket handshake with the given Connection
+// value through the facade and returns the facade's response.
+func upgradeThroughFacade(t *testing.T, s *fakeSidecar, connection string) *http.Response {
+	t.Helper()
+	c := dialFacade(t, startFacade(t, s, 0), "GET /skill/live/7 HTTP/1.1\r\n"+
 		"Host: facade\r\n"+
-		"Connection: keep-alive, Upgrade\r\n"+
+		"Connection: "+connection+"\r\n"+
 		"Upgrade: websocket\r\n"+
 		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"+
 		"Sec-WebSocket-Version: 13\r\n"+
@@ -287,23 +299,49 @@ func TestUpgradeForwardsHandshakeHeaders(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status %d, want 101 (%s); sidecar saw:\n%s", resp.StatusCode, bytes.TrimSpace(body), s.saw())
 	}
-	if !headerHasToken(resp.Header.Get("Connection"), "upgrade") {
-		t.Errorf("facade 101 missing Connection: Upgrade; got %q", resp.Header.Get("Connection"))
-	}
-	if !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") {
-		t.Errorf("facade 101 missing Upgrade: websocket; got %q", resp.Header.Get("Upgrade"))
-	}
+	return resp
+}
 
-	saw := s.saw()
-	if !strings.Contains(strings.ToLower(saw), "upgrade: websocket") {
-		t.Errorf("sidecar request missing Upgrade: websocket:\n%s", saw)
+func assertHandshakeHeaders(t *testing.T, resp *http.Response) {
+	t.Helper()
+	if got := resp.Header.Values("Connection"); len(got) != 1 || !strings.EqualFold(got[0], "upgrade") {
+		t.Errorf("facade 101 Connection = %q, want exactly Upgrade", got)
 	}
-	if !strings.Contains(strings.ToLower(saw), "connection: upgrade") {
-		t.Errorf("sidecar request missing Connection: Upgrade:\n%s", saw)
+	if got := resp.Header.Values("Upgrade"); len(got) != 1 || !strings.EqualFold(got[0], "websocket") {
+		t.Errorf("facade 101 Upgrade = %q, want exactly websocket", got)
 	}
-	if strings.Contains(strings.ToLower(saw), "keep-alive") {
-		t.Errorf("sidecar request still carries keep-alive (other hop-by-hop tokens should stay stripped):\n%s", saw)
+}
+
+// TestUpgradeForwardsHandshakeHeaders asserts that the sidecar receives
+// exactly "Connection: Upgrade" and "Upgrade: websocket" whatever other
+// Connection tokens the client sent, and that the 101 carries them back.
+func TestUpgradeForwardsHandshakeHeaders(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
+
+	for _, connection := range []string{"Upgrade", "keep-alive, Upgrade", "close, Upgrade"} {
+		t.Run(connection, func(t *testing.T) {
+			s := startSidecar(t, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			assertHandshakeHeaders(t, upgradeThroughFacade(t, s, connection))
+
+			saw := strings.ToLower(s.saw())
+			if !strings.Contains(saw, "upgrade: websocket") {
+				t.Errorf("sidecar request missing Upgrade: websocket:\n%s", saw)
+			}
+			if strings.Count(saw, "connection:") != 1 || !strings.Contains(saw, "connection: upgrade\r\n") {
+				t.Errorf("sidecar request must carry exactly one Connection: Upgrade line:\n%s", saw)
+			}
+		})
 	}
+}
+
+// TestUpgradeRestoresHandshakeHeadersOnBare101 covers a sidecar that answers
+// 101 without Connection and Upgrade: the facade still sends both to the
+// client, which would otherwise reject the handshake (RFC 6455 §4.1).
+func TestUpgradeRestoresHandshakeHeadersOnBare101(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
+
+	s := startSidecar(t, "HTTP/1.1 101 Switching Protocols\r\n\r\n")
+	assertHandshakeHeaders(t, upgradeThroughFacade(t, s, "Upgrade"))
 }
 
 // TestWebSocketEchoThroughFacade drives a real golang.org/x/net/websocket
@@ -328,18 +366,10 @@ func TestWebSocketEchoThroughFacade(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 	go func() { _ = srv.Serve(ln) }()
 
-	f := New("", "127.0.0.1:0", []Route{{
-		Mount:        "skill",
-		UpstreamPort: ln.Addr().(*net.TCPAddr).Port,
-		State:        RouteReady,
-	}}, 0, time.Minute, "", "test")
-	if err := f.Start(context.Background()); err != nil {
-		t.Fatalf("facade start: %v", err)
-	}
-	t.Cleanup(func() { f.Close() })
+	port := startFacadeOn(t, ln.Addr().(*net.TCPAddr).Port, 0)
 
 	origin := "http://127.0.0.1"
-	url := fmt.Sprintf("ws://127.0.0.1:%d/skill/echo", f.TCPPort())
+	url := fmt.Sprintf("ws://127.0.0.1:%d/skill/echo", port)
 	ws, err := websocket.Dial(url, "", origin)
 	if err != nil {
 		t.Fatalf("websocket dial through facade: %v", err)

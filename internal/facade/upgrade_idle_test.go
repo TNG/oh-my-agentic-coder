@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,9 +153,8 @@ func (u *wsUpstream) serve(c net.Conn) {
 		u.ended <- connEnd{time.Now(), err}
 		return
 	}
-	if !headerHasToken(req.Header.Get("Connection"), "upgrade") ||
-		!strings.EqualFold(req.Header.Get("Upgrade"), "websocket") {
-		_, _ = io.WriteString(c, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+	if !wsHandshake(req) {
+		_, _ = io.WriteString(c, badHandshakeReply)
 		u.ended <- connEnd{time.Now(), errors.New("missing websocket handshake headers")}
 		return
 	}
