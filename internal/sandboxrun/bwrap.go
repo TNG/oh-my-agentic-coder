@@ -46,12 +46,7 @@ func BuildBwrapArgv(g *Grants, stage2Argv []string) ([]string, error) {
 	}
 	// Learn mode grants "/" read+write: bind the whole tree first (the
 	// fresh /proc and /dev below still shadow the host's).
-	rootGranted := false
-	for _, p := range g.AllowPaths {
-		if p == "/" {
-			rootGranted = true
-		}
-	}
+	ordered, rootGranted := buildMounts(g)
 	if rootGranted {
 		argv = append(argv, "--bind", "/", "/")
 	}
@@ -59,59 +54,6 @@ func BuildBwrapArgv(g *Grants, stage2Argv []string) ([]string, error) {
 		"--proc", "/proc",
 		"--dev", "/dev",
 	)
-
-	// Deduplicate: allow (rw) wins over read (ro) for the same path.
-	mounts := map[string]*mount{}
-	add := func(p string, rw bool) {
-		if p == "/proc" || p == "/dev" || p == "/" {
-			return
-		}
-		if m, ok := mounts[p]; ok {
-			m.rw = m.rw || rw
-			return
-		}
-		mounts[p] = &mount{path: p, rw: rw}
-	}
-	for _, p := range g.ReadPaths {
-		add(p, false)
-	}
-	for _, p := range g.WritePaths {
-		add(p, true)
-	}
-	for _, p := range g.AllowPaths {
-		add(p, true)
-	}
-	// Unix-socket dirs are the one grant ResolveGrants doesn't
-	// existence-filter (the daemon may mint the dir after launch). bwrap
-	// --bind aborts the launch on a missing source, so bind them with the
-	// -try variant. AF_UNIX connect isn't mediated by Landlock, so once
-	// the dir exists at launch the shared-inode bind is all Linux needs.
-	for _, d := range g.UnixSocketDirs {
-		if m, ok := mounts[d]; ok {
-			m.try = true
-		}
-	}
-
-	// Sort parents before children so nested binds layer correctly.
-	ordered := make([]*mount, 0, len(mounts))
-	for _, m := range mounts {
-		ordered = append(ordered, m)
-	}
-	sort.Slice(ordered, func(i, j int) bool { return ordered[i].path < ordered[j].path })
-
-	// A granted symlink inside another grant already exists in the sandbox
-	// as that symlink, and bwrap >= 0.12 refuses to mount onto it (#302:
-	// /usr/lib64 -> lib under /usr). Drop the bind when it changes nothing.
-	// Otherwise keep it and let bwrap refuse: binding the link's target
-	// instead would let a link the agent planted in a writable tree choose
-	// what gets mounted (e.g. workdir/lib -> /).
-	kept := make([]*mount, 0, len(ordered))
-	for _, m := range ordered {
-		if !redundantLinkMount(m, ordered) {
-			kept = append(kept, m)
-		}
-	}
-	ordered = kept
 
 	// tmpGranted is true only when bare /tmp itself is bound — a scoped
 	// subpath like /tmp/omac-sandbox-tmp-x does not expose the whole shared
@@ -164,25 +106,18 @@ func BuildBwrapArgv(g *Grants, stage2Argv []string) ([]string, error) {
 	// explain the denial, and a protected dir is masked with a read-only
 	// marker dir holding a single .omac-denied file. When no markers are
 	// prepared, the historical /dev/null + empty-tmpfs behavior applies.
-	for _, prot := range g.ProtectedPaths {
-		if !rootGranted && !coveredByAny(prot, ordered) {
-			continue
-		}
-		fi, err := os.Lstat(prot)
-		if err != nil {
-			continue // doesn't exist; nothing to mask
-		}
-		if fi.IsDir() {
+	for _, prot := range maskedProtectedPaths(g, ordered, rootGranted) {
+		if prot.isDir {
 			if g.markerDir != "" {
-				argv = append(argv, "--ro-bind", g.markerDir, prot)
+				argv = append(argv, "--ro-bind", g.markerDir, prot.path)
 			} else {
-				argv = append(argv, "--tmpfs", prot)
+				argv = append(argv, "--tmpfs", prot.path)
 			}
 		} else {
 			if g.markerFile != "" {
-				argv = append(argv, "--ro-bind", g.markerFile, prot)
+				argv = append(argv, "--ro-bind", g.markerFile, prot.path)
 			} else {
-				argv = append(argv, "--ro-bind", "/dev/null", prot)
+				argv = append(argv, "--ro-bind", "/dev/null", prot.path)
 			}
 		}
 	}
@@ -199,6 +134,103 @@ func BuildBwrapArgv(g *Grants, stage2Argv []string) ([]string, error) {
 	argv = append(argv, "--chdir", chdir, "--")
 	argv = append(argv, stage2Argv...)
 	return argv, nil
+}
+
+// buildMounts returns the grant set as a bind list, deduplicated (allow
+// rw wins over read ro for the same path), sorted parents before
+// children, and without the binds bwrap cannot stack or that change
+// nothing: /proc and /dev get fresh mounts, "/" is bound separately in
+// learn mode, and a granted symlink exposed as itself by a parent grant
+// is left alone (redundantLinkMount). rootGranted reports a learn-mode
+// "/" grant. The socket-closed warning reads the same list, so it
+// predicts the argv, not a copy of it.
+func buildMounts(g *Grants) (ordered []*mount, rootGranted bool) {
+	for _, p := range g.AllowPaths {
+		if p == "/" {
+			rootGranted = true
+		}
+	}
+	// Deduplicate: allow (rw) wins over read (ro) for the same path.
+	mounts := map[string]*mount{}
+	add := func(p string, rw bool) {
+		if p == "/proc" || p == "/dev" || p == "/" {
+			return
+		}
+		if m, ok := mounts[p]; ok {
+			m.rw = m.rw || rw
+			return
+		}
+		mounts[p] = &mount{path: p, rw: rw}
+	}
+	for _, p := range g.ReadPaths {
+		add(p, false)
+	}
+	for _, p := range g.WritePaths {
+		add(p, true)
+	}
+	for _, p := range g.AllowPaths {
+		add(p, true)
+	}
+	// Unix-socket dirs are the one grant ResolveGrants doesn't
+	// existence-filter (the daemon may mint the dir after launch). bwrap
+	// --bind aborts the launch on a missing source, so bind them with the
+	// -try variant. AF_UNIX connect isn't mediated by Landlock, so once
+	// the dir exists at launch the shared-inode bind is all Linux needs.
+	for _, d := range g.UnixSocketDirs {
+		if m, ok := mounts[d]; ok {
+			m.try = true
+		}
+	}
+
+	// Sort parents before children so nested binds layer correctly.
+	ordered = make([]*mount, 0, len(mounts))
+	for _, m := range mounts {
+		ordered = append(ordered, m)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].path < ordered[j].path })
+
+	// A granted symlink inside another grant already exists in the sandbox
+	// as that symlink, and bwrap >= 0.12 refuses to mount onto it (#302:
+	// /usr/lib64 -> lib under /usr). Drop the bind when it changes nothing.
+	// Otherwise keep it and let bwrap refuse: binding the link's target
+	// instead would let a link the agent planted in a writable tree choose
+	// what gets mounted (e.g. workdir/lib -> /).
+	kept := make([]*mount, 0, len(ordered))
+	for _, m := range ordered {
+		if !redundantLinkMount(m, ordered) {
+			kept = append(kept, m)
+		}
+	}
+	return kept, rootGranted
+}
+
+// protMask is a protected path bwrap masks: the path and whether it is a
+// directory, which picks the tmpfs or /dev/null shadow (or their marker
+// variants).
+type protMask struct {
+	path  string
+	isDir bool
+}
+
+// maskedProtectedPaths returns the protected paths the bwrap argv masks,
+// in grant order. A protected path is masked when it exists at launch
+// (bwrap cannot mount over a missing path) and a bind covers it — a
+// grant at or above it, or a root grant — because the mask must shadow
+// a bind emitted before it. The socket-closed warning reads the same
+// result, so what it announces matches what the argv does.
+func maskedProtectedPaths(g *Grants, ordered []*mount, rootGranted bool) []protMask {
+	var masks []protMask
+	for _, prot := range g.ProtectedPaths {
+		if !rootGranted && !coveredByAny(prot, ordered) {
+			continue
+		}
+		fi, err := os.Lstat(prot)
+		if err != nil {
+			continue // doesn't exist; nothing to mask
+		}
+		masks = append(masks, protMask{path: prot, isDir: fi.IsDir()})
+	}
+	return masks
 }
 
 // mount is one bwrap bind entry.

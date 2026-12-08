@@ -10,8 +10,9 @@ import (
 )
 
 // closedSocket is a granted Unix socket, or a granted folder for sockets,
-// that the agent still cannot connect to on macOS: protected paths are
-// denied after every allow (see GenerateSBPL).
+// that the agent still cannot connect to: on macOS protected paths are
+// denied after every allow (see GenerateSBPL); on Linux bwrap masks a
+// protected path when a bind covers it (see maskedProtectedPaths).
 type closedSocket struct {
 	grant         string
 	grantIsFolder bool
@@ -35,10 +36,10 @@ type folderSocket struct {
 }
 
 // socketsClosedByProtection checks each socket grant, and each socket
-// directly inside a granted socket folder, against the protected paths.
-// Sockets deeper inside a granted folder, or created after launch, are
-// not found.
-func socketsClosedByProtection(g *Grants) []closedSocket {
+// directly inside a granted socket folder, against the protected paths
+// that actually close it (closes). Sockets deeper inside a granted
+// folder, or created after launch, are not found.
+func socketsClosedByProtection(g *Grants, closes func(prot string) bool) []closedSocket {
 	protectedForms := make(map[string][]string, len(g.ProtectedPaths))
 	for _, p := range g.ProtectedPaths {
 		protectedForms[p] = pathForms(p)
@@ -46,6 +47,9 @@ func socketsClosedByProtection(g *Grants) []closedSocket {
 	protectedBy := func(forms []string) []string {
 		var by []string
 		for _, p := range g.ProtectedPaths {
+			if !closes(p) {
+				continue
+			}
 			if anyUnderAny(forms, protectedForms[p]) {
 				by = append(by, p)
 			}
@@ -141,11 +145,39 @@ func anyUnderAny(paths, roots []string) bool {
 }
 
 // warnSocketsClosedByProtection tells the user how to open each closed
-// socket. Only the built-in protected paths in overridable can be lifted
-// with filesystem.override_deny; any other one is a deny rule of the
-// session.
+// socket under Seatbelt, which denies every protected path after every
+// allow (see GenerateSBPL). Only the built-in protected paths in
+// overridable can be lifted with filesystem.override_deny; any other one
+// is a deny rule of the session.
 func warnSocketsClosedByProtection(stderr io.Writer, g *Grants, overridable []string) {
-	for _, c := range socketsClosedByProtection(g) {
+	warnSocketsClosed(stderr, g, overridable, func(string) bool { return true })
+}
+
+// warnSocketsClosedByBwrapProtection is the Linux variant: bwrap masks a
+// protected path only when a bind covers it (maskedProtectedPaths), so a
+// granted socket inside a protected tree stays connectable until a
+// broader grant covers the tree. The built-in case is the facade bridge
+// socket when Linux has no XDG_RUNTIME_DIR: it then lives under the
+// protected omac state dir, and a grant over that dir (say over ~) drops
+// the agent's Unix transport back to the loopback TCP one.
+func warnSocketsClosedByBwrapProtection(stderr io.Writer, g *Grants, overridable []string) {
+	ordered, rootGranted := buildMounts(g)
+	masks := maskedProtectedPaths(g, ordered, rootGranted)
+	closed := func(prot string) bool {
+		for _, m := range masks {
+			if m.path == prot {
+				return true
+			}
+		}
+		return false
+	}
+	warnSocketsClosed(stderr, g, overridable, closed)
+}
+
+// warnSocketsClosed prints one warning per socket the protection really
+// closes, with the steps that open it.
+func warnSocketsClosed(stderr io.Writer, g *Grants, overridable []string, closes func(prot string) bool) {
+	for _, c := range socketsClosedByProtection(g, closes) {
 		var builtIn, denyRules []string
 		for _, p := range c.protectedBy {
 			if slices.Contains(overridable, p) {
