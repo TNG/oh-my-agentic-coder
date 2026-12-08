@@ -61,10 +61,6 @@ func LegacyCacheDir() string {
 // dev+ino identity when both stat — which also recognizes a case-variant
 // spelling on a case-insensitive volume — falling back to the
 // canonical-spelling comparison when either path does not.
-// sameDirectory reports whether a and b name the same directory: the
-// dev+ino identity when both stat — which also recognizes a case-variant
-// spelling on a case-insensitive volume — falling back to the
-// canonical-spelling comparison when either path does not.
 func sameDirectory(a, b string) bool {
 	ai, aerr := os.Stat(a)
 	bi, berr := os.Stat(b)
