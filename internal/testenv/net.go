@@ -71,9 +71,9 @@ func RequireUnixSocket(tb testing.TB) {
 
 // RequireUnixSocketStrict fails when the environment denies AF_UNIX sockets.
 // Security tests use it so a denied capability cannot read as the property
-// holding. A filesystem that cannot host AF_UNIX sockets at all, such as a WSL2
-// checkout on a DrvFs mount, skips instead: no probe can make the test run
-// there, and a permanent red run would not test the property either.
+// holding. When the filesystem cannot host AF_UNIX sockets at all, such as a
+// WSL2 checkout on a DrvFs mount, it skips outside CI and fails under GitHub
+// Actions, where the runner is expected to offer the capability.
 func RequireUnixSocketStrict(tb testing.TB) {
 	tb.Helper()
 	err := probeUnixSocket()
@@ -81,7 +81,7 @@ func RequireUnixSocketStrict(tb testing.TB) {
 		return
 	}
 	if unixSocketUnsupported(err) {
-		tb.Skipf("%v: this filesystem cannot host AF_UNIX sockets here, so the property is untested", err)
+		SkipOrFailCI(tb, "%v: this filesystem cannot host AF_UNIX sockets here, so the property is untested", err)
 	}
 	tb.Fatalf("%v: this test needs a working AF_UNIX socket; run the security suite outside a sandbox that forbids it", err)
 }
