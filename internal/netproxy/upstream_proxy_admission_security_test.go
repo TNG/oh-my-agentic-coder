@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
 )
 
 // Admission on the chained-proxy path.
@@ -95,6 +97,7 @@ func TestSecurityChainedProxyDeniesLoopbackByResolvedAddress(t *testing.T) {
 // the admission pipeline would never permit, and confirms the tunnel never
 // reaches that address.
 func TestSecurityChainedProxyPinsResolvedAddress(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
 	echo := startEchoListener(t)
 	defer echo.Close()
 

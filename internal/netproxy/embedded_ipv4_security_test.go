@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
 )
 
 // Address-spelling invariance of the egress policy.
@@ -176,6 +178,7 @@ func (d *canonicalPolicyDialer) DialTunnel(_ context.Context, _ string, _ int, a
 }
 
 func TestSecurityNAT64TransportPinned(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
 	for _, ip := range []string{"64:ff9b::5db8:d822", "64:ff9b:1::5db8:d822"} {
 		t.Run(ip, func(t *testing.T) {
 			echo := startEchoListener(t)
@@ -216,6 +219,7 @@ func TestSecurityNAT64TransportPinned(t *testing.T) {
 }
 
 func TestSecurityCanonicalAddressWire(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
 	for _, chained := range []bool{false, true} {
 		for _, forward := range []bool{false, true} {
 			for _, tc := range []struct {

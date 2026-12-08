@@ -13,6 +13,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/approval"
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 type recAuditor struct {
@@ -71,6 +72,7 @@ func gateSet(t *testing.T) *approval.Set {
 // paths and methods it receives.
 func gatedFacade(t *testing.T, ap Approver) (*Facade, *recAuditor, func() []string) {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	var mu sync.Mutex
 	var seen []string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -348,6 +350,7 @@ func TestGate_ForwardsTheMatchedPathAndStripsOverride(t *testing.T) {
 }
 
 func TestGate_UngatedRouteIsUnchanged(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var got string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.URL.Path }))
 	defer up.Close()

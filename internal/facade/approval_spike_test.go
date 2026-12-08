@@ -13,10 +13,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 func spikeFacade(t *testing.T, upstream http.Handler) (*Facade, *httptest.Server) {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	up := httptest.NewServer(upstream)
 	t.Cleanup(up.Close)
 	port := up.Listener.Addr().(*net.TCPAddr).Port
@@ -56,6 +59,7 @@ func TestSpike_UpstreamSeesPathAndOverrideHeaders(t *testing.T) {
 
 func serve(t *testing.T, h http.Handler) string {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv.Listener.Addr().String()

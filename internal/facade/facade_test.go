@@ -14,63 +14,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
-// skipOrFailCI skips locally but fails in CI (GITHUB_ACTIONS=true), so a
-// missing capability there reads as an infrastructure regression instead of
-// a silently green run with zero coverage from the gated tests.
-func skipOrFailCI(t *testing.T, format string, args ...any) {
-	t.Helper()
-	msg := fmt.Sprintf(format, args...)
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		t.Fatal(msg)
-	}
-	t.Skip(msg)
-}
-
-// requireUnixSocket skips locally when AF_UNIX listen/dial is not permitted
-// in the current environment (e.g. some sandboxes), mirroring the inline
-// probe the older integration tests do; in CI it fails the test instead.
-func requireUnixSocket(t *testing.T) {
-	t.Helper()
-	probeDir, err := os.MkdirTemp(".", "omac-probe-")
-	if err != nil {
-		skipOrFailCI(t, "mkdir temp: %v", err)
-	}
-	defer os.RemoveAll(probeDir)
-	ps := filepath.Join(probeDir, "p.sock")
-	pl, err := net.Listen("unix", ps)
-	if err != nil {
-		skipOrFailCI(t, "unix listen not permitted: %v", err)
-	}
-	c, err := net.Dial("unix", ps)
-	if err != nil {
-		pl.Close()
-		skipOrFailCI(t, "unix dial not permitted: %v", err)
-	}
-	c.Close()
-	pl.Close()
-}
-
 func TestFacadePlainHTTPAndSSE(t *testing.T) {
-	// Probe whether unix-socket connect is permitted at all.
-	probeDir, err := os.MkdirTemp(".", "omac-probe-")
-	if err != nil {
-		t.Skip("mkdir temp:", err)
-	}
-	defer os.RemoveAll(probeDir)
-	probeSock := filepath.Join(probeDir, "p.sock")
-	pl, err := net.Listen("unix", probeSock)
-	if err != nil {
-		t.Skip("unix listen not permitted in this environment:", err)
-	}
-	if c, err := net.Dial("unix", probeSock); err != nil {
-		pl.Close()
-		t.Skip("unix dial not permitted in this environment:", err)
-	} else {
-		c.Close()
-	}
-	pl.Close()
+	testenv.RequireUnixSocket(t)
 
 	// 1. Upstream sidecar: /status (200), /sse (streaming).
 	mux := http.NewServeMux()
@@ -175,23 +124,8 @@ func TestFacadePlainHTTPAndSSE(t *testing.T) {
 // The upstream is an in-process httptest server — the same transport-level
 // round-trip omac performs against a real Python subprocess at runtime.
 func TestFacadeEchoLikeRest(t *testing.T) {
-	probeDir, err := os.MkdirTemp(".", "omac-probe-")
-	if err != nil {
-		t.Skip("mkdir temp:", err)
-	}
-	defer os.RemoveAll(probeDir)
-	ps := filepath.Join(probeDir, "p.sock")
-	pl, err := net.Listen("unix", ps)
-	if err != nil {
-		t.Skip("unix listen not permitted:", err)
-	}
-	if c, err := net.Dial("unix", ps); err != nil {
-		pl.Close()
-		t.Skip("unix dial not permitted:", err)
-	} else {
-		c.Close()
-	}
-	pl.Close()
+	testenv.RequireUnixSocket(t)
+	testenv.RequireLoopback(t)
 
 	// Fake "echo-rest" upstream.
 	mux := http.NewServeMux()
@@ -516,7 +450,7 @@ func TestSkillDocDiscovery(t *testing.T) {
 // recorder path can't exercise ReverseProxy), so it skips where AF_UNIX is
 // unavailable, like the other integration tests in this file.
 func TestSkillDocDiscoveryFallthrough(t *testing.T) {
-	requireUnixSocket(t)
+	testenv.RequireUnixSocket(t)
 
 	// Fake upstream that records the path it received.
 	var mu sync.Mutex

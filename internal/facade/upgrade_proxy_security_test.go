@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // The Upgrade path.
@@ -45,8 +46,12 @@ type fakeSidecar struct {
 
 // startSidecar listens on loopback. reply is written to each accepted
 // connection before reading begins; empty means answer nothing at all.
+// startSidecar probes loopback with the skip variant because non-security
+// tests use it too. A TestSecurity* caller must call sectest first, so a
+// missing capability fails instead of skipping.
 func startSidecar(t *testing.T, reply string) *fakeSidecar {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("sidecar listen: %v", err)

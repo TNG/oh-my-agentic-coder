@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 const sidecarPython = `
@@ -120,37 +121,15 @@ func TestEchoRestEndToEnd(t *testing.T) {
 	}
 
 	// Can we listen + dial on loopback at all?
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skip("tcp listen denied:", err)
-	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	probe.Close()
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 200*time.Millisecond)
-	if err == nil {
-		c.Close()
-	} else if !strings.Contains(err.Error(), "refused") {
-		t.Skip("tcp connect denied:", err)
-	}
+	testenv.RequireLoopback(t)
 
 	// Can we use a unix socket here?
+	testenv.RequireUnixSocket(t)
 	workDir, err := os.MkdirTemp(".", "omac-itest-")
 	if err != nil {
 		t.Skip("mkdir:", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(workDir) })
-	probeSock := filepath.Join(workDir, "probe.sock")
-	pl, err := net.Listen("unix", probeSock)
-	if err != nil {
-		t.Skip("unix listen denied:", err)
-	}
-	if c, err := net.Dial("unix", probeSock); err != nil {
-		pl.Close()
-		t.Skip("unix dial denied:", err)
-	} else {
-		c.Close()
-	}
-	pl.Close()
 
 	// Write the sidecar script to the working dir and start Python.
 	script := filepath.Join(workDir, "sidecar.py")

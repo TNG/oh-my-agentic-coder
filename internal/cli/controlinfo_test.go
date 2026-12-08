@@ -3,8 +3,6 @@ package cli
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,37 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
-
-// skipOrFailCI skips locally but fails in CI (GITHUB_ACTIONS=true), so a
-// missing capability there reads as an infrastructure regression instead of
-// a silently green run with zero coverage from the gated tests.
-func skipOrFailCI(t *testing.T, format string, args ...any) {
-	t.Helper()
-	msg := fmt.Sprintf(format, args...)
-	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		t.Fatal(msg)
-	}
-	t.Skip(msg)
-}
-
-// requireLoopbackDial skips locally when this environment forbids connecting
-// to 127.0.0.1 (some sandboxes deny loopback TCP connect); in CI it fails
-// the test instead.
-func requireLoopbackDial(t *testing.T) {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		skipOrFailCI(t, "loopback listen not permitted: %v", err)
-	}
-	defer ln.Close()
-	c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
-	if err != nil {
-		skipOrFailCI(t, "loopback dial not permitted in this environment: %v", err)
-	}
-	c.Close()
-}
 
 func TestControlInfoRoundTrip(t *testing.T) {
 	// Isolate the record directory: controlInfoDir() uses registry.GlobalDir()
@@ -87,7 +57,7 @@ func TestNotifyReloadNoServe(t *testing.T) {
 }
 
 func TestNotifyReloadHitsControlPlane(t *testing.T) {
-	requireLoopbackDial(t)
+	testenv.RequireLoopback(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	var gotDir string

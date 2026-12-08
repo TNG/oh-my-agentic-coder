@@ -100,10 +100,10 @@ func bodyDrainingSidecarPort(t *testing.T) int {
 
 func bodyOfSize(n int64) []byte { return bytes.Repeat([]byte("x"), int(n)) }
 
-// TestFacadeBodyLimitIsInclusive: a body of exactly the limit passes, one
+// TestSecurityFacadeBodyLimitIsInclusive: a body of exactly the limit passes, one
 // byte more is refused with 413, whether it announces its length or is chunked,
 // on the plain path and on the WebSocket upgrade path.
-func TestFacadeBodyLimitIsInclusive(t *testing.T) {
+func TestSecurityFacadeBodyLimitIsInclusive(t *testing.T) {
 	sectest.RequireLoopbackListener(t)
 	const limit = 4096
 

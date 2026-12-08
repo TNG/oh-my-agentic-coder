@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // countingListener counts accepted and closed connections so tests can see
@@ -52,9 +54,10 @@ type countingUpstream struct {
 
 func newCountingUpstream(t *testing.T, h http.Handler) *countingUpstream {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		skipOrFailCI(t, "loopback listen not permitted: %v", err)
+		t.Fatalf("loopback listen: %v", err)
 	}
 	ln := &countingListener{Listener: inner}
 	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: h}}
