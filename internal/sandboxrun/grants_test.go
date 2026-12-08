@@ -83,11 +83,13 @@ func TestResolveGrantsBaselineIncluded(t *testing.T) {
 // TestResolveGrantsKeepsDarwinAuditDirProtectedUnderHomeGrant asserts that
 // the audit trail's macOS default directory stays a protected path when the
 // whole home is granted read-write: ~/Library/Logs/omac is where the trail
-// lives without an XDG_STATE_HOME redirect, and a grant covering ~/Library
-// must not let a session read the shared trail or truncate its own. The
-// grants layer is where the rule lands (the sandbox builders deny every
-// ProtectedPaths entry regardless of grants); the Keychains integration
-// test exercises that emission end-to-end.
+// lives without an XDG_STATE_HOME redirect. The entry closes that path under
+// the grant; on macOS a grant over an ancestor (for example ~/Library) can
+// still rename ~/Library/Logs and move the trail out of the deny (see
+// docs/security.md#filesystem), so this test pins the protected-list entry,
+// not immunity to an ancestor rename. The grants layer is where the rule
+// lands (the sandbox builders deny every ProtectedPaths entry regardless of
+// grants); the Keychains integration test exercises that emission end-to-end.
 func TestResolveGrantsKeepsDarwinAuditDirProtectedUnderHomeGrant(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the audit trail's ~/Library/Logs/omac default is darwin-only; elsewhere the trail lives in the protected state dir")
@@ -107,7 +109,7 @@ func TestResolveGrantsKeepsDarwinAuditDirProtectedUnderHomeGrant(t *testing.T) {
 	}
 	auditDir := filepath.Join(home, "Library", "Logs", "omac")
 	if !slices.Contains(g.ProtectedPaths, auditDir) {
-		t.Errorf("a read-write grant over the home must not reach the audit trail: %s is missing from the protected paths %v", auditDir, g.ProtectedPaths)
+		t.Errorf("a read-write grant over the home must keep the audit dir in the protected paths: %s is missing from %v", auditDir, g.ProtectedPaths)
 	}
 }
 

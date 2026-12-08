@@ -192,8 +192,11 @@ func darwinBaseline() Baseline {
 			// omac's darwin audit dir: without an XDG_STATE_HOME
 			// redirect the audit trail defaults to
 			// ~/Library/Logs/omac/audit while the sandbox log stays
-			// in the state dir. A grant covering ~/Library must not
-			// reach the record of what a session did.
+			// in the state dir. The deny closes this path under a
+			// broader grant; on macOS a grant over an ancestor
+			// (for example ~/Library) can still rename
+			// ~/Library/Logs and move the trail out of the deny
+			// (see docs/security.md#filesystem).
 			"~/Library/Logs/omac",
 			// keychains / password stores
 			"~/Library/Keychains",

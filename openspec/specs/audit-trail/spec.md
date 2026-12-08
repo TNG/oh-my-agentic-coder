@@ -241,8 +241,9 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 
 - **WHEN** the default persistent path is used
 - **THEN** the baseline's protected paths cover the audit directory, so the confined child cannot read the shared trail or truncate its own while it stays at the protected path
-- **AND** on Linux a broader grant over its parent tree (for example over `~`) cannot move it, because the mask is a mount point
-- **AND** on macOS a grant that also covers a folder above the audit directory can rename that folder and move the tree out from under the deny, so the trail's parent must stay outside granted trees
+- **AND** on Linux renaming the protected directory itself fails because the mask is a mount point, but a broader grant over its parent tree (for example over `~`) can still rename a folder above it and move the real tree, so a later launch can read the moved trail
+- **AND** on macOS a grant that also covers a folder above the audit directory can rename that folder and move the tree out from under the deny
+- **AND** the trail's parent must stay outside granted trees on both platforms
 
 #### Scenario: Directory and file permissions
 
