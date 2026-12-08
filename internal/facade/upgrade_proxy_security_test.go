@@ -46,6 +46,9 @@ type fakeSidecar struct {
 
 // startSidecar listens on loopback. reply is written to each accepted
 // connection before reading begins; empty means answer nothing at all.
+// startSidecar probes loopback with the skip variant because non-security
+// tests use it too. A TestSecurity* caller must call sectest first, so a
+// missing capability fails instead of skipping.
 func startSidecar(t *testing.T, reply string) *fakeSidecar {
 	t.Helper()
 	testenv.RequireLoopback(t)

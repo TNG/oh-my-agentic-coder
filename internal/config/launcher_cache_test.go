@@ -51,7 +51,6 @@ func TestLoadLauncherCacheScope(t *testing.T) {
 }
 
 func TestLoadLauncherRejectsInvalidCacheScope(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	ocDir := filepath.Join(dir, ".opencode")
 	if err := os.MkdirAll(ocDir, 0o755); err != nil {

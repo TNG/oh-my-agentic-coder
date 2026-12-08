@@ -23,7 +23,9 @@ func SkipOrFailCI(tb testing.TB, format string, args ...any) {
 
 // RequireLoopback skips the test when the process may not bind and connect to
 // 127.0.0.1. Some sandboxes permit the bind but deny the connect, so a test
-// that listens successfully still cannot talk to its own listener.
+// that listens successfully still cannot talk to its own listener. Security
+// tests must use sectest.RequireLoopbackListener instead: a skip there would
+// read as the property holding.
 func RequireLoopback(tb testing.TB) {
 	tb.Helper()
 	if err := probeLoopback(); err != nil {
@@ -55,25 +57,44 @@ func probeLoopback() error {
 	return nil
 }
 
-// RequireUnixSocket is RequireLoopback for AF_UNIX sockets. The probe lives in
-// the working directory because some environments allow sockets there and
-// nowhere else.
+// RequireUnixSocket skips the test when the process may not bind and connect
+// to an AF_UNIX socket. The probe lives in the working directory because some
+// environments allow sockets there and nowhere else. Security tests must use
+// sectest.RequireUnixSocket instead: a skip there would read as the property
+// holding.
 func RequireUnixSocket(tb testing.TB) {
 	tb.Helper()
+	if err := probeUnixSocket(); err != nil {
+		SkipOrFailCI(tb, "%v", err)
+	}
+}
+
+// RequireUnixSocketStrict fails, never skips, when AF_UNIX sockets are
+// unavailable. Security tests use it so a missing capability cannot read as
+// the property holding.
+func RequireUnixSocketStrict(tb testing.TB) {
+	tb.Helper()
+	if err := probeUnixSocket(); err != nil {
+		tb.Fatalf("%v: this test needs a working AF_UNIX socket; run the security suite outside a sandbox that forbids it", err)
+	}
+}
+
+func probeUnixSocket() error {
 	dir, err := os.MkdirTemp(".", "omac-probe-")
 	if err != nil {
-		SkipOrFailCI(tb, "mkdir temp: %v", err)
+		return fmt.Errorf("cannot create a socket probe dir (%w)", err)
 	}
 	defer os.RemoveAll(dir)
 	socket := filepath.Join(dir, "p.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
-		SkipOrFailCI(tb, "unix listen not permitted: %v", err)
+		return fmt.Errorf("cannot bind an AF_UNIX socket (%w)", err)
 	}
 	defer ln.Close()
 	c, err := net.Dial("unix", socket)
 	if err != nil {
-		SkipOrFailCI(tb, "unix dial not permitted: %v", err)
+		return fmt.Errorf("cannot connect to an AF_UNIX socket (%w)", err)
 	}
 	c.Close()
+	return nil
 }

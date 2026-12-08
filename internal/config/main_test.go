@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
@@ -26,4 +27,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
+}
+
+// TestTestMainIsolatesHome keeps the isolation above load-bearing: remove it
+// and a test that fakes only its workdir reads the developer's real config.
+func TestTestMainIsolatesHome(t *testing.T) {
+	if home := os.Getenv("HOME"); !strings.HasPrefix(home, os.TempDir()) {
+		t.Fatalf("HOME = %q, want a temp dir; TestMain must isolate it", home)
+	}
 }

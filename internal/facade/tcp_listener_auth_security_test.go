@@ -15,7 +15,6 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/intent"
 	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
-	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // Who may talk to the facade.
@@ -168,7 +167,7 @@ func TestSecurityTCPAuthRejectsNonLoopbackSource(t *testing.T) {
 // is the accepting listener that identifies the transport.
 func TestSecurityUnixSocketExemptByTransportFlag(t *testing.T) {
 	sectest.RequireLoopbackListener(t)
-	testenv.RequireUnixSocket(t)
+	sectest.RequireUnixSocket(t)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

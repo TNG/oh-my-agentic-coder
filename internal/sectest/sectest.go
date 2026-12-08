@@ -17,3 +17,10 @@ func RequireLoopbackListener(tb testing.TB) {
 	tb.Helper()
 	testenv.RequireLoopbackStrict(tb)
 }
+
+// RequireUnixSocket fails when the environment forbids binding or connecting
+// to an AF_UNIX socket.
+func RequireUnixSocket(tb testing.TB) {
+	tb.Helper()
+	testenv.RequireUnixSocketStrict(tb)
+}
