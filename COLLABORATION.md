@@ -30,9 +30,13 @@
 - **Title:** plain descriptive sentence or noun phrase framing the
   problem (e.g. `WSL: keychain registration fails with unhelpful D-Bus
   error`).
-- Cite code with `path/to/file.go:NN` so it is jumpable.
-- Use `- [ ]` checkboxes for actionable sub-items.
-- Add an `Acceptance criteria` checklist for substantive work.
+- Describe the problem, not the solution: what is broken or missing, how
+  to reproduce it, the outcome you expect and what it blocks. Leave the
+  discovery and implementation details to the assignee.
+- A suggested fix is optional. Include one only if you reviewed and
+  understood it yourself; leave out a proposal a coding agent wrote that
+  you did not read. Code references (`path/to/file.go:NN`) and `- [ ]`
+  sub-items belong in that section.
 - Always include the *why* — an issue without motivation is untriageable.
 - Labels are helpful and recommended (`bug`, `enhancement`,
   `security`, `documentation`, `agent-created`).
