@@ -303,8 +303,8 @@ Before opening one:
    expected, and what it blocks.
 3. **Include your environment.** Paste the output of `omac doctor`, your OS and
    version, and the harness you were running (for example `claude-code` on
-   Ubuntu 24.04). Issues are public: first remove private details such as
-   user names in paths, internal hostnames and tokens.
+   Ubuntu 24.04). Issues are public: remove private details such as user
+   names in paths, internal hostnames and tokens before posting.
 
 Keep it concise. The [collaboration guide](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) has
 the full set of expectations for issue formatting.

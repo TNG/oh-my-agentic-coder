@@ -55,8 +55,8 @@ body:
       label: Evidence
       description: |
         omac and harness version, OS, logs, `omac doctor` output. Issues are
-        public: first remove private details such as user names in paths,
-        internal hostnames and tokens.
+        public: remove private details such as user names in paths, internal
+        hostnames and tokens before posting.
     validations:
       required: false
   - type: textarea
