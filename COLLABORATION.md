@@ -42,8 +42,8 @@
   you did not read. Code references (`path/to/file.go:NN`) and `- [ ]`
   sub-items belong in that section.
 - Always include the *why* — an issue without motivation is untriageable.
-- Labels are helpful and recommended (`bug`, `enhancement`,
-  `security`, `documentation`).
+- The forms add the `bug` or `enhancement` label. Further labels are
+  helpful and recommended (for example `security`, `documentation`).
 
 ## Pull Request rules
 
