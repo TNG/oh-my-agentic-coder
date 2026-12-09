@@ -42,7 +42,7 @@ body:
     id: expected-behavior
     attributes:
       label: Expected behavior
-      description: The outcome you expected, stated as an outcome rather than as a fix.
+      description: How you expect the application to behave.
     validations:
       required: true
   - type: textarea

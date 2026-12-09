@@ -36,7 +36,7 @@ body:
     id: expected-outcome
     attributes:
       label: Expected outcome
-      description: The outcome you want, stated as an outcome rather than as an implementation.
+      description: The outcome you want.
     validations:
       required: true
   - type: textarea
