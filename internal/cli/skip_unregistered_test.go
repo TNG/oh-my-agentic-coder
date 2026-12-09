@@ -424,6 +424,34 @@ func TestCheckGlobalDriftSkipUnregisteredPassesChangedAndBroken(t *testing.T) {
 	}
 }
 
+// Under the flag serve lists the changed and broken user-global skills it
+// starts without, with the command that fixes each, like `omac start`. The
+// run fails later on purpose, at the missing --workdir, after the report.
+func TestRunServeSkipUnregisteredListsRefusedGlobalSkills(t *testing.T) {
+	isolateHome(t)
+	changed := stageUserGlobalSkill(t, "changed")
+	writeSidecarManifest(t, changed, "changed")
+	broken := stageUserGlobalSkill(t, "broken")
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "changed", Harness: "opencode", SkillDir: changed, BundleHash: "sha256:stale"},
+		{Name: "broken", Harness: "opencode", SkillDir: broken, BundleHash: bundleHashOf(t, broken)},
+	}}
+	if err := registry.SaveGlobal(reg); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	env, stderr := launchTestEnv(t, t.TempDir())
+	code := runServe([]string{"--no-inner", "--no-sandbox", "--skip-unregistered", "--workdir", missing}, env)
+	out := stderr()
+	if code != ExitIOError || !strings.Contains(out, "pre-activate") {
+		t.Fatalf("exit = %d, want ExitIOError at pre-activate\n%s", code, out)
+	}
+	assertContains(t, out, "omac serve: 2 skill(s) will not run this session",
+		"Current version not approved", "changed — re-register with: omac register changed --harness opencode --global --force",
+		"Broken omac.yaml", "broken — re-register with: omac register broken --harness opencode --global --force")
+}
+
 // bringUp leaves a changed skill to the spawn gate under the flag, the same
 // rule start applies.
 func TestBringUpSkipUnregisteredLeavesDriftToGate(t *testing.T) {
