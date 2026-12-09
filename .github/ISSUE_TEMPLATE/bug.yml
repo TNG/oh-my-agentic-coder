@@ -63,8 +63,11 @@ body:
         such as user names in paths, internal hostnames and tokens before
         posting.
       placeholder: |
-        omac 0.15.0, macOS 15.2, claude-code
-        Then paste the output of omac doctor.
+        Harness: claude-code 2.1.0
+
+        <output of omac doctor>
+
+        <relevant logs>
     validations:
       required: true
   - type: textarea
