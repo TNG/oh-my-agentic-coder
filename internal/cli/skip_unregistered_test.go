@@ -16,12 +16,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
+	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/secrets"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
+	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
 )
 
 func TestRemovedAcceptSkillChangesFlagNamesReplacement(t *testing.T) {
@@ -102,6 +105,24 @@ func appendToManifest(t *testing.T, dir, block string) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+block)
+}
+
+// stageEarlierApproval leaves the files of name at an approved v1 while its
+// registration records a later v2, as after switching back to an older
+// branch. Its sidecar is this test binary, so a launch can run it.
+func stageEarlierApproval(t *testing.T, wd, name string) (dir, v1 string) {
+	t.Helper()
+	dir = stageApprovedSkill(t, wd, name)
+	writeTestSidecarManifest(t, dir, name)
+	reregister(t, wd, name, dir)
+	v1 = bundleHashOf(t, dir)
+	skillMD := filepath.Join(dir, "SKILL.md")
+	writeTestFile(t, skillMD, "v2\n")
+	reregister(t, wd, name, dir)
+	if err := os.Remove(skillMD); err != nil {
+		t.Fatal(err)
+	}
+	return dir, v1
 }
 
 // requiredRegionField is an omac.yaml config block with one required field no
@@ -245,21 +266,11 @@ func TestStartWithoutFlagStillChecksValuesOfRefusedSkills(t *testing.T) {
 }
 
 // A changed skill whose files match a version approved earlier runs that
-// version's snapshot under the flag, and the launch says so.
+// version's snapshot under the flag.
 func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
 	isolateHome(t)
 	wd := t.TempDir()
-	dir := stageApprovedSkill(t, wd, "demo")
-	v1 := bundleHashOf(t, dir)
-
-	// v2: edited and registered again with --force.
-	skillMD := filepath.Join(dir, "SKILL.md")
-	writeTestFile(t, skillMD, "v2\n")
-	reregister(t, wd, "demo", dir)
-	// Back on v1, for example after switching branches.
-	if err := os.Remove(skillMD); err != nil {
-		t.Fatal(err)
-	}
+	_, v1 := stageEarlierApproval(t, wd, "demo")
 	reg, err := registry.Load(wd)
 	if err != nil {
 		t.Fatal(err)
@@ -288,8 +299,21 @@ func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
 	if len(flagged.gate.earlier) != 1 {
 		t.Fatalf("earlier = %+v, want demo", flagged.gate.earlier)
 	}
-	assertContains(t, earlierApprovalLine("omac start", flagged.gate.earlier[0]),
-		"runs a version approved earlier", "omac register demo --harness opencode --force")
+}
+
+// The launch warns about the earlier approved version it runs and audits it.
+func TestSkipUnregisteredRunsEarlierApprovalWithWarning(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	stageEarlierApproval(t, wd, "demo")
+
+	code, out, logged := launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, `omac start: warning: skill "demo"`, "runs a version approved earlier",
+		"omac register demo --harness opencode --force")
+	assertContains(t, logged, `"skill":"demo"`, `"state":"earlier-approval"`)
 }
 
 // With the flag, values are read after the gate: an approved skill must still
@@ -477,6 +501,66 @@ func TestBringUpSkipUnregisteredLeavesDriftToGate(t *testing.T) {
 	sr = s.bringUp(reg.Registered[0], dir, wd, "ns", "", cfg)
 	if !strings.Contains(sr.Detail, "not host-approved") || !strings.Contains(sr.Detail, "omac register demo --harness opencode --force") {
 		t.Errorf("with the flag: detail = %q, want the spawn gate's refusal", sr.Detail)
+	}
+}
+
+// serve runs the earlier approved version under the flag, and warns and
+// audits it like start.
+func TestBringUpSkipUnregisteredRunsEarlierApprovalWithWarning(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	rec := &recordingAuditor{}
+	s.auditor = rec
+	s.sup = supervisor.New(nil, audit.Nop(), skillSpawnAuthorizer)
+	t.Cleanup(func() { s.sup.ShutdownAll(5 * time.Second) })
+	s.skipUnregistered = true
+	wd := t.TempDir()
+	dir, _ := stageEarlierApproval(t, wd, "demo")
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadWorkdirConfig(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sr := s.bringUp(reg.Registered[0], dir, wd, "ns", "", cfg)
+	if sr.State != facade.RouteReady {
+		t.Fatalf("state = %s (%s), want ready", sr.State, sr.Detail)
+	}
+	assertContains(t, stderr(), `omac serve: warning: skill "demo"`, "runs a version approved earlier")
+	if !slices.ContainsFunc(rec.events, func(ev audit.Event) bool {
+		return ev.Type == audit.TypeRouteState && ev.Skill == "demo" && ev.State == "earlier-approval"
+	}) {
+		t.Errorf("audit events = %+v, want an earlier-approval route.state for demo", rec.events)
+	}
+}
+
+// serve audits the unregistered skills it goes on without right after
+// session.start. The run starts and ends a real inner command.
+func TestRunServeAuditsSkippedUnregisteredInsideSession(t *testing.T) {
+	isolateHome(t)
+	stageUserGlobalSkill(t, "weather")
+	trueBin, err := exec.LookPath("true")
+	if err != nil {
+		t.Skipf("no true binary on PATH: %v", err)
+	}
+	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+
+	env, stderr := launchTestEnv(t, t.TempDir())
+	if code := runServe([]string{"--no-sandbox", "--skip-unregistered", "--audit-log", auditPath, "--inner", trueBin}, env); code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
+	}
+	logged, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(logged), `"type":"session.start"`)
+	skip := strings.Index(string(logged), `"state":"skipped-unregistered"`)
+	if start < 0 || skip < start {
+		t.Errorf("want a skipped-unregistered route.state after session.start:\n%s", logged)
 	}
 }
 

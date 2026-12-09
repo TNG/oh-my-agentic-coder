@@ -2,7 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,11 +35,15 @@ import (
 // launch tests, because the facade socket path there must stay short.
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
-// (see captureSandboxRun).
+// (see captureSandboxRun), and as a healthy sidecar (see
+// writeTestSidecarManifest).
 func TestMain(m *testing.M) {
 	testenv.ClearXDGBaseDirs()
 	if isSandboxRunCapture() {
 		captureSandboxRun()
+	}
+	if len(os.Args) == 3 && os.Args[1] == testSidecarArg {
+		serveTestSidecar(os.Args[2])
 	}
 	// A launch test whose native profile reaches exec runs {{self}}, which is
 	// this test binary; without this exit it would rerun the whole suite.
@@ -47,6 +53,31 @@ func TestMain(m *testing.M) {
 	keyring.MockInit()
 	clearHarnessHomeEnvs()
 	os.Exit(runWithTestPTYSocketParent(m))
+}
+
+// testSidecarArg makes this test binary run as a sidecar: it answers every
+// request, including the health check, with 200.
+const testSidecarArg = "omac-test-sidecar"
+
+func serveTestSidecar(port string) {
+	err := http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
+
+// writeTestSidecarManifest writes an omac.yaml whose sidecar is this test
+// binary, so a launch can start the skill for real.
+func writeTestSidecarManifest(t *testing.T, dir, name string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf("name: %s\ntype: skill\nsidecar:\n  command: [%q, %q, \"${SIDECAR_PORT}\"]\n  mount: %s\n",
+		name, exe, testSidecarArg, name)
+	if err := os.WriteFile(filepath.Join(dir, "omac.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func runWithTestPTYSocketParent(m *testing.M) int {

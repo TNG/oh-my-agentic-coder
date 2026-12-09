@@ -492,10 +492,16 @@ func runServe(args []string, env *Env) int {
 	}
 	fmt.Fprintf(env.Stdout, "omac serve: control plane on %s; facade on 127.0.0.1:%d\n", controlURL, srv.tcpPort)
 
+	// startSession audits the session start, then the skills it goes on
+	// without, on both paths below.
+	startSession := func(backend string) {
+		auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, backend))
+		srv.auditSkippedUnregistered()
+	}
+
 	// --no-inner: run the control plane only (testing / headless drivers).
 	if noInner {
-		auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, ""))
-		srv.auditSkippedUnregistered()
+		startSession("")
 		fmt.Fprintf(env.Stdout, "OMAC_CONTROL_BASE=%s\n", controlURL)
 		// Safe to print the tokens here: --no-inner has no sandbox child, so
 		// stdout is owned by the same host process that launched omac and that
@@ -685,8 +691,7 @@ func runServe(args []string, env *Env) int {
 	if sandboxed {
 		backend = profName
 	}
-	auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, backend))
-	srv.auditSkippedUnregistered()
+	startSession(backend)
 	auditor.Emit(audit.InnerExec(argv, profName, sandboxed))
 
 	// Run the inner command (opencode serve) in the sandbox, with the
@@ -1231,7 +1236,8 @@ func (s *serveServer) dirActLock(absDir string) *sync.Mutex {
 // ---- cold-start: global skills ----
 
 // auditSkippedUnregistered records the skills checkGlobalDrift left out. It
-// runs right after session.start, so the events fall inside the session.
+// runs right after session.start (see startSession in runServe), so the
+// events fall inside the session.
 func (s *serveServer) auditSkippedUnregistered() {
 	for _, name := range s.skippedUnregistered {
 		s.aud().Emit(audit.RouteStateEvent(name, facade.GlobalNamespace, "skipped-unregistered", "started with --skip-unregistered"))
