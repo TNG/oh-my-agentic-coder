@@ -1,0 +1,403 @@
+package cli
+
+// Issue #567: --skip-unregistered also starts without the registered skills
+// omac cannot vouch for (changed since registration, or with a broken
+// omac.yaml), on `omac start` and `omac serve` alike, and the removed
+// --accept-skill-changes names its replacement.
+//
+// The launch tests run a real `omac start` without a sandbox, like
+// TestLaunchReportsRefusalsOnce, so they need a short TMPDIR (see
+// docs/contributing/testing.md).
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/audit"
+	"github.com/TNG/oh-my-agentic-coder/internal/registry"
+	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
+	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
+)
+
+func TestRemovedAcceptSkillChangesFlagNamesReplacement(t *testing.T) {
+	for _, spelling := range []string{"--accept-skill-changes", "-accept-skill-changes", "--accept-skill-changes=true"} {
+		t.Run(spelling, func(t *testing.T) {
+			env, stderr := launchTestEnv(t, t.TempDir())
+			if _, code := parseLaunchArgs("start", []string{spelling}, env); code != ExitMisuse {
+				t.Errorf("start: code = %d, want ExitMisuse", code)
+			}
+			assertRemovedFlagMessage(t, stderr(), "omac start")
+
+			env, stderr = launchTestEnv(t, t.TempDir())
+			if _, ok := parseServeArgs([]string{spelling}, env); ok {
+				t.Error("serve accepted the removed flag")
+			}
+			assertRemovedFlagMessage(t, stderr(), "omac serve")
+		})
+	}
+}
+
+func assertRemovedFlagMessage(t *testing.T, out, prefix string) {
+	t.Helper()
+	if !strings.Contains(out, prefix+": --accept-skill-changes was removed; use --skip-unregistered") {
+		t.Errorf("stderr does not name the replacement:\n%s", out)
+	}
+	// The generic unknown-flag hint would send the flag to the harness.
+	if strings.Contains(out, "pass harness flags after --") {
+		t.Errorf("stderr suggests passing the removed flag to the harness:\n%s", out)
+	}
+}
+
+func TestParseServeArgs_SkipUnregistered(t *testing.T) {
+	parsed, ok := parseServeArgs([]string{"--skip-unregistered"}, devnullEnv(t))
+	if !ok || !parsed.skipUnregistered {
+		t.Fatal("--skip-unregistered was not parsed")
+	}
+}
+
+// stageApprovedSkill registers name in wd for opencode and approves its
+// current files, as `omac register` from a host terminal does.
+func stageApprovedSkill(t *testing.T, wd, name string) string {
+	t.Helper()
+	rel := filepath.Join(".opencode", "skills", name)
+	stageRefusedSkill(t, wd, name, rel)
+	dir := filepath.Join(wd, rel)
+	if err := skilltrust.Approve(name, bundleHashOf(t, dir), dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// requiredRegionField is an omac.yaml config block with one required field no
+// store provides.
+const requiredRegionField = "  config:\n    - name: REGION\n      type: string\n      description: region\n      required: true\n"
+
+// launchSkills runs `omac start` on wd without a sandbox and returns the exit
+// code, stderr and the audit log ("" when the launch stopped before it).
+func launchSkills(t *testing.T, wd string, args ...string) (int, string, string) {
+	t.Helper()
+	trueBin, err := exec.LookPath("true")
+	if err != nil {
+		t.Skipf("no true binary on PATH: %v", err)
+	}
+	env, stderr := launchTestEnv(t, wd)
+	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	code := runStart(append(args, "--audit-log", auditPath, "--no-sandbox", "--inner", trueBin), env)
+	logged, _ := os.ReadFile(auditPath)
+	return code, stderr(), string(logged)
+}
+
+func assertContains(t *testing.T, out string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestSkipUnregisteredStartsWithoutChangedSkill(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	dir := stageApprovedSkill(t, wd, "demo")
+	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "planted instructions\n")
+
+	code, out, _ := launchSkills(t, wd)
+	if code != ExitConfigInvalid {
+		t.Errorf("without the flag: exit = %d, want ExitConfigInvalid\n%s", code, out)
+	}
+	assertContains(t, out, "files changed since register", "add --skip-unregistered: omac start --skip-unregistered")
+
+	code, out, logged := launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitOK {
+		t.Fatalf("with the flag: exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, "1 skill(s) will not run this session",
+		"demo — re-register with: omac register demo --harness opencode --force")
+	if strings.Contains(out, "refusing to start") {
+		t.Errorf("the launch was refused:\n%s", out)
+	}
+	assertContains(t, logged, `"type":"route.state"`, `"skill":"demo"`, `"state":"broken"`)
+}
+
+// A changed omac.yaml that asks for a value nobody supplied must not stop a
+// launch with the flag: the changed skill does not run, so its values are
+// not read at all.
+func TestSkipUnregisteredIgnoresValuesOfChangedSkill(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	dir := stageApprovedSkill(t, wd, "demo")
+	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+requiredRegionField)
+
+	code, out, _ := launchSkills(t, wd)
+	if code == ExitOK {
+		t.Fatalf("without the flag the launch started:\n%s", out)
+	}
+	// The change itself is reported, not only the missing value.
+	assertContains(t, out, "files changed since register", "REGION")
+
+	code, out, _ = launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitOK {
+		t.Fatalf("with the flag: exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, "demo — re-register with: omac register demo --harness opencode --force")
+}
+
+func TestSkipUnregisteredStartsWithoutBrokenManifest(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	dir := stageApprovedSkill(t, wd, "demo")
+	writeTestFile(t, filepath.Join(dir, "omac.yaml"), "name: demo\n")
+
+	code, out, _ := launchSkills(t, wd)
+	if code != ExitConfigInvalid {
+		t.Errorf("without the flag: exit = %d, want ExitConfigInvalid\n%s", code, out)
+	}
+	assertContains(t, out, "omac.yaml broken", "add --skip-unregistered")
+
+	code, out, logged := launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitOK {
+		t.Fatalf("with the flag: exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, "Broken omac.yaml: missing, unreadable or without a sidecar block",
+		"demo — re-register with: omac register demo --harness opencode --force")
+	assertContains(t, logged, `"skill":"demo"`, `"state":"broken"`, "omac.yaml: ")
+}
+
+// Discovery only checks that omac.yaml exists, so an unregistered skill with
+// a broken one is skipped like any other unregistered skill.
+func TestSkipUnregisteredStartsWithoutUnregisteredBrokenManifest(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	stageSkillWithSidecar(t, wd, "garbled", "::: not yaml\n")
+
+	code, out, _ := launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, "garbled — register with: omac register garbled")
+}
+
+// Without the flag nothing changes: a missing value aborts the launch even
+// for a registered skill the spawn gate refuses.
+func TestStartWithoutFlagStillChecksValuesOfRefusedSkills(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	rel := filepath.Join(".opencode", "skills", "demo")
+	dir := filepath.Join(wd, rel)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, dir, "demo")
+	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+requiredRegionField)
+	e := registry.Entry{Name: "demo", Harness: "opencode", SkillDir: rel, BundleHash: bundleHashOf(t, dir)}
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{e}}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := launchSkills(t, wd)
+	if code != ExitSecretRefused {
+		t.Errorf("without the flag: exit = %d, want ExitSecretRefused\n%s", code, out)
+	}
+	assertContains(t, out, "required config field missing")
+
+	code, out, _ = launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitOK {
+		t.Fatalf("with the flag: exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, "demo — re-register with: omac register demo --harness opencode")
+}
+
+// A changed skill whose files match a version approved earlier runs that
+// version's snapshot under the flag, and the launch says so.
+func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	dir := stageApprovedSkill(t, wd, "demo")
+	v1 := bundleHashOf(t, dir)
+
+	// v2: edited and registered again with --force.
+	skillMD := filepath.Join(dir, "SKILL.md")
+	writeTestFile(t, skillMD, "v2\n")
+	v2 := bundleHashOf(t, dir)
+	if err := skilltrust.Approve("demo", v2, dir); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Registered[0].BundleHash = v2
+	if err := registry.Save(wd, reg); err != nil {
+		t.Fatal(err)
+	}
+	// Back on v1, for example after switching branches.
+	if err := os.Remove(skillMD); err != nil {
+		t.Fatal(err)
+	}
+	store := autoRegisterConfig(t, wd)
+
+	pf, err := preflightSkills(skillstate.New(skillstate.Options{}), reg, wd, store, false)
+	defer pf.zero()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !skillstate.Has(pf.problems, skillstate.BundleDrift) {
+		t.Errorf("without the flag: problems = %+v, want bundle drift", pf.problems)
+	}
+
+	flagged, err := preflightSkills(skillstate.New(skillstate.Options{AcceptBundleDrift: true}), reg, wd, store, true)
+	defer flagged.zero()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapV1, _ := skilltrust.SnapshotPath("demo", v1)
+	if len(flagged.problems) != 0 || len(flagged.gate.approved) != 1 || flagged.gate.approved[0].AbsDir != snapV1 {
+		t.Fatalf("with the flag: problems = %+v, approved = %+v, want demo run from the v1 snapshot %s",
+			flagged.problems, flagged.gate.approved, snapV1)
+	}
+	if len(flagged.gate.earlier) != 1 {
+		t.Fatalf("earlier = %+v, want demo", flagged.gate.earlier)
+	}
+	assertContains(t, earlierApprovalLine("omac start", flagged.gate.earlier[0]),
+		"runs a version approved earlier", "omac register demo --harness opencode --force")
+}
+
+// With the flag, values are read after the gate: an approved skill must still
+// get them.
+func TestPreflightFillsApprovedSkillsWithFlag(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	rel := filepath.Join(".opencode", "skills", "demo")
+	dir := filepath.Join(wd, rel)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, dir, "demo")
+	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+
+		"  config:\n    - name: REGION\n      type: string\n      description: region\n      default: eu\n")
+	hash := bundleHashOf(t, dir)
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "demo", Harness: "opencode", SkillDir: rel, BundleHash: hash}}}
+	if err := skilltrust.Approve("demo", hash, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	pf, err := preflightSkills(skillstate.New(skillstate.Options{AcceptBundleDrift: true}), reg, wd, autoRegisterConfig(t, wd), true)
+	defer pf.zero()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pf.gate.approved) != 1 || pf.gate.approved[0].Config["REGION"] != "eu" {
+		t.Fatalf("approved = %+v, want demo with REGION=eu", pf.gate.approved)
+	}
+}
+
+func TestCheckGlobalDriftSkipUnregisteredSkipsUnregistered(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	s.skipUnregistered = true
+	stageUserGlobalSkill(t, "weather")
+
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
+	}
+	assertContains(t, stderr(), "continuing without unregistered skills", "weather — register with: omac register weather")
+
+	rec := &recordingAuditor{}
+	s.auditor = rec
+	s.auditSkippedUnregistered()
+	if len(rec.events) != 1 || rec.events[0].Type != audit.TypeRouteState || rec.events[0].Skill != "weather" || rec.events[0].State != "skipped-unregistered" {
+		t.Errorf("audit events = %+v, want one skipped-unregistered route.state for weather", rec.events)
+	}
+}
+
+func TestCheckGlobalDriftSkipUnregisteredPassesChangedAndBroken(t *testing.T) {
+	s := newServeServerForTest(t)
+	changed := stageUserGlobalSkill(t, "changed")
+	writeSidecarManifest(t, changed, "changed")
+	broken := stageUserGlobalSkill(t, "broken")
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "changed", Harness: "opencode", SkillDir: changed, BundleHash: "sha256:stale"},
+		{Name: "broken", Harness: "opencode", SkillDir: broken, BundleHash: bundleHashOf(t, broken)},
+	}}
+	if err := registry.SaveGlobal(reg); err != nil {
+		t.Fatal(err)
+	}
+
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	if code := s.checkGlobalDrift(); code == ExitOK {
+		t.Fatal("without the flag serve started")
+	}
+	assertContains(t, stderr(), "add --skip-unregistered: omac serve --skip-unregistered")
+
+	s.skipUnregistered = true
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("with the flag: exit = %d, want ExitOK\n%s", code, stderr())
+	}
+}
+
+// bringUp leaves a changed skill to the spawn gate under the flag, the same
+// rule start applies.
+func TestBringUpSkipUnregisteredLeavesDriftToGate(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	dir := stageApprovedSkill(t, wd, "demo")
+	writeTestFile(t, filepath.Join(dir, "SKILL.md"), "planted instructions\n")
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadWorkdirConfig(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sr := s.bringUp(reg.Registered[0], dir, wd, "ns", "", cfg)
+	if !strings.Contains(sr.Detail, "files changed since register") {
+		t.Errorf("without the flag: detail = %q, want the drift refusal", sr.Detail)
+	}
+
+	s.skipUnregistered = true
+	sr = s.bringUp(reg.Registered[0], dir, wd, "ns", "", cfg)
+	if !strings.Contains(sr.Detail, "not host-approved") || !strings.Contains(sr.Detail, "omac register demo --harness opencode --force") {
+		t.Errorf("with the flag: detail = %q, want the spawn gate's refusal", sr.Detail)
+	}
+}
+
+// The flag reaches serve's global-skill check through runServe, not only
+// through tests that set the field. The run fails later on purpose, at the
+// missing --workdir, once it is past that check.
+func TestRunServeSkipUnregisteredReachesGlobalCheck(t *testing.T) {
+	isolateHome(t)
+	stageUserGlobalSkill(t, "weather")
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	env, stderr := launchTestEnv(t, t.TempDir())
+	if code := runServe([]string{"--no-inner", "--no-sandbox", "--workdir", missing}, env); code != ExitPrerequisiteMissing {
+		t.Errorf("without the flag: exit = %d, want ExitPrerequisiteMissing\n%s", code, stderr())
+	}
+
+	env, stderr = launchTestEnv(t, t.TempDir())
+	code := runServe([]string{"--no-inner", "--no-sandbox", "--skip-unregistered", "--workdir", missing}, env)
+	if out := stderr(); code != ExitIOError || !strings.Contains(out, "pre-activate") {
+		t.Errorf("with the flag: exit = %d, want ExitIOError at pre-activate\n%s", code, out)
+	}
+}

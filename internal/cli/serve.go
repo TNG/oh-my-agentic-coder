@@ -45,7 +45,7 @@ type serveParse struct {
 	innerArgs         []string
 	workdir           string
 	controlAddr       string
-	acceptChanges     bool
+	skipUnregistered  bool
 	skipSecretPattern bool
 	profile           string
 	innerCmdOverride  string
@@ -71,7 +71,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 	var (
 		workdir           = fs.String("workdir", "", "Auto-activate this one directory at cold start (single-dir convenience, §5.5).")
 		controlAddr       = fs.String("control-addr", "127.0.0.1:0", "Bind address for the control-plane HTTP server.")
-		acceptChanges     = fs.Bool("accept-skill-changes", false, "Tolerate bundle_hash drift in registered skills.")
+		skipUnregistered  = fs.Bool("skip-unregistered", false, "Start even if user-global skills are unregistered, changed since they were registered, or have a broken omac.yaml (skills in a project never stop serve). They do not run until registered from a host terminal. The only exception is a changed skill, user-global or in a project, whose files match a version you approved earlier, for example after switching back to an older branch.")
 		skipSecretPattern = fs.Bool("skip-secret-pattern", false, "Do not enforce a secret's pattern against an env_passthrough-supplied value (escape hatch for an outdated pattern; the raw value is still passed through). Mirrors the flag on `omac start`.")
 		profile           = fs.String("sandbox", "", "Name of a sandbox profile from the launcher config.")
 		innerCmdOverride  = fs.String("inner", "", "Override inner_cmd's executable (default: opencode serve).")
@@ -128,7 +128,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		innerArgs:         append(fs.Args(), innerArgs...),
 		workdir:           *workdir,
 		controlAddr:       *controlAddr,
-		acceptChanges:     *acceptChanges,
+		skipUnregistered:  *skipUnregistered,
 		skipSecretPattern: *skipSecretPattern,
 		profile:           *profile,
 		innerCmdOverride:  *innerCmdOverride,
@@ -171,7 +171,7 @@ func runServe(args []string, env *Env) int {
 	innerArgs := parsed.innerArgs
 	workdir := parsed.workdir
 	controlAddr := parsed.controlAddr
-	acceptChanges := parsed.acceptChanges
+	skipUnregistered := parsed.skipUnregistered
 	skipSecretPattern := parsed.skipSecretPattern
 	profile := parsed.profile
 	innerCmdOverride := parsed.innerCmdOverride
@@ -399,7 +399,7 @@ func runServe(args []string, env *Env) int {
 		tcpPort:           f.TCPPort(),
 		controlToken:      controlToken,
 		facadeToken:       facadeToken,
-		acceptChanges:     acceptChanges,
+		skipUnregistered:  skipUnregistered,
 		skipSecretPattern: skipSecretPattern,
 		verbose:           verbose,
 		roots:             absRoots,
@@ -433,7 +433,8 @@ func runServe(args []string, env *Env) int {
 
 	// Cold start: global skills are a fixed, known set, so — unlike the lazy
 	// workdir-local skills — we validate them up front and refuse to start on
-	// drift, mirroring `omac start`. Workdir skills stay lazy/auto-registered.
+	// drift unless --skip-unregistered, mirroring `omac start`. Workdir skills
+	// stay lazy/auto-registered.
 	if code := srv.checkGlobalDrift(); code != ExitOK {
 		return code
 	}
@@ -492,6 +493,7 @@ func runServe(args []string, env *Env) int {
 	// --no-inner: run the control plane only (testing / headless drivers).
 	if noInner {
 		auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, ""))
+		srv.auditSkippedUnregistered()
 		fmt.Fprintf(env.Stdout, "OMAC_CONTROL_BASE=%s\n", controlURL)
 		// Safe to print the tokens here: --no-inner has no sandbox child, so
 		// stdout is owned by the same host process that launched omac and that
@@ -682,6 +684,7 @@ func runServe(args []string, env *Env) int {
 		backend = profName
 	}
 	auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, backend))
+	srv.auditSkippedUnregistered()
 	auditor.Emit(audit.InnerExec(argv, profName, sandboxed))
 
 	// Run the inner command (opencode serve) in the sandbox, with the
@@ -1097,20 +1100,24 @@ type dirState struct {
 }
 
 type serveServer struct {
-	env           *Env
-	harness       config.Harness // active harness; scopes skill discovery
-	facade        *facade.Facade
-	sup           *supervisor.Supervisor
-	auditor       audit.Auditor
-	ctx           context.Context
-	rtDir         string
-	sandboxTmp    string // host temp dir granted RW + exported as TMPDIR
-	socketPath    string
-	tcpPort       int
-	controlBase   string
-	controlToken  string // per-session bearer token for /__omac__/* endpoints
-	facadeToken   string // per-session bearer token for TCP facade requests
-	acceptChanges bool
+	env          *Env
+	harness      config.Harness // active harness; scopes skill discovery
+	facade       *facade.Facade
+	sup          *supervisor.Supervisor
+	auditor      audit.Auditor
+	ctx          context.Context
+	rtDir        string
+	sandboxTmp   string // host temp dir granted RW + exported as TMPDIR
+	socketPath   string
+	tcpPort      int
+	controlBase  string
+	controlToken string // per-session bearer token for /__omac__/* endpoints
+	facadeToken  string // per-session bearer token for TCP facade requests
+	// skipUnregistered mirrors start's flag (see checkGlobalDrift and bringUp).
+	skipUnregistered bool
+	// skippedUnregistered are the user-global skills checkGlobalDrift left
+	// out, audited once the session has started.
+	skippedUnregistered []string
 	// skipSecretPattern mirrors start's flag. serve began pattern-checking
 	// env_passthrough-supplied secrets when it adopted the shared readiness
 	// rule; without an escape hatch a skill whose omac.yaml carries an outdated
@@ -1218,16 +1225,28 @@ func (s *serveServer) dirActLock(absDir string) *sync.Mutex {
 
 // ---- cold-start: global skills ----
 
+// auditSkippedUnregistered records the skills checkGlobalDrift left out. It
+// runs right after session.start, so the events fall inside the session.
+func (s *serveServer) auditSkippedUnregistered() {
+	for _, name := range s.skippedUnregistered {
+		s.aud().Emit(audit.RouteStateEvent(name, facade.GlobalNamespace, "skipped-unregistered", "started with --skip-unregistered"))
+	}
+}
+
 // checkGlobalDrift validates the user-global skill layer at cold start and
 // refuses to start (mirroring `omac start`) if any global skill is:
 //   - present on disk under a global skills root but NOT registered, or
-//   - registered but its bundle hash has drifted since register (unless
-//     --accept-skill-changes), or
+//   - registered but its bundle hash has drifted since register, or
 //   - registered but its omac.yaml is now broken/missing a sidecar block.
 //
 // Global skills are a fixed, known-at-startup set, so surfacing these here
 // (with the same actionable `omac register` hints as start) is appropriate;
 // workdir-local skills remain lazy and auto-registered on activation.
+//
+// With --skip-unregistered serve starts anyway, like `omac start`: the
+// unregistered skills are listed with their register command and left out,
+// and the changed or broken ones are left to bringUp, which mounts a broken
+// route for each unless the spawn gate approves its files.
 //
 // Returns ExitOK when clean, or a non-zero exit code to abort serve.
 func (s *serveServer) checkGlobalDrift() int {
@@ -1260,6 +1279,11 @@ func (s *serveServer) checkGlobalDrift() int {
 		}
 	}
 	sort.Strings(unregistered)
+	if s.skipUnregistered {
+		s.skippedUnregistered = unregistered
+		warnSkippedUnregistered(s.env.Stderr, "omac serve", unregistered)
+		return ExitOK
+	}
 
 	// 2. Bundle-hash drift + broken meta on registered globals.
 	var drifted, brokenMeta []string
@@ -1276,10 +1300,8 @@ func (s *serveServer) checkGlobalDrift() int {
 			brokenMeta = append(brokenMeta, e.Name)
 			continue
 		}
-		if !s.acceptChanges {
-			if bundle, herr := config.BundleHash(absDir); herr == nil && bundle != e.BundleHash {
-				drifted = append(drifted, e.Name)
-			}
+		if bundle, herr := config.BundleHash(absDir); herr == nil && bundle != e.BundleHash {
+			drifted = append(drifted, e.Name)
 		}
 	}
 	sort.Strings(drifted)
@@ -1313,6 +1335,7 @@ func (s *serveServer) checkGlobalDrift() int {
 		}
 	}
 	fmt.Fprintln(s.env.Stderr)
+	fmt.Fprintln(s.env.Stderr, "To start without them for now (a changed skill still runs if its files match a version approved earlier), add --skip-unregistered: omac serve --skip-unregistered")
 	if len(unregistered) > 0 || len(brokenMeta) > 0 {
 		return ExitPrerequisiteMissing
 	}
@@ -1701,7 +1724,7 @@ func (s *serveServer) bringUp(e registry.Entry, absDir, workdir, namespace, secr
 	// though the supervisor would have injected the value at spawn.
 	resolver := skillstate.New(skillstate.Options{
 		Scope:             secretScope,
-		AcceptBundleDrift: s.acceptChanges,
+		AcceptBundleDrift: s.skipUnregistered,
 		SkipSecretPattern: s.skipSecretPattern,
 	})
 	// Inspect (meta + bundle hash) first and Fill (secrets + config) only after
@@ -1744,7 +1767,8 @@ func (s *serveServer) bringUp(e registry.Entry, absDir, workdir, namespace, secr
 	// error found on the way. armed.Bundle was hashed once above and is reused
 	// here; it is empty when hashing failed, which leaves approvalRefusal to
 	// re-derive and report.
-	snapDir, refusal := approvedSpawnDir(skillCopyOf(e, absDir, workdir), armed.Bundle)
+	copyOnDisk := skillCopyOf(e, absDir, workdir)
+	snapDir, refusal := approvedSpawnDir(copyOnDisk, armed.Bundle)
 	if refusal != nil {
 		return broken(refusal.Error())
 	}
@@ -1804,6 +1828,10 @@ func (s *serveServer) bringUp(e registry.Entry, absDir, workdir, namespace, secr
 	}
 	sr := readySkillRoute(e.Name, mount, namespace, snapDir, snapM)
 	s.installRoute(sr, running.Port)
+	if runsEarlierApproval(copyOnDisk, armed.Bundle) {
+		fmt.Fprintln(s.env.Stderr, earlierApprovalLine("omac serve", copyOnDisk))
+		s.aud().Emit(audit.RouteStateEvent(e.Name, namespace, "earlier-approval", earlierApprovalDetail))
+	}
 	return sr
 }
 

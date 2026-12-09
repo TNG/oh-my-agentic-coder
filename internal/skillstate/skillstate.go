@@ -158,7 +158,8 @@ type Options struct {
 	// mutate the process.
 	Env func(string) (string, bool)
 
-	// AcceptBundleDrift suppresses BundleDrift problems (`--accept-skill-changes`).
+	// AcceptBundleDrift suppresses BundleDrift problems, leaving changed
+	// files to the caller's spawn-approval gate (`--skip-unregistered`).
 	AcceptBundleDrift bool
 
 	// SkipSecretPattern suppresses InvalidSecret problems
@@ -269,12 +270,14 @@ func (r *Resolver) Load(e registry.Entry, absDir string, cfg *skillconfig.Store)
 // bundle, report a broken meta or drift — and reads no secret at all.
 //
 // Callers with a gate between structural validation and credential resolution
-// use it: serve and live reload must clear the spawn-approval gate (a security
-// decision, see internal/skilltrust) BEFORE touching the keychain, otherwise a
-// skill that is about to be refused still costs a keychain read each — one
-// blocking authorization prompt per refused skill on macOS — and its plaintext
-// credentials are materialized for nothing. Follow with Fill once the gate
-// passes. Callers with no such gate (start's preflight, doctor) use Load.
+// use it: serve, live reload and start under --skip-unregistered must clear
+// the spawn-approval gate (a security decision, see internal/skilltrust)
+// BEFORE touching the keychain, otherwise a skill that is about to be refused
+// still costs a keychain read each — one blocking authorization prompt per
+// refused skill on macOS — and its plaintext credentials are materialized for
+// nothing. Follow with Fill once the gate passes. Callers that report every
+// skill's values regardless of the gate (start's default preflight, doctor)
+// use Load.
 //
 // A meta that is missing, unparseable, or sidecar-less yields a single
 // MetaBroken problem; nothing further can be resolved, and Fill on that Armed

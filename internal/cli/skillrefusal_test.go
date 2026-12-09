@@ -52,12 +52,13 @@ func TestRenderSkillRefusalEveryKind(t *testing.T) {
 			name: "bundle drift",
 			problem: skillstate.Problem{Kind: skillstate.BundleDrift, Skill: "bravo",
 				Detail: "files changed since register", Fix: "omac register bravo --force"},
-			// The remedy is review-then-re-register. The drift-acceptance
-			// flag must NOT be recommended: a change the user did not make
-			// may have been written inside the sandbox.
+			// The remedy is review-then-re-register; --skip-unregistered is
+			// offered only to start without the skill, which never runs a
+			// change nobody approved.
 			want: []string{"files changed since register", "code and SKILL.md instructions are untrusted", "review it on the host",
 				"bravo",
-				"re-register", "omac register bravo --force"},
+				"re-register", "omac register bravo --force",
+				"add --skip-unregistered: omac start --skip-unregistered"},
 			banned: []string{"--accept-skill-changes"},
 		},
 		{
@@ -65,6 +66,8 @@ func TestRenderSkillRefusalEveryKind(t *testing.T) {
 			problem: skillstate.Problem{Kind: skillstate.MissingSecret, Skill: "charlie", Field: "TOKEN",
 				Detail: "required secret missing", Fix: "omac secrets set charlie TOKEN"},
 			want: []string{"required secret missing", "charlie/TOKEN", "omac secrets set charlie TOKEN"},
+			// The flag does not start a launch past a missing value.
+			banned: []string{"--skip-unregistered"},
 		},
 		{
 			name: "invalid secret",

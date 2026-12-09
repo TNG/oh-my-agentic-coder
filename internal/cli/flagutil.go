@@ -176,6 +176,10 @@ func parseWithHarnessArgsHint(fs *flag.FlagSet, cmd string, args []string, env *
 	err := fs.Parse(reordered)
 	fs.SetOutput(env.Stderr)
 	if err != nil {
+		if msg, removed := removedFlagMessage(err); removed {
+			fmt.Fprintf(env.Stderr, "omac %s: %s\n", cmd, msg)
+			return ExitMisuse, false
+		}
 		if !errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(env.Stderr, err)
 			writeInnerArgsParseHint(cmd, err, env.Stderr)
@@ -184,6 +188,25 @@ func parseWithHarnessArgsHint(fs *flag.FlagSet, cmd string, args []string, env *
 		return ExitMisuse, false
 	}
 	return ExitOK, true
+}
+
+// removedLaunchFlags maps a flag the launch commands no longer accept to what
+// replaces it. Without this the generic unknown-flag error would tell a script
+// that still passes the flag to move it after --, to the harness.
+var removedLaunchFlags = map[string]string{
+	"accept-skill-changes": "--accept-skill-changes was removed; use --skip-unregistered instead, which also starts without skills that changed since they were registered",
+}
+
+// removedFlagMessage returns the replacement message when err is the flag
+// package's unknown-flag error for a removed launch flag. The flag package
+// reports the bare name for every spelling (-x, --x, --x=v).
+func removedFlagMessage(err error) (string, bool) {
+	name, ok := strings.CutPrefix(err.Error(), "flag provided but not defined: -")
+	if !ok {
+		return "", false
+	}
+	msg, ok := removedLaunchFlags[name]
+	return msg, ok
 }
 
 // writeInnerArgsParseHint reminds the user that harness flags go after --.

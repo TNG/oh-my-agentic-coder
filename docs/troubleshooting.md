@@ -111,7 +111,8 @@ omac register <skill-name>
 ```
 
 To start without the skill for now, pass `--skip-unregistered`. omac prints a
-warning and runs without that skill's sidecar, secrets and install script. The
+warning that lists each skipped skill with its `omac register` command, and
+runs without that skill's sidecar, secrets and install script. The
 built-in sandbox hides the skill's folder only if its content is not host-approved.
 Previously approved, unchanged content stays visible to the agent, even when the
 skill is unregistered. Other backends do not hide skill content. The skip is
@@ -120,6 +121,33 @@ recorded in the audit log (`route.state`, `skipped-unregistered`):
 ```bash
 omac start --skip-unregistered
 ```
+
+### files changed since register
+
+```
+omac start: refusing to start, found 1 problem(s):
+
+  files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):
+    <skill-name> — re-register: omac register <skill-name> --force
+
+To start without the changed or broken skills for now (a changed skill still runs if its files match a version approved earlier), add --skip-unregistered: omac start --skip-unregistered
+```
+
+Cause: a file of the skill changed after you registered it. You may have edited
+it, pulled a new version or switched branches. The agent can write to the skill
+folder too, so a change you did not make may come from inside the sandbox.
+
+Fix: review the change on the host, then register the current files:
+
+```bash
+omac register <skill-name> --force
+```
+
+To start without the skill for now, pass `--skip-unregistered`. omac lists it
+under "will not run this session" with the same command, and the built-in
+sandbox hides its folder. If its files match a version you approved earlier,
+for example after switching back to an older branch, that version runs instead
+and omac prints a warning.
 
 ### Skill folder not detected: ignoring skill folder
 

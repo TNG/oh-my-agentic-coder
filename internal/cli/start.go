@@ -41,17 +41,16 @@ type launchOpts struct {
 	// label is the invoking subcommand name ("start", "continue", "resume").
 	// runLaunch uses it to prefix diagnostics so a failure surfaced via
 	// `omac continue`/`omac resume` is not mislabeled as `omac start:`.
-	label              string
-	harness            config.Harness
-	profile            string
-	innerCmdOverride   string
-	noSandbox          bool
-	ephemeralCache     bool
-	cacheScope         string
-	keepRunning        bool
-	acceptSkillChanges bool
-	skipSecretPattern  bool
-	verbose            bool
+	label             string
+	harness           config.Harness
+	profile           string
+	innerCmdOverride  string
+	noSandbox         bool
+	ephemeralCache    bool
+	cacheScope        string
+	keepRunning       bool
+	skipSecretPattern bool
+	verbose           bool
 	// autoRegisterSkills, when set, silently registers discovered
 	// workdir-local skills whose required values resolve without prompting,
 	// mirroring `omac serve`'s autoRegister (serve.go). Skills with a
@@ -63,9 +62,10 @@ type launchOpts struct {
 	// (.opencode/sidecar.json) is gitignored and therefore empty on every
 	// fresh checkout.
 	autoRegisterSkills bool
-	// skipUnregistered, when set, starts anyway when unregistered skills
-	// exist: they are listed as a warning and run without a sidecar,
-	// instead of aborting the launch.
+	// skipUnregistered starts the launch without the skills omac cannot
+	// vouch for instead of aborting: unregistered skills, and registered
+	// ones whose files changed or whose omac.yaml is broken. The spawn gate
+	// still decides which changed skill runs (see preflightSkills).
 	skipUnregistered bool
 	// audit flags (see internal/audit). auditLog overrides the config/default
 	// path; noAudit disables; auditStrict makes an unwritable log fatal.
@@ -98,11 +98,10 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		ephemeralCache     = fs.Bool("ephemeral-cache", false, "Use a per-launch cache instead of the persistent cache.")
 		cacheScope         = fs.String("cache-scope", "", "Persistent cache scope: global, config, or workdir. Overrides config (default: workdir).")
 		keepRunning        = fs.Bool("keep-running", false, "Do not stop sidecars when the inner command exits.")
-		acceptSkillChanges = fs.Bool("accept-skill-changes", false, "Tolerate bundle_hash drift in registered skills (proceed even if the on-disk skill differs from what was registered).")
 		skipSecretPattern  = fs.Bool("skip-secret-pattern", false, "Do not enforce a secret's pattern against an env_passthrough-supplied value (escape hatch for an outdated pattern; the raw value is still passed through).")
 		verbose            = fs.Bool("verbose", false, "Verbose lifecycle logging.")
 		autoRegisterSkills = fs.Bool("auto-register-skills", false, "Silently register discovered workdir-local skills whose required values resolve without prompting, instead of refusing to start. Values only in the agent-writable workdir skill-config.yaml do not count, since nothing approved them. Skills with unresolved required values need `omac register` (non-interactively: --fields-from or OMAC_CONFIG_<NAME>).")
-		skipUnregistered   = fs.Bool("skip-unregistered", false, "Start even if unregistered skills exist. They are listed as a warning and run without their sidecar (nothing is registered or prompted for).")
+		skipUnregistered   = fs.Bool("skip-unregistered", false, "Start even if skills are unregistered, changed since they were registered, or have a broken omac.yaml. They do not run until registered from a host terminal. The only exception is a changed skill whose files match a version you approved earlier, for example after switching back to an older branch. Skills that do not run are listed at launch with the command that fixes them.")
 		auditLog           = fs.String("audit-log", "", "Path to the audit log (default: persistent central location). Overrides config.")
 		noAudit            = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict        = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
@@ -160,7 +159,6 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		ephemeralCache:     *ephemeralCache,
 		cacheScope:         *cacheScope,
 		keepRunning:        *keepRunning,
-		acceptSkillChanges: *acceptSkillChanges,
 		skipSecretPattern:  *skipSecretPattern,
 		verbose:            *verbose,
 		autoRegisterSkills: *autoRegisterSkills,
@@ -225,7 +223,6 @@ func runLaunch(env *Env, opts launchOpts) int {
 	innerCmdOverride := opts.innerCmdOverride
 	noSandbox := opts.noSandbox
 	keepRunning := opts.keepRunning
-	acceptSkillChanges := opts.acceptSkillChanges
 	skipSecretPattern := opts.skipSecretPattern
 	verbose := opts.verbose
 	innerArgs := opts.innerArgs
@@ -300,8 +297,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// shrinks the working set; then we make sure every on-disk skill
 	// is registered; then we hash-check each registration; finally we
 	// verify required config fields are resolvable. Any class of drift
-	// short-circuits the start unless the user opts in (only bundle
-	// drift is opt-in-able, with --accept-skill-changes).
+	// short-circuits the start. --skip-unregistered starts without the
+	// unregistered, changed and broken skills instead; a missing value of
+	// a skill that will run still aborts.
 	//
 	// An empty registry is NOT in itself an error: omac still works as
 	// a thin sandbox launcher even before any skills are registered.
@@ -457,11 +455,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	var skippedUnregistered []string
 	if len(unregistered) > 0 && opts.skipUnregistered {
 		skippedUnregistered = unregistered
-		fmt.Fprintf(env.Stderr, "%s: warning: continuing without unregistered skills (--skip-unregistered): %s\n"+
-			"  Their sidecars, secrets and install scripts will not run. The built-in sandbox hides\n"+
-			"  only skill content that is not host-approved; previously approved, unchanged content\n"+
-			"  stays visible. Other backends do not hide skill content.\n",
-			prefix, strings.Join(unregistered, ", "))
+		warnSkippedUnregistered(env.Stderr, prefix, unregistered)
 	} else if len(unregistered) > 0 {
 		fmt.Fprintln(env.Stderr, prefix+": unregistered skills found in this workdir:")
 		for _, name := range unregistered {
@@ -498,53 +492,23 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// We accumulate rather than returning on the first problem. The user's
 	// complaint when this returned early was that fixing skill A revealed
 	// skill B revealed skill C, etc. — N invocations to fix N problems.
-	//
-	// Secret values are eagerly fetched from the keychain even when we may not
-	// end up using them; the deferred Zero wipes them on every path out.
 	resolver := skillstate.New(skillstate.Options{
 		// Workdir-scoped, with an unscoped fallback inside GetWithFallback, so
 		// secrets stored by a serve-aware register (scoped per workdir) and
 		// legacy/global ones (unscoped) both resolve. See
 		// docs/contributing/serve-spec.md.
 		Scope:             keychain.WorkdirID(env.Workdir),
-		AcceptBundleDrift: acceptSkillChanges,
+		AcceptBundleDrift: opts.skipUnregistered,
 		SkipSecretPattern: skipSecretPattern,
 	})
-	// resolved holds every Armed we obtained, including skills later refused
-	// by the approval gate, purely so the deferred Zero wipes all of it. Never
-	// reassign it — the approval gate below filters into a separate slice.
-	resolved := make([]skillstate.Armed, 0, len(reg.Registered))
-	defer func() {
-		for i := range resolved {
-			resolved[i].Zero()
-		}
-	}()
-
-	var problems []skillstate.Problem
-	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(env.Workdir, absDir)
-		}
-		a, probs := resolver.Load(e, absDir, configStore)
-		resolved = append(resolved, a)
-		problems = append(problems, probs...)
-
-		// A bundle-hash I/O failure is launch-wide rather than a per-skill
-		// diagnostic: nothing useful can be said about an unreadable skill
-		// directory. Under --accept-skill-changes the hash is allowed to fail
-		// (step 5a re-derives it and refuses), since that flag's whole point
-		// is not to abort on skill-dir state.
-		if a.BundleErr != nil && !acceptSkillChanges {
-			fmt.Fprintln(env.Stderr, prefix+": bundle hash:", a.BundleErr)
-			return ExitIOError
-		}
+	preflight, err := preflightSkills(resolver, reg, env.Workdir, configStore, opts.skipUnregistered)
+	defer preflight.zero()
+	if err != nil {
+		fmt.Fprintln(env.Stderr, prefix+":", err)
+		return ExitIOError
 	}
-
-	// If anything went wrong above, render one consolidated report
-	// (grouped by problem class) and abort.
-	if len(problems) > 0 {
-		return renderSkillRefusal(env.Stderr, prefix, problems)
+	if len(preflight.problems) > 0 {
+		return renderSkillRefusal(env.Stderr, prefix, preflight.problems)
 	}
 
 	// 4. Create runtime directory.
@@ -566,12 +530,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// the deferred teardowns do and exits non-zero. We collect the resolved
 	// secret VALUES to seed the redactor (belt-and-suspenders; secret names
 	// are always logged, values never).
-	var secretValues []string
-	for _, s := range resolved {
-		for _, sec := range s.Secrets {
-			secretValues = append(secretValues, sec.ExposeString())
-		}
-	}
+	secretValues := preflight.secretValues()
 	// fatalTeardown is assigned its real body once sup/facade/control exist;
 	// until then a strict write failure (only possible after those are up)
 	// cannot occur, but we default it to a plain exit for safety.
@@ -636,17 +595,20 @@ func runLaunch(env *Env, opts launchOpts) int {
 		}
 	}()
 
-	// 5a. Spawn-approval gate. A sidecar runs UNSANDBOXED, so only skills
-	//     whose current on-disk code is host-approved (see
-	//     internal/skilltrust) may start — and they run from the immutable
-	//     approval snapshot, not the agent-writable workdir. Unapproved
-	//     skills are mounted as broken routes with the remedy, never spawned.
-	//     Refusals are reported once, grouped by cause, after the gate has
-	//     seen every skill (issue #514).
-	gate := gateApprovedSkills(resolved, env.Workdir)
+	// 5a. Spawn-approval gate, run by preflightSkills. A sidecar runs
+	//     UNSANDBOXED, so only skills whose current on-disk code is
+	//     host-approved (see internal/skilltrust) may start — and they run
+	//     from the immutable approval snapshot, not the agent-writable
+	//     workdir. Unapproved skills are mounted as broken routes with the
+	//     remedy, never spawned. Refusals are reported once, grouped by
+	//     cause, after the gate has seen every skill (issue #514).
+	gate := preflight.gate
 	refusedRoutes := gate.refused
 	approved := gate.approved
 	renderApprovalRefusals(env.Stderr, prefix, gate.problems)
+	for _, c := range gate.earlier {
+		fmt.Fprintln(env.Stderr, earlierApprovalLine(prefix, c))
+	}
 
 	specs := make([]supervisor.SidecarSpec, 0, len(approved))
 	approvalSets := make([]*approval.Set, 0, len(approved))
@@ -993,6 +955,12 @@ func runLaunch(env *Env, opts launchOpts) int {
 	auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, sandboxBackend))
 	for _, name := range skippedUnregistered {
 		auditor.Emit(audit.RouteStateEvent(name, "", "skipped-unregistered", "started with --skip-unregistered"))
+	}
+	for _, r := range refusedRoutes {
+		auditor.Emit(audit.RouteStateEvent(r.Skill, "", string(r.State), r.Detail))
+	}
+	for _, c := range gate.earlier {
+		auditor.Emit(audit.RouteStateEvent(c.Name, "", "earlier-approval", earlierApprovalDetail))
 	}
 	auditor.Emit(audit.InnerExec(argv, profName, sandboxed))
 
@@ -1341,6 +1309,103 @@ func filterRegistryByHarness(reg *registry.Registry, workdir string, harness con
 	return out
 }
 
+// skillPreflight is the launch's verdict over the registered skills: the
+// spawn gate's outcome and the problems that abort the launch.
+type skillPreflight struct {
+	// inspected holds every Armed obtained, so zero reaches all secret
+	// material; gate.approved holds copies of the approved ones.
+	inspected []skillstate.Armed
+	gate      spawnGate
+	problems  []skillstate.Problem
+}
+
+func (p *skillPreflight) zero() {
+	for i := range p.inspected {
+		p.inspected[i].Zero()
+	}
+	for i := range p.gate.approved {
+		p.gate.approved[i].Zero()
+	}
+}
+
+// secretValues returns every secret value the preflight resolved, to seed the
+// audit redactor.
+func (p *skillPreflight) secretValues() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, set := range [][]skillstate.Armed{p.inspected, p.gate.approved} {
+		for _, a := range set {
+			for _, sec := range a.Secrets {
+				if v := sec.ExposeString(); !seen[v] {
+					seen[v] = true
+					out = append(out, v)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// preflightSkills inspects every registered skill and runs the spawn gate
+// over them.
+//
+// Without skipUnusable every skill's values are resolved up front and any
+// problem aborts the launch, even for a skill the gate refuses. With it the
+// launch goes on without the skills omac cannot vouch for: the resolver leaves
+// drift to the gate, a broken omac.yaml is refused like a gate refusal, and
+// values are resolved only for the skills the gate lets through, so a refused
+// skill neither aborts the launch nor costs a keychain read.
+func preflightSkills(resolver *skillstate.Resolver, reg *registry.Registry, workdir string, cfg *skillconfig.Store, skipUnusable bool) (skillPreflight, error) {
+	type brokenSkill struct {
+		armed   skillstate.Armed
+		problem skillstate.Problem
+	}
+	var pf skillPreflight
+	var broken []brokenSkill
+	gateable := make([]skillstate.Armed, 0, len(reg.Registered))
+	for _, e := range reg.Registered {
+		absDir := e.SkillDir
+		if !filepath.IsAbs(absDir) {
+			absDir = filepath.Join(workdir, absDir)
+		}
+		var a skillstate.Armed
+		var probs []skillstate.Problem
+		if skipUnusable {
+			a, probs = resolver.Inspect(e, absDir)
+		} else {
+			a, probs = resolver.Load(e, absDir, cfg)
+		}
+		pf.inspected = append(pf.inspected, a)
+
+		// Nothing useful can be said about a skill directory that cannot be
+		// hashed, so it aborts the launch. With skipUnusable the gate hashes
+		// it again and refuses the skill instead.
+		if a.BundleErr != nil && !skipUnusable {
+			return pf, fmt.Errorf("bundle hash: %w", a.BundleErr)
+		}
+		if p := skillstate.First(probs, skillstate.MetaBroken); p != nil {
+			if skipUnusable {
+				broken = append(broken, brokenSkill{a, *p})
+			} else {
+				pf.problems = append(pf.problems, probs...)
+			}
+			continue
+		}
+		pf.problems = append(pf.problems, probs...)
+		gateable = append(gateable, a)
+	}
+	pf.gate = gateApprovedSkills(gateable, workdir)
+	for _, b := range broken {
+		pf.gate.refuseBrokenMeta(b.armed, b.problem, workdir)
+	}
+	if skipUnusable {
+		for i := range pf.gate.approved {
+			pf.problems = append(pf.problems, resolver.Fill(&pf.gate.approved[i], cfg)...)
+		}
+	}
+	return pf, nil
+}
+
 // spawnGate is the outcome of the launch's spawn-approval gate over the
 // resolved skills: what may spawn (AbsDir rewritten to the frozen snapshot),
 // the broken routes to mount for the rest, their problems for the grouped
@@ -1351,6 +1416,9 @@ type spawnGate struct {
 	refused  []facade.Route
 	problems []skillstate.Problem
 	warned   map[string]string
+	// earlier lists the approved skills that run a version approved earlier
+	// than the one registered last (see runsEarlierApproval).
+	earlier []skillCopy
 }
 
 // gateApprovedSkills runs approvedSpawnDir over every resolved skill. It
@@ -1362,17 +1430,38 @@ func gateApprovedSkills(resolved []skillstate.Armed, workdir string) spawnGate {
 		warned:   map[string]string{},
 	}
 	for _, a := range resolved {
-		snap, refusal := approvedSpawnDir(skillCopyOf(a.Entry, a.AbsDir, workdir), a.Bundle)
+		c := skillCopyOf(a.Entry, a.AbsDir, workdir)
+		snap, refusal := approvedSpawnDir(c, a.Bundle)
 		if refusal != nil {
 			g.refused = append(g.refused, brokenApprovalRoute(a.Mount, a.Entry.Name, a.AbsDir, refusal))
 			g.problems = append(g.problems, refusalProblem(a.Entry.Name, refusal))
 			g.warned[a.Entry.Name] = refusal.Error()
 			continue
 		}
+		if runsEarlierApproval(c, a.Bundle) {
+			g.earlier = append(g.earlier, c)
+		}
 		a.AbsDir = snap // spawn (and serve SKILL.md) from the frozen snapshot
 		g.approved = append(g.approved, a)
 	}
 	return g
+}
+
+// refuseBrokenMeta records a registered skill whose omac.yaml is broken the
+// way the gate records a refusal, so --skip-unregistered goes on without it
+// instead of aborting the launch. The route detail is the text live reload
+// reports for a broken omac.yaml, so its first pass does not repeat it.
+func (g *spawnGate) refuseBrokenMeta(a skillstate.Armed, p skillstate.Problem, workdir string) {
+	detail := config.MetaFileName + ": " + p.Detail
+	g.refused = append(g.refused, facade.Route{
+		Mount: a.Mount, Skill: a.Entry.Name, SkillDir: a.AbsDir,
+		State: facade.RouteBroken, Detail: detail,
+	})
+	g.problems = append(g.problems, skillstate.Problem{
+		Kind: skillstate.MetaBroken, Skill: a.Entry.Name, Detail: p.Detail,
+		Fix: skillCopyOf(a.Entry, a.AbsDir, workdir).registerCmd("--force"),
+	})
+	g.warned[a.Entry.Name] = detail
 }
 
 func findUnregisteredSkills(workdir string, harness config.Harness, reg *registry.Registry) ([]string, error) {

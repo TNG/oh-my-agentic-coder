@@ -328,9 +328,11 @@ When you run `omac register`, omac copies your skill directory. It always runs t
 Before launching, `omac start` compares the skills on disk against what you registered. It refuses to start, and prints the exact fix, if it finds any of:
 
 - An **unregistered** skill directory. Run `omac register <skill>`.
-- A registered skill whose files **changed since you registered it** (bundle drift). Re-register with `omac register <skill> --force`, or pass `omac start --accept-skill-changes` to start without the edited skills. omac does not run them, and it hides them from the agent.
+- A registered skill whose files **changed since you registered it** (bundle drift). Review the change, then re-register with `omac register <skill> --force`.
 - A **required config field** with no value. Run `omac register <skill> --reprompt-fields`.
 - A **config value you never approved** in `<workdir>/.opencode/skill-config.yaml`. The agent can write that file, so omac only accepts a value from it if it matches what you approved at `omac register`. For example, if `GH_ALLOW_WRITE` was `false` when you registered and the file now says `true`, the skill is refused. Run `omac register <skill> --reprompt-fields` to approve the current values; the prompt prints each stored value (and any workdir override), so check it before pressing Enter. Skills registered before omac v0.10.0 (or added with `--auto-register-skills`) have no approval on record yet, so they need this once if they keep values in that file.
+
+To start anyway, pass `--skip-unregistered`. omac then starts without the unregistered skills, the changed ones and the ones with a broken `omac.yaml`, and lists each with the command that fixes it. Their sidecars do not run, and the built-in sandbox hides every skill whose files you have not approved. The one exception is a changed skill whose files match a version you approved earlier, for example after switching back to an older branch: omac runs that version and prints a warning. A missing required value of a skill that runs still stops the launch.
 
 If a registered skill's directory has been deleted, omac auto-deregisters it and continues.
 
