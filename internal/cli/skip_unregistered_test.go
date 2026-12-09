@@ -1,9 +1,9 @@
 package cli
 
-// Issue #567: --skip-unregistered also starts without the registered skills
-// omac cannot vouch for (changed since registration, or with a broken
-// omac.yaml), on `omac start` and `omac serve` alike, and the removed
-// --accept-skill-changes names its replacement.
+// --skip-unregistered also starts without the registered skills omac cannot
+// vouch for (changed since registration, or with a broken omac.yaml), on
+// `omac start` and `omac serve` alike, and the removed --accept-skill-changes
+// names its replacement.
 //
 // The launch tests run a real `omac start` without a sandbox, like
 // TestLaunchReportsRefusalsOnce, so they need a short TMPDIR (see
@@ -248,7 +248,7 @@ func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
 	}
 	store := autoRegisterConfig(t, wd)
 
-	pf, err := preflightSkills(skillstate.New(skillstate.Options{}), reg, wd, store, false)
+	pf, err := preflightSkills(skillstate.Options{}, reg, wd, store, false)
 	defer pf.zero()
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
 		t.Errorf("without the flag: problems = %+v, want bundle drift", pf.problems)
 	}
 
-	flagged, err := preflightSkills(skillstate.New(skillstate.Options{AcceptBundleDrift: true}), reg, wd, store, true)
+	flagged, err := preflightSkills(skillstate.Options{}, reg, wd, store, true)
 	defer flagged.zero()
 	if err != nil {
 		t.Fatal(err)
@@ -298,7 +298,7 @@ func TestPreflightFillsApprovedSkillsWithFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pf, err := preflightSkills(skillstate.New(skillstate.Options{AcceptBundleDrift: true}), reg, wd, autoRegisterConfig(t, wd), true)
+	pf, err := preflightSkills(skillstate.Options{}, reg, wd, autoRegisterConfig(t, wd), true)
 	defer pf.zero()
 	if err != nil {
 		t.Fatal(err)

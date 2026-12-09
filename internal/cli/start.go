@@ -492,16 +492,15 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// We accumulate rather than returning on the first problem. The user's
 	// complaint when this returned early was that fixing skill A revealed
 	// skill B revealed skill C, etc. — N invocations to fix N problems.
-	resolver := skillstate.New(skillstate.Options{
+	resolverOpts := skillstate.Options{
 		// Workdir-scoped, with an unscoped fallback inside GetWithFallback, so
 		// secrets stored by a serve-aware register (scoped per workdir) and
 		// legacy/global ones (unscoped) both resolve. See
 		// docs/contributing/serve-spec.md.
 		Scope:             keychain.WorkdirID(env.Workdir),
-		AcceptBundleDrift: opts.skipUnregistered,
 		SkipSecretPattern: skipSecretPattern,
-	})
-	preflight, err := preflightSkills(resolver, reg, env.Workdir, configStore, opts.skipUnregistered)
+	}
+	preflight, err := preflightSkills(resolverOpts, reg, env.Workdir, configStore, opts.skipUnregistered)
 	defer preflight.zero()
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+":", err)
@@ -1349,13 +1348,15 @@ func (p *skillPreflight) secretValues() []string {
 // preflightSkills inspects every registered skill and runs the spawn gate
 // over them.
 //
-// Without skipUnusable every skill's values are resolved up front and any
+// Without skipUnregistered every skill's values are resolved up front and any
 // problem aborts the launch, even for a skill the gate refuses. With it the
-// launch goes on without the skills omac cannot vouch for: the resolver leaves
-// drift to the gate, a broken omac.yaml is refused like a gate refusal, and
-// values are resolved only for the skills the gate lets through, so a refused
-// skill neither aborts the launch nor costs a keychain read.
-func preflightSkills(resolver *skillstate.Resolver, reg *registry.Registry, workdir string, cfg *skillconfig.Store, skipUnusable bool) (skillPreflight, error) {
+// launch goes on without the skills omac cannot vouch for: drift is left to
+// the gate, a broken omac.yaml is refused like a gate refusal, and values are
+// resolved only for the skills the gate lets through, so a refused skill
+// neither aborts the launch nor costs a keychain read.
+func preflightSkills(opts skillstate.Options, reg *registry.Registry, workdir string, cfg *skillconfig.Store, skipUnregistered bool) (skillPreflight, error) {
+	opts.DeferDriftToGate = skipUnregistered
+	resolver := skillstate.New(opts)
 	type brokenSkill struct {
 		armed   skillstate.Armed
 		problem skillstate.Problem
@@ -1370,7 +1371,7 @@ func preflightSkills(resolver *skillstate.Resolver, reg *registry.Registry, work
 		}
 		var a skillstate.Armed
 		var probs []skillstate.Problem
-		if skipUnusable {
+		if skipUnregistered {
 			a, probs = resolver.Inspect(e, absDir)
 		} else {
 			a, probs = resolver.Load(e, absDir, cfg)
@@ -1378,13 +1379,13 @@ func preflightSkills(resolver *skillstate.Resolver, reg *registry.Registry, work
 		pf.inspected = append(pf.inspected, a)
 
 		// Nothing useful can be said about a skill directory that cannot be
-		// hashed, so it aborts the launch. With skipUnusable the gate hashes
+		// hashed, so it aborts the launch. With skipUnregistered the gate hashes
 		// it again and refuses the skill instead.
-		if a.BundleErr != nil && !skipUnusable {
+		if a.BundleErr != nil && !skipUnregistered {
 			return pf, fmt.Errorf("bundle hash: %w", a.BundleErr)
 		}
 		if p := skillstate.First(probs, skillstate.MetaBroken); p != nil {
-			if skipUnusable {
+			if skipUnregistered {
 				broken = append(broken, brokenSkill{a, *p})
 			} else {
 				pf.problems = append(pf.problems, probs...)
@@ -1398,7 +1399,7 @@ func preflightSkills(resolver *skillstate.Resolver, reg *registry.Registry, work
 	for _, b := range broken {
 		pf.gate.refuseBrokenMeta(b.armed, b.problem, workdir)
 	}
-	if skipUnusable {
+	if skipUnregistered {
 		for i := range pf.gate.approved {
 			pf.problems = append(pf.problems, resolver.Fill(&pf.gate.approved[i], cfg)...)
 		}

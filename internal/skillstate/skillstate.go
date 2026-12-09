@@ -158,9 +158,10 @@ type Options struct {
 	// mutate the process.
 	Env func(string) (string, bool)
 
-	// AcceptBundleDrift suppresses BundleDrift problems, leaving changed
-	// files to the caller's spawn-approval gate (`--skip-unregistered`).
-	AcceptBundleDrift bool
+	// DeferDriftToGate suppresses BundleDrift problems (`--skip-unregistered`).
+	// Only a caller that runs the spawn-approval gate on the result may set
+	// it: the gate then decides whether changed files may run.
+	DeferDriftToGate bool
 
 	// SkipSecretPattern suppresses InvalidSecret problems
 	// (`--skip-secret-pattern`), the escape hatch for a stale pattern in a
@@ -322,7 +323,7 @@ func (r *Resolver) inspectMeta(m *config.Meta, e registry.Entry, absDir string) 
 		armed.Bundle, armed.BundleErr = bundle, err
 		// Report drift only when the hash is trustworthy; a hashing failure
 		// is the caller's to interpret via BundleErr.
-		if err == nil && !r.opts.AcceptBundleDrift && bundle != e.BundleHash {
+		if err == nil && !r.opts.DeferDriftToGate && bundle != e.BundleHash {
 			problems = append(problems, Problem{
 				Kind:   BundleDrift,
 				Skill:  e.Name,

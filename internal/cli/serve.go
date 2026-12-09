@@ -1724,7 +1724,7 @@ func (s *serveServer) bringUp(e registry.Entry, absDir, workdir, namespace, secr
 	// though the supervisor would have injected the value at spawn.
 	resolver := skillstate.New(skillstate.Options{
 		Scope:             secretScope,
-		AcceptBundleDrift: s.skipUnregistered,
+		DeferDriftToGate:  s.skipUnregistered,
 		SkipSecretPattern: s.skipSecretPattern,
 	})
 	// Inspect (meta + bundle hash) first and Fill (secrets + config) only after
