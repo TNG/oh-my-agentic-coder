@@ -48,6 +48,12 @@ A test that needs a compiled binary, such as `omac` or a fake sidecar, builds it
 
 Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output. Security tests in the migrated packages do not skip on a missing loopback capability: `sectest` fails instead, so the capability cannot read as the property holding. In a sandbox that denies loopback, they run with `go test -skip 'TestSecurity' ./internal/config ./internal/facade ./internal/netproxy`. `internal/cli` and `internal/e2e` are not migrated yet: they need a host run, and a loopback-less run there can still skip a security test.
 
+Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and a socket path may be at most about 100 characters long. Inside an omac sandbox the temporary folder's path is too long, so these tests fail with `bind: invalid argument`. Run them with a short `TMPDIR` in the checkout:
+
+```bash
+mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/; rm -rf .t
+```
+
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
 
 ### Keeping tests away from your own config
