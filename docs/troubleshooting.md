@@ -299,12 +299,13 @@ Before opening one:
    for your problem. If you find a match, add your details there instead of
    opening a duplicate.
 2. **Use the issue template.** Open the
-   [new issue form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=bug.yml).
+   [bug report form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=bug.yml).
    It guides you through the fields we need: a short summary, how to reproduce
    the problem, the behavior you expected, and what it blocks.
 3. **Include your environment.** Paste the output of `omac doctor` (it contains
-   the omac version and OS), and name the harness and version you were running
-   (for example `claude-code` on Ubuntu 24.04). Issues are public: remove
+   the omac version and OS), name the harness and version you were running
+   (for example `claude-code` on Ubuntu 24.04), and attach relevant logs.
+   Issues are public: remove
    private details such as user names in paths, internal hostnames and tokens
    before posting.
 
