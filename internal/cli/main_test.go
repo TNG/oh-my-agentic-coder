@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,11 +72,7 @@ func writeTestSidecarManifest(t *testing.T, dir, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest := fmt.Sprintf("name: %s\ntype: skill\nsidecar:\n  command: [%q, %q, \"${SIDECAR_PORT}\"]\n  mount: %s\n",
-		name, exe, testSidecarArg, name)
-	if err := os.WriteFile(filepath.Join(dir, "omac.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	writeSidecarManifest(t, dir, name, exe, testSidecarArg, "${SIDECAR_PORT}")
 }
 
 func runWithTestPTYSocketParent(m *testing.M) int {

@@ -492,8 +492,6 @@ func runServe(args []string, env *Env) int {
 	}
 	fmt.Fprintf(env.Stdout, "omac serve: control plane on %s; facade on 127.0.0.1:%d\n", controlURL, srv.tcpPort)
 
-	// startSession audits the session start, then the skills it goes on
-	// without, on both paths below.
 	startSession := func(backend string) {
 		auditor.Emit(audit.SessionStart(env.Version, harness.Name, profName, backend))
 		srv.auditSkippedUnregistered()
