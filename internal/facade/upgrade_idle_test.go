@@ -153,6 +153,11 @@ func (u *wsUpstream) serve(c net.Conn) {
 		u.ended <- connEnd{time.Now(), err}
 		return
 	}
+	if !wsHandshake(req) {
+		_, _ = io.WriteString(c, badHandshakeReply)
+		u.ended <- connEnd{time.Now(), errors.New("missing websocket handshake headers")}
+		return
+	}
 	resp := fmt.Sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
 		wsAccept(req.Header.Get("Sec-WebSocket-Key")))
 	if _, err := c.Write(append([]byte(resp), u.greeting...)); err != nil {
