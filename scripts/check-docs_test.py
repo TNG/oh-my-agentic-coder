@@ -60,6 +60,16 @@ expect(
     "absolute URLs",
 )
 expect(
+    "form with a relative link in angle brackets",
+    problems_for(form("<../../COLLABORATION.md>")),
+    "bug.yml",
+    "absolute URLs",
+)
+expect(
+    "form with an absolute link in angle brackets",
+    problems_for(form("<https://github.com/o/r/blob/main/COLLABORATION.md>")),
+)
+expect(
     "page with a relative link",
     problems_for({"docs/usage/a.md": "[rules](../../COLLABORATION.md#rules)\n"}),
 )
@@ -75,20 +85,42 @@ expect(
     "AGENTS.md",
     "issue.yml",
 )
+NEW_ISSUE = "https://github.com/TNG/oh-my-agentic-coder/issues/new"
+
+
+def page_linking(url: str) -> dict[str, str]:
+    return {
+        **form("https://example.com"),
+        ".github/ISSUE_TEMPLATE/config.yml": "blank_issues_enabled: false\n",
+        "docs/a.md": f"[file]({url})\n",
+    }
+
+
 expect(
     "new-issue link naming an existing form",
-    problems_for(
-        {
-            **form("https://example.com"),
-            "docs/a.md": "[file](https://github.com/o/r/issues/new?template=bug.yml)\n",
-        }
-    ),
+    problems_for(page_linking(f"{NEW_ISSUE}?template=bug.yml")),
 )
 expect(
     "new-issue link naming a missing form",
-    problems_for({"docs/a.md": "[file](https://github.com/o/r/issues/new?template=issue.yml)\n"}),
+    problems_for(page_linking(f"{NEW_ISSUE}?template=issue.yml")),
     "docs/a.md",
     "issue.yml",
+)
+expect(
+    "new-issue link naming a missing form after other parameters",
+    problems_for(page_linking(f"{NEW_ISSUE}?labels=bug&template=issue.yml&title=x")),
+    "docs/a.md",
+    "issue.yml",
+)
+expect(
+    "new-issue link naming the form config",
+    problems_for(page_linking(f"{NEW_ISSUE}?template=config.yml")),
+    "docs/a.md",
+    "config.yml",
+)
+expect(
+    "new-issue link of another repository",
+    problems_for(page_linking("https://github.com/other/project/issues/new?template=bug_report.yml")),
 )
 expect("issue-form config is not a form", problems_for({".github/ISSUE_TEMPLATE/config.yml": "x: '[a](b)'\n"}))
 

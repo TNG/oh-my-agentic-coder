@@ -13,7 +13,8 @@ Four checks, all cheap enough for the Lint job:
 3. Issue forms link with absolute URLs only. GitHub renders a form on the
    page /OWNER/REPO/issues/new, so a relative link never reaches a repo file,
    however it is written.
-4. Every `issues/new?template=<file>` link names an existing issue form.
+4. Every link to this repository's new-issue page with a `template=<file>`
+   parameter names an existing issue form.
 """
 
 from __future__ import annotations
@@ -29,8 +30,15 @@ ISSUE_FORMS = Path(".github") / "ISSUE_TEMPLATE"
 
 LINK = re.compile(r"\[(?:[^\]]*)\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-ISSUE_FORM_LINK = re.compile(r"issues/new\?template=([\w.\-]+)")
-ABSOLUTE = ("http://", "https://", "mailto:", "<")
+ISSUE_FORM_LINK = re.compile(
+    r"github\.com/TNG/oh-my-agentic-coder/issues/new\?[^)\s\"]*?\btemplate=([\w.\-]+)"
+)
+ABSOLUTE = ("http://", "https://", "mailto:")
+
+
+def link_targets(text: str) -> list[str]:
+    """Link destinations in text, without the optional angle brackets."""
+    return [match.group(1).strip("<>") for match in LINK.finditer(text)]
 
 
 def pages(repo: Path) -> list[Path]:
@@ -88,8 +96,7 @@ def check(repo: Path) -> tuple[list[str], int]:
             continue
         text = read(doc)
         rel = doc.relative_to(repo)
-        for match in LINK.finditer(text):
-            target = match.group(1)
+        for target in link_targets(text):
             if target.startswith(ABSOLUTE):
                 continue
             path_part, _, anchor = target.partition("#")
@@ -102,14 +109,14 @@ def check(repo: Path) -> tuple[list[str], int]:
                 problems.append(f"{rel}: link target does not exist: {target}")
             elif anchor and resolved.suffix == ".md" and anchor not in slugs(read(resolved)):
                 problems.append(f"{rel}: no heading for anchor in {target}")
+        form_names = {form.name for form in issue_forms(repo)}
         for match in ISSUE_FORM_LINK.finditer(text):
-            if not (repo / ISSUE_FORMS / match.group(1)).exists():
+            if match.group(1) not in form_names:
                 problems.append(f"{rel}: no issue form named {match.group(1)}")
 
     for form in issue_forms(repo):
         rel = form.relative_to(repo)
-        for match in LINK.finditer(read(form)):
-            target = match.group(1)
+        for target in link_targets(read(form)):
             if not target.startswith(ABSOLUTE):
                 problems.append(
                     f"{rel}: issue forms need absolute URLs, a relative link "
