@@ -30,12 +30,20 @@
 - **Title:** plain descriptive sentence or noun phrase framing the
   problem (e.g. `WSL: keychain registration fails with unhelpful D-Bus
   error`).
-- Cite code with `path/to/file.go:NN` so it is jumpable.
-- Use `- [ ]` checkboxes for actionable sub-items.
-- Add an `Acceptance criteria` checklist for substantive work.
+- Pick the matching form: **Bug report** for a broken behavior, **Feature or
+  task** for a feature, refactor, docs change or other work.
+- Describe the problem, not the solution: what is broken or missing, how
+  to reproduce it, the outcome you expect, what it blocks, and the evidence
+  that applies (for bugs: omac and harness version, OS, `omac doctor`
+  output, relevant logs). Leave the discovery and implementation details to
+  the assignee.
+- A suggested fix is optional. Include one only if you reviewed and
+  understood it yourself; leave out a proposal a coding agent wrote that
+  you did not read. Code references (`path/to/file.go:NN`) and `- [ ]`
+  sub-items belong in that section.
 - Always include the *why* — an issue without motivation is untriageable.
-- Labels are helpful and recommended (`bug`, `enhancement`,
-  `security`, `documentation`, `agent-created`).
+- The forms add the `bug` or `enhancement` label. Further labels are
+  helpful and recommended (for example `security`, `documentation`).
 
 ## Pull Request rules
 

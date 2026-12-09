@@ -1,5 +1,7 @@
 <!--
-Keep this PR **concise**. See ../COLLABORATION.md for the full spec.
+Keep this PR **concise**. See
+https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#pull-request-rules
+for the full spec.
 Conventional-Commit title with scope, e.g. fix(sandbox): protect docker.sock by default.
 Resolve review comments as you address them (reply required only if you deviated).
 -->

@@ -237,6 +237,9 @@ jobs:
       - name: Doc guardrails
         run: python3 scripts/check-docs.py
 
+      - name: Doc guardrails tests
+        run: python3 scripts/check-docs_test.py
+
 
   e2e-fast:
     # Model-free slice of the e2e suite (build tag `e2e_fast`): the security

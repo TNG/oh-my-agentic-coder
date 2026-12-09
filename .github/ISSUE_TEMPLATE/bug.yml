@@ -1,0 +1,84 @@
+name: Bug report
+description: Something is broken. Describe the problem and how to reproduce it.
+labels: ["bug"]
+assignees: []
+body:
+  - type: checkboxes
+    id: duplicate-check
+    attributes:
+      label: Duplicate check
+      description: Please search existing issues before filing.
+      options:
+        - label: I have searched the existing issues
+          required: true
+  - type: markdown
+    attributes:
+      value: |
+        Keep this report **concise**. Describe the problem; leave the discovery
+        and implementation details to the assignee. See
+        [`COLLABORATION.md`](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) for the full spec.
+        If you plan to work on this, assign yourself before starting.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: "One or two sentences: what is broken, and for whom."
+      placeholder: |
+        Deleting a skill folder makes omac refuse to start until the leftover
+        registration is removed.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The steps that trigger the problem, and what you observe.
+      placeholder: |
+        1. Run `omac ...`
+        2. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: Expected behavior
+      description: How you expect the application to behave.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: What this blocks or makes harder today, and for whom.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: |
+        Paste the output of `omac doctor` (it contains the omac version and
+        OS), name the harness and version you ran (for example `claude-code`),
+        and attach relevant logs. Issues are public: remove private details
+        such as user names in paths, internal hostnames and tokens before
+        posting.
+      placeholder: |
+        Harness: claude-code 2.1.0
+
+        <output of omac doctor>
+
+        <relevant logs>
+    validations:
+      required: true
+  - type: textarea
+    id: suggested-fix
+    attributes:
+      label: Suggested fix (optional)
+      description: |
+        If any research was already done, include a suggestion for how to address
+        the issue. Only do this if you reviewed it and thought it through
+        yourself: if a suggested fix was created by a coding agent and you did
+        not read and understand it, we prefer just the issue description
+        without any suggestion.
+    validations:
+      required: false
