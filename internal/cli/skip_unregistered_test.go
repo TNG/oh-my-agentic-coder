@@ -13,11 +13,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
+	"github.com/TNG/oh-my-agentic-coder/internal/secrets"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 )
@@ -69,6 +71,37 @@ func stageApprovedSkill(t *testing.T, wd, name string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+// reregister records and approves the current files of name, as
+// `omac register <name> --force` from a host terminal does.
+func reregister(t *testing.T, wd, name, dir string) {
+	t.Helper()
+	hash := bundleHashOf(t, dir)
+	if err := skilltrust.Approve(name, hash, dir); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range reg.Registered {
+		if reg.Registered[i].Name == name {
+			reg.Registered[i].BundleHash = hash
+		}
+	}
+	if err := registry.Save(wd, reg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appendToManifest(t *testing.T, dir, block string) {
+	t.Helper()
+	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+block)
 }
 
 // requiredRegionField is an omac.yaml config block with one required field no
@@ -130,11 +163,7 @@ func TestSkipUnregisteredIgnoresValuesOfChangedSkill(t *testing.T) {
 	isolateHome(t)
 	wd := t.TempDir()
 	dir := stageApprovedSkill(t, wd, "demo")
-	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+requiredRegionField)
+	appendToManifest(t, dir, requiredRegionField)
 
 	code, out, _ := launchSkills(t, wd)
 	if code == ExitOK {
@@ -196,11 +225,7 @@ func TestStartWithoutFlagStillChecksValuesOfRefusedSkills(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeSidecarManifest(t, dir, "demo")
-	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+requiredRegionField)
+	appendToManifest(t, dir, requiredRegionField)
 	e := registry.Entry{Name: "demo", Harness: "opencode", SkillDir: rel, BundleHash: bundleHashOf(t, dir)}
 	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{e}}); err != nil {
 		t.Fatal(err)
@@ -230,20 +255,13 @@ func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
 	// v2: edited and registered again with --force.
 	skillMD := filepath.Join(dir, "SKILL.md")
 	writeTestFile(t, skillMD, "v2\n")
-	v2 := bundleHashOf(t, dir)
-	if err := skilltrust.Approve("demo", v2, dir); err != nil {
+	reregister(t, wd, "demo", dir)
+	// Back on v1, for example after switching branches.
+	if err := os.Remove(skillMD); err != nil {
 		t.Fatal(err)
 	}
 	reg, err := registry.Load(wd)
 	if err != nil {
-		t.Fatal(err)
-	}
-	reg.Registered[0].BundleHash = v2
-	if err := registry.Save(wd, reg); err != nil {
-		t.Fatal(err)
-	}
-	// Back on v1, for example after switching branches.
-	if err := os.Remove(skillMD); err != nil {
 		t.Fatal(err)
 	}
 	store := autoRegisterConfig(t, wd)
@@ -285,12 +303,7 @@ func TestPreflightFillsApprovedSkillsWithFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeSidecarManifest(t, dir, "demo")
-	manifest, err := os.ReadFile(filepath.Join(dir, "omac.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeTestFile(t, filepath.Join(dir, "omac.yaml"), string(manifest)+
-		"  config:\n    - name: REGION\n      type: string\n      description: region\n      default: eu\n")
+	appendToManifest(t, dir, "  config:\n    - name: REGION\n      type: string\n      description: region\n      default: eu\n")
 	hash := bundleHashOf(t, dir)
 	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
 		{Name: "demo", Harness: "opencode", SkillDir: rel, BundleHash: hash}}}
@@ -306,6 +319,63 @@ func TestPreflightFillsApprovedSkillsWithFlag(t *testing.T) {
 	if len(pf.gate.approved) != 1 || pf.gate.approved[0].Config["REGION"] != "eu" {
 		t.Fatalf("approved = %+v, want demo with REGION=eu", pf.gate.approved)
 	}
+}
+
+// With the flag, the keychain is read only for the skill the gate lets
+// through, and its secret reaches the audit redactor exactly once.
+func TestPreflightReadsSecretsOnlyOfApprovedSkillsWithFlag(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	const tokenSecret = "  secrets:\n    - name: TOKEN\n"
+	for _, name := range []string{"approved", "changed"} {
+		dir := stageApprovedSkill(t, wd, name)
+		appendToManifest(t, dir, tokenSecret)
+		reregister(t, wd, name, dir)
+	}
+	writeTestFile(t, filepath.Join(wd, ".opencode", "skills", "changed", "SKILL.md"), "planted instructions\n")
+	brokenDir := stageApprovedSkill(t, wd, "broken")
+	writeTestFile(t, filepath.Join(brokenDir, "omac.yaml"), "name: broken\n")
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var reads []string
+	opts := skillstate.Options{Keychain: func(_, skill, name string) (secrets.Secret, error) {
+		reads = append(reads, skill+"/"+name)
+		return secrets.NewSecretString(skill + "-token"), nil
+	}}
+	pf, err := preflightSkills(opts, reg, wd, autoRegisterConfig(t, wd), true)
+	defer pf.zero()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pf.problems) != 0 || len(pf.gate.approved) != 1 || len(pf.gate.refused) != 2 {
+		t.Fatalf("problems = %+v, approved = %d, refused = %+v; want approved alone to run",
+			pf.problems, len(pf.gate.approved), pf.gate.refused)
+	}
+	if want := []string{"approved/TOKEN"}; !slices.Equal(reads, want) {
+		t.Errorf("keychain reads = %v, want %v", reads, want)
+	}
+	if got, want := pf.secretValues(), []string{"approved-token"}; !slices.Equal(got, want) {
+		t.Errorf("secretValues = %v, want %v", got, want)
+	}
+}
+
+// With the flag, a missing value of a skill that will run still aborts the
+// launch.
+func TestSkipUnregisteredRefusesMissingValueOfApprovedSkill(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	dir := stageApprovedSkill(t, wd, "demo")
+	appendToManifest(t, dir, requiredRegionField)
+	reregister(t, wd, "demo", dir)
+
+	code, out, _ := launchSkills(t, wd, "--skip-unregistered")
+	if code != ExitSecretRefused {
+		t.Errorf("exit = %d, want ExitSecretRefused\n%s", code, out)
+	}
+	assertContains(t, out, "required config field missing", "REGION")
 }
 
 func TestCheckGlobalDriftSkipUnregisteredSkipsUnregistered(t *testing.T) {
