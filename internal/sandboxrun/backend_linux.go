@@ -89,7 +89,8 @@ func procUint(path string) (int, bool) {
 }
 
 // usernsDiagnosis turns a failed bwrap smoke test into an actionable
-// message, reading the live /proc knobs to pick the right cause/fix.
+// message, reading the live /proc knobs and AppArmor profile files to pick
+// the right cause/fix.
 func usernsDiagnosis(runErr error, firstOutLine string) string {
 	apparmor, apparmorKnown := procUint("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 	clone, cloneKnown := procUint("/proc/sys/kernel/unprivileged_userns_clone")
@@ -100,8 +101,34 @@ func usernsDiagnosis(runErr error, firstOutLine string) string {
 		apparmorKnown: apparmorKnown,
 		clone:         clone,
 		cloneKnown:    cloneKnown,
+		ubuntuProfile: fileExists(ubuntuBwrapProfile),
+		omacProfile:   fileExists(omacBwrapProfile),
 	})
 }
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// The AppArmor profiles for /usr/bin/bwrap: Ubuntu 26.04 and later ship
+// ubuntuBwrapProfile; on 24.04, which ships none, omac asks for
+// omacBwrapProfile. With both loaded, AppArmor applies neither.
+const (
+	ubuntuBwrapProfile = "/etc/apparmor.d/bwrap-userns-restrict"
+	omacBwrapProfile   = "/etc/apparmor.d/bwrap"
+)
+
+// omacBwrapProfileText and removeOmacBwrapProfileCmd also appear in
+// docs/getting-started/quick-start.md; TestQuickStartShowsTheDiagnosisCommands
+// keeps the two in step.
+const (
+	omacBwrapProfileText = "abi <abi/4.0>,\n" +
+		"/usr/bin/bwrap flags=(unconfined) {\n" +
+		"  userns,\n" +
+		"}\n"
+	removeOmacBwrapProfileCmd = "sudo apparmor_parser -R " + omacBwrapProfile + " && sudo rm " + omacBwrapProfile
+)
 
 // usernsState carries the inputs to the diagnosis so the message
 // formatting is pure and unit-testable without touching real /proc.
@@ -112,6 +139,8 @@ type usernsState struct {
 	apparmorKnown bool // whether that proc file existed/parsed
 	clone         int  // value of unprivileged_userns_clone
 	cloneKnown    bool // whether that proc file existed/parsed
+	ubuntuProfile bool // ubuntuBwrapProfile exists
+	omacProfile   bool // omacBwrapProfile exists
 }
 
 func formatUsernsDiagnosis(s usernsState) string {
@@ -122,22 +151,30 @@ func formatUsernsDiagnosis(s usernsState) string {
 	}
 
 	switch {
+	// Typically Ubuntu 24.04 upgraded to 26.04 with omac's profile still in
+	// place.
+	case s.apparmorKnown && s.apparmor == 1 && s.ubuntuProfile && s.omacProfile:
+		b.WriteString(
+			"\n\nCause: two AppArmor profiles claim /usr/bin/bwrap, so AppArmor applies neither\n" +
+				"and bwrap is denied the user namespace it needs:\n" +
+				"    " + ubuntuBwrapProfile + " (shipped with Ubuntu 26.04 and later)\n" +
+				"    " + omacBwrapProfile + " (the one omac asks for on Ubuntu 24.04)\n" +
+				"Fix: remove " + omacBwrapProfile + "; Ubuntu's profile then applies on its own:\n" +
+				"    " + removeOmacBwrapProfileCmd)
+
 	// Ubuntu 23.10+/24.04: AppArmor restricts unprivileged userns for
 	// any unconfined binary (bwrap has no shipped profile) unless its
 	// profile carries `userns create`. Enabled by default on 24.04.
-	case s.apparmorKnown && s.apparmor == 1:
+	case s.apparmorKnown && s.apparmor == 1 && !s.ubuntuProfile:
 		b.WriteString(
 			"\n\nCause: AppArmor is restricting unprivileged user namespaces " +
 				"(kernel.apparmor_restrict_unprivileged_userns=1), the default on Ubuntu 24.04+.\n" +
 				"bwrap has no AppArmor profile, so it is denied the user namespace it needs.\n" +
 				"Fix A (preferred — keeps the protection for every other program): grant just bwrap\n" +
-				"the permission. Create /etc/apparmor.d/bwrap with:\n" +
-				"    abi <abi/4.0>,\n" +
-				"    /usr/bin/bwrap flags=(unconfined) {\n" +
-				"      userns,\n" +
-				"    }\n" +
+				"the permission. Create " + omacBwrapProfile + " with:\n" +
+				indentLines(omacBwrapProfileText, "    ") +
 				"then load it:\n" +
-				"    sudo apparmor_parser -r /etc/apparmor.d/bwrap\n" +
+				"    sudo apparmor_parser -r " + omacBwrapProfile + "\n" +
 				"Fix B (system-wide, weaker — reverts to pre-23.10 behaviour):\n" +
 				"    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n" +
 				"  make it persist across reboots:\n" +
@@ -180,6 +217,10 @@ func kernelVersionString() string {
 
 // resolveInnerBinaryDirs, resolveInnerBinaryPath, shebangInterpreter,
 // and resolveInterpreterDirs live in resolve_binary.go (platform-neutral).
+
+func indentLines(text, prefix string) string {
+	return prefix + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n"+prefix) + "\n"
+}
 
 func firstLine(b []byte) string {
 	s := strings.TrimSpace(string(b))

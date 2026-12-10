@@ -34,19 +34,28 @@ sudo apt-get install -y bubblewrap zenity libnotify-bin libsecret-1-0 jq
 
 Replace `zenity` with `kdialog` if you use KDE.
 
-**AppArmor note (Ubuntu 23.10+):** On Ubuntu 23.10 and later, unprivileged user namespaces may be restricted by default, causing `bwrap` to fail with "Permission denied".
-Bubblewrap needs user namespaces to build the sandbox without root privileges. 
-Run `omac doctor` first — if it reports a sandbox failure, grant bubblewrap a permanent AppArmor exception. You only need to run these commands once; the exception survives reboots because AppArmor loads everything in `/etc/apparmor.d/` on startup. The second command activates it immediately:
+**AppArmor note (Ubuntu):** Bubblewrap needs user namespaces to build the sandbox without root privileges, and Ubuntu restricts them through AppArmor. What you need depends on your Ubuntu version. If `omac doctor` reports a sandbox failure later, its message names the cause and the fix for your system.
 
-```bash
-sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
-abi <abi/4.0>,
-/usr/bin/bwrap flags=(unconfined) {
-  userns,
-}
-EOF
-sudo apparmor_parser -r /etc/apparmor.d/bwrap
-```
+- **Ubuntu 26.04 and later:** Nothing to do. Ubuntu ships an AppArmor profile for bubblewrap (`/etc/apparmor.d/bwrap-userns-restrict`). Do not create `/etc/apparmor.d/bwrap`: two profiles for bubblewrap conflict, and the sandbox no longer starts.
+- **Upgraded from 24.04 to 26.04:** If you created `/etc/apparmor.d/bwrap` on 24.04, remove it:
+
+  ```bash
+  sudo apparmor_parser -R /etc/apparmor.d/bwrap && sudo rm /etc/apparmor.d/bwrap
+  ```
+
+- **Ubuntu 23.10 to 24.04:** Grant bubblewrap a permanent AppArmor exception. You only need to run these commands once; the exception survives reboots because AppArmor loads everything in `/etc/apparmor.d/` on startup. The second command activates it immediately:
+
+  ```bash
+  sudo tee /etc/apparmor.d/bwrap > /dev/null <<'EOF'
+  abi <abi/4.0>,
+  /usr/bin/bwrap flags=(unconfined) {
+    userns,
+  }
+  EOF
+  sudo apparmor_parser -r /etc/apparmor.d/bwrap
+  ```
+
+On Ubuntu 26.04, Ubuntu's profile removes all capabilities (root-like privileges) from the programs in the sandbox. Chromium and Chrome then cannot start their own sandbox; start them with `--no-sandbox`, as Playwright does by default. omac's sandbox still applies.
 
 ### Linux (Fedora)
 
