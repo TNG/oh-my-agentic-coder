@@ -216,7 +216,9 @@ func runDoctor(args []string, env *Env) int {
 		head := prof.Command[0]
 		if head == "{{self}}" {
 			fmt.Fprintf(env.Stdout, "[ok] sandbox profile %q uses the built-in sandbox\n", profName)
-			doctorBuiltinSandbox(env)
+			if !doctorBuiltinSandbox(env) {
+				failures++
+			}
 		} else if _, err := exec.LookPath(head); err != nil {
 			fmt.Fprintf(env.Stdout, "[warn] sandbox profile %q head %q not on $PATH\n", profName, head)
 		} else {
@@ -443,12 +445,18 @@ func doctorBuiltinSkills(env *Env) {
 	}
 }
 
+// checkSandboxPlatform is sandboxrun.CheckPlatform; tests replace it so
+// doctor's result does not depend on the test host's sandbox.
+var checkSandboxPlatform = sandboxrun.CheckPlatform
+
 // doctorBuiltinSandbox reports the platform prerequisites of the
 // built-in sandbox: kernel backend availability (hard requirement) and
-// dialog backend availability for the network prompt (warning only).
-func doctorBuiltinSandbox(env *Env) {
-	if err := sandboxrun.CheckPlatform(); err != nil {
-		fmt.Fprintf(env.Stdout, "[fail] built-in sandbox: %v\n", err)
+// dialog backend availability for the network prompt (warning only). It
+// returns whether the kernel backend is available.
+func doctorBuiltinSandbox(env *Env) bool {
+	platformErr := checkSandboxPlatform()
+	if platformErr != nil {
+		fmt.Fprintf(env.Stdout, "[fail] built-in sandbox: %v\n", platformErr)
 	} else {
 		fmt.Fprintln(env.Stdout, "[ok] built-in sandbox: kernel backend available")
 	}
@@ -460,6 +468,7 @@ func doctorBuiltinSandbox(env *Env) {
 	} else {
 		fmt.Fprintln(env.Stdout, "[warn] network prompt: no dialog backend (osascript/zenity/kdialog); prompts fall back to the on_unavailable policy (default: deny)")
 	}
+	return platformErr == nil
 }
 
 // doctorHarnessBinaries reports which harness binaries are on $PATH.
