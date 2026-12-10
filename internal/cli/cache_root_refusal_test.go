@@ -318,7 +318,7 @@ func TestStartRefusesCacheRootInsideWorkdir(t *testing.T) {
 	if code != ExitConfigInvalid {
 		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if !strings.Contains(out, "tool-cache root") {
+	if !strings.Contains(out, "the tool cache ") {
 		t.Errorf("stderr = %q, want the cache-root refusal", out)
 	}
 }
@@ -351,7 +351,7 @@ func TestStartEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 	if code != ExitConfigInvalid {
 		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if !strings.Contains(out, "tool-cache root") {
+	if !strings.Contains(out, "the tool cache ") {
 		t.Errorf("stderr = %q, want the cache-root refusal", out)
 	}
 }
@@ -402,7 +402,7 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitOK, out)
 	}
-	if strings.Contains(out, "tool-cache root") {
+	if strings.Contains(out, "the tool cache ") {
 		t.Errorf("read-only workdir was refused over its cache root:\n%s", out)
 	}
 	captured, err := os.ReadFile(argsPath)
@@ -446,7 +446,7 @@ func TestServeRefusesCacheRootInsideLaunchWorkdir(t *testing.T) {
 	if code != ExitConfigInvalid {
 		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if !strings.Contains(out, "tool-cache root") {
+	if !strings.Contains(out, "the tool cache ") {
 		t.Errorf("stderr = %q, want the cache-root refusal", out)
 	}
 }
@@ -470,7 +470,7 @@ func TestServeEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 	if code != ExitConfigInvalid {
 		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if !strings.Contains(out, "tool-cache root") {
+	if !strings.Contains(out, "the tool cache ") {
 		t.Errorf("stderr = %q, want the cache-root refusal", out)
 	}
 }
@@ -529,7 +529,7 @@ func TestServeWorkdirFlagDoesNotHideLaunchWorkdir(t *testing.T) {
 	if code != ExitConfigInvalid {
 		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if !strings.Contains(out, "tool-cache root") {
+	if !strings.Contains(out, "the tool cache ") {
 		t.Errorf("stderr = %q, want the cache-root refusal", out)
 	}
 }
@@ -556,7 +556,7 @@ func TestServeRefusesCacheRootInsidePolicyWriteGrant(t *testing.T) {
 	if code != ExitConfigInvalid {
 		t.Fatalf("runServe() = %d, want %d\nstderr:\n%s", code, ExitConfigInvalid, out)
 	}
-	if !strings.Contains(out, "tool-cache root") || !strings.Contains(out, policyGrant) {
+	if !strings.Contains(out, "the tool cache ") || !strings.Contains(out, policyGrant) {
 		t.Errorf("stderr = %q, want the refusal naming the policy grant", out)
 	}
 }

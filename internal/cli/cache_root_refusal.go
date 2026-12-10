@@ -48,12 +48,12 @@ func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy 
 		if !pathutil.Under(grant, root) {
 			continue
 		}
-		fmt.Fprintf(stderr, "omac %s: the tool-cache root %s is inside the sandbox-writable %s.\n", label, root, grant)
+		fmt.Fprintf(stderr, "omac %s: the tool cache %s is inside the sandbox-writable %s.\n", label, root, grant)
 		fmt.Fprintln(stderr, "  Every session in it could write any scope's cache, so one project can plant artifacts that another project's session builds or runs.")
 		if os.Getenv("XDG_CACHE_HOME") == "" {
-			fmt.Fprintln(stderr, "  XDG_CACHE_HOME is unset, so the root sits at its default; point XDG_CACHE_HOME outside the sandbox-writable directory to move it.")
+			fmt.Fprintln(stderr, "  XDG_CACHE_HOME is unset, so the tool cache sits at its default; point XDG_CACHE_HOME outside the sandbox-writable directory to move it.")
 		} else {
-			fmt.Fprintln(stderr, "  Point XDG_CACHE_HOME outside the sandbox-writable directory to move the root.")
+			fmt.Fprintln(stderr, "  Point XDG_CACHE_HOME outside the sandbox-writable directory to move it.")
 		}
 		return ExitConfigInvalid
 	}
