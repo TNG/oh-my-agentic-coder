@@ -5,8 +5,7 @@
 # Build:   scripts/e2e-docker.sh build
 # Drive:   scripts/e2e-docker.sh run opencode
 #
-# Bakes in: Go, bun, node, bubblewrap, and the AppArmor profile that
-# e2e.yml installs on Ubuntu runners. The container runs privileged so
+# Bakes in: Go, bun, node and bubblewrap. The container runs privileged so
 # bwrap can create user namespaces; on macOS Docker Desktop the default
 # VM already permits this.
 #
@@ -68,17 +67,6 @@ ADD --checksum=sha256:dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c
 RUN chmod +x /tmp/rustup-init \
     && /tmp/rustup-init -y --profile minimal --default-toolchain stable \
     && rm /tmp/rustup-init
-
-# AppArmor profile so bwrap can create user namespaces inside the container.
-# Mirrors .github/workflows/e2e.yml:45-50. The container runs --privileged,
-# but having the profile avoids depending on the host's AppArmor state.
-RUN mkdir -p /etc/apparmor.d && \
-    cat > /etc/apparmor.d/bwrap <<'EOF'
-abi <abi/4.0>,
-/usr/bin/bwrap flags=(unconfined) {
-  userns,
-}
-EOF
 
 WORKDIR /repo
 

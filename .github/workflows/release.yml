@@ -41,7 +41,7 @@ jobs:
           # Without a working bwrap, every internal/sandboxrun integration test that
           # launches a real bwrap sandbox fails via requireBwrap in CI,
           # blocking the release before GoReleaser ever runs.
-          .github/scripts/allow-bwrap-userns.sh
+          .github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
