@@ -1,2 +1,3 @@
-# Tests read repository files and expect LF line endings, also in Windows checkouts.
+# Keep LF in Windows checkouts too: tests read repository files, and bash
+# scripts run in WSL fail on CRLF.
 * text=auto eol=lf

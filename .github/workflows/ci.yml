@@ -143,16 +143,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check that the checkout has LF line endings
-        shell: bash
-        run: |
-          crlf=$(git ls-files --eol | grep -E 'w/(crlf|mixed)' || true)
-          if [ -n "$crlf" ]; then
-            echo "::error::These files have CRLF line endings in the Windows checkout. Tests read repository files and expect LF; .gitattributes must check out every text file with LF."
-            echo "$crlf"
-            exit 1
-          fi
-
       - name: Set up WSL2 (Ubuntu 24.04)
         uses: Vampire/setup-wsl@v7
         with:
@@ -189,6 +179,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # Git for Windows clones with core.autocrlf=true, so this clone has the
+      # line endings of a Windows checkout.
+      - name: LF line endings in a Windows checkout
+        shell: bash
+        run: |
+          git clone --quiet --config core.autocrlf=true "file://$PWD" "$RUNNER_TEMP/autocrlf-checkout"
+          crlf=$(git -C "$RUNNER_TEMP/autocrlf-checkout" ls-files --eol | awk '$2 ~ /^w\/(crlf|mixed)$/')
+          if [ -n "$crlf" ]; then
+            echo "::error::These files get CRLF line endings in a Windows checkout. Tests read repository files and expect LF; .gitattributes must check out every text file with LF."
+            echo "$crlf"
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5
