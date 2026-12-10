@@ -3,7 +3,7 @@ title: Tool cache isolation
 description: How omac isolates tool caches per scope
 ---
 
-omac redirects the tool caches (npm, pip, cargo, Go, uv, and others) into a directory it controls (`$XDG_CACHE_HOME/omac/` when you set `XDG_CACHE_HOME`, else `~/.cache/omac/`), rather than letting the agent use your real `~/.cache`. This isolation is **always on**, at every scope: the agent can never read or write your host's package caches directly. It also requires the cache *root* to stay outside the sandbox-writable directories omac checks at launch: `omac start` and `omac serve` refuse to launch (exit code 3) when the root — with `XDG_CACHE_HOME` set or at its default — resolves into a directory the sandbox can write, such as your working directory. The sandbox would then hold the whole root, not just its own scope, and one project could plant artifacts that another project's session later builds or runs. Not checked are harness runtime-dir grants, git worktree admin grants, grants added by a custom launcher command template and learn mode; `--ephemeral-cache` does not lift the refusal, because the sandbox keeps its grants.
+omac redirects the tool caches (npm, pip, cargo, Go, uv, and others) into a directory it controls (`~/.cache/omac/`, or `$XDG_CACHE_HOME/omac/` when that variable is set), rather than letting the agent use your real `~/.cache`. This isolation is **always on**, at every scope: the agent can never read or write your host's package caches directly. omac does not start when this directory lies inside a folder the sandbox can write; see [Troubleshooting](../troubleshooting.md#omac-start-the-tool-cache-is-inside-a-sandbox-writable-folder).
 ## Cache scopes
 
 The scope controls how widely a single omac cache directory is shared between different projects:
@@ -72,9 +72,7 @@ omac cache clear --all  # Remove every inactive cache scope (destructive)
 |---|---|
 | `removed` | scope was not in use and has been deleted |
 | `active` | scope is in use by a running omac session — left intact |
-| `skipped` | scope could not be removed safely (missing, or changed while being removed), or is a legacy location from before `XDG_CACHE_HOME` support |
-
-If `XDG_CACHE_HOME` moves the cache, a tree from before the redirect stays at `~/.cache/omac` and no omac command manages it anymore. `omac cache clear --all` reports that directory as `skipped` so the leftover space cannot go unnoticed; delete it yourself if you no longer need it.
+| `skipped` | scope could not be removed safely (missing, or changed while being removed) |
 
 ## Private Cargo registries
 

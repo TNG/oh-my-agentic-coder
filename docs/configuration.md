@@ -23,9 +23,18 @@ If the environment variable `XDG_CONFIG_HOME` is set, omac keeps all user-global
 XDG_CONFIG_HOME="$HOME/work/.config" omac start
 ```
 
-The value must be an absolute path. omac does not start with a relative value. Note that the shell does not expand `~` inside quotes, so write `"$HOME/work/.config"` and not `"~/work/.config"`. The same rule applies to `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`, and on Linux to `XDG_RUNTIME_DIR`, which omac reads only there. `XDG_STATE_HOME` moves omac's sandbox log and audit log, `XDG_CACHE_HOME` omac's [tool cache](./advanced/cache.md). `omac start` and `omac serve` refuse to launch with exit code 3 when the tool-cache root resolves inside a directory the sandbox can write, such as your working directory — a root there would let one project's session plant artifacts that another project's session builds or runs. Point `XDG_CACHE_HOME` outside your projects, or start omac from outside the conflicting directory.
+The value must be an absolute path. omac does not start with a relative value. Note that the shell does not expand `~` inside quotes, so write `"$HOME/work/.config"` and not `"~/work/.config"`.
 
 omac never reads `~/.config/omac` while the variable points elsewhere. If your sandbox profiles or your `config.yaml` exist only there, omac stops and prints the command that copies them to the new folder, and the command to start with the built-in defaults instead. In both cases, a relative value and files left in the old folder, unsetting the variable ends the refusal. Both checks run before every omac command; only `omac version` and `--help` still work until the cause is fixed. If your `config.yaml` names a sandbox profile by file path instead of by name, change that path after copying: omac accepts only profile files inside the `sandbox-profiles` folder it currently uses.
+
+### Other XDG variables
+
+| Variable | What omac keeps in `<value>/omac` | Default |
+|---|---|---|
+| `XDG_STATE_HOME` | Sandbox log and [audit trail](#audit-trail) | `~/.local/state` (audit trail on macOS: `~/Library/Logs`) |
+| `XDG_CACHE_HOME` | [Tool cache](./advanced/cache.md) | `~/.cache` |
+
+These values must be absolute paths too, as must `XDG_DATA_HOME` and, on Linux, `XDG_RUNTIME_DIR`.
 
 ## Launcher config
 
@@ -207,7 +216,7 @@ omac cannot pass on your access token, so packages that require login still fail
 
 ## Audit trail
 
-omac logs every security-relevant action to an append-only file: process launches, network decisions, secret injections. The file is outside the agent's reach: by default it lives outside the sandbox, and omac's sandbox baseline keeps it protected even under a grant that would cover it — the state directory, which holds the sandbox log on every platform and the trail itself when `XDG_STATE_HOME` moves it into a sandbox-writable tree, and on macOS the trail's default location `~/Library/Logs/omac`. One exception: the protection blocks renaming the protected directory itself, but a grant that covers folders *above* it can rename one of them and move it out from under the protection — on macOS the deny matches path spellings, and on Linux the mount point moves with the renamed tree — so a later launch can read the moved trail. Keep `XDG_STATE_HOME` and `~/Library/Logs` outside folders you grant (see [Security](./security.md#filesystem)).
+omac logs every security-relevant action to an append-only file: process launches, network decisions, secret injections. The agent cannot reach the file: omac blocks its folder even when a grant covers it (see [Security model](./security.md#sandbox-access-reference)).
 
 | Platform | Default path |
 |---|---|
@@ -215,7 +224,7 @@ omac logs every security-relevant action to an append-only file: process launche
 | WSL2 | `~/.local/state/omac/audit/audit.jsonl` (same as Linux; `~` is the WSL Linux home, not `C:\Users\…`) |
 | macOS | `~/Library/Logs/omac/audit/audit.jsonl` |
 
-When `XDG_STATE_HOME` is set, the trail lives at `$XDG_STATE_HOME/omac/audit/audit.jsonl` on every platform instead of the default paths above.
+When `XDG_STATE_HOME` is set, the path is `$XDG_STATE_HOME/omac/audit/audit.jsonl` on every platform.
 
 | Flag | Effect |
 |---|---|

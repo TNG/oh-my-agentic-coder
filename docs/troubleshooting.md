@@ -264,17 +264,15 @@ Fix it in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json
 
 To find the right limit, run `omac start` in a terminal once and choose "continue". When the session ends, omac prints the value it needed. See [Security model](./security.md#filesystem) for what "start with incomplete protection" leaves readable.
 
-### omac start: the tool-cache root ... is inside the sandbox-writable ...
+### omac start: the tool cache is inside a sandbox-writable folder
 
 ```
-omac start: the tool-cache root /work/.cache/omac is inside the sandbox-writable /work.
-  Every session in it could write any scope's cache, so one project can plant artifacts that another project's session builds or runs.
-  Point XDG_CACHE_HOME outside the sandbox-writable directory to move the root.
+omac start: the tool cache /work/.cache/omac is inside the sandbox-writable /work.
 ```
 
-Cause: the tool-cache root — `$XDG_CACHE_HOME/omac`, or the default `~/.cache/omac` when the variable is unset (the message says so) — resolved into a directory the sandbox gets read-write, typically the working directory. A session could then write every project's cache, not just its own scope, undoing the isolation described in [Tool cache](./advanced/cache.md).
+omac's [tool cache](./advanced/cache.md) (`~/.cache/omac`, or `$XDG_CACHE_HOME/omac`) lies in a folder the agent can write, usually the working directory. The agent could then change the caches of your other projects, so omac does not start. This also happens when you run `omac start` in your home folder.
 
-Fix: point `XDG_CACHE_HOME` at a directory outside every sandbox-writable path, such as anywhere outside your project folders, or start omac from outside the conflicting directory. `--ephemeral-cache` does not lift the refusal: it changes only this session's own cache, not what the sandbox can write.
+Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outside the ones the sandbox can write. `--ephemeral-cache` does not help.
 
 ### omac prints a `not scanning` notice at launch
 
