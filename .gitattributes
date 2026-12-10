@@ -1,0 +1,2 @@
+# Tests read repository files and expect LF line endings, also in Windows checkouts.
+* text=auto eol=lf
