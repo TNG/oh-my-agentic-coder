@@ -21,6 +21,7 @@ import (
 //   - fresh --proc /proc and --dev /dev, --tmpfs /tmp unless granted
 //   - --unshare-pid --unshare-ipc --unshare-uts (NOT --unshare-net)
 //   - --die-with-parent --new-session
+//   - ReadOnlyPaths as --ro-bind over the bind that covers them
 //   - protected paths inside granted trees masked with --tmpfs (dirs)
 //     or --ro-bind /dev/null (files), honoring override_deny
 //
@@ -95,6 +96,13 @@ func BuildBwrapArgv(g *Grants, stage2Argv []string) ([]string, error) {
 			flag += "-try"
 		}
 		argv = append(argv, flag, m.path, m.path)
+	}
+
+	// Before the masks, so these still hide protected paths inside.
+	for _, p := range g.ReadOnlyPaths {
+		if _, err := os.Lstat(p); err == nil && (rootGranted || coveredByAny(p, ordered)) {
+			argv = append(argv, "--ro-bind", p, p)
+		}
 	}
 
 	// Protected-path masking: when rootGranted every protected path is

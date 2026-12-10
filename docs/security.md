@@ -129,6 +129,12 @@ Blocked means the agent can neither read nor change anything there, nor run
 a program stored there, nor connect to a Unix socket there, such as the
 GnuPG agent in `~/.gnupg`. This holds in every network mode.
 
+IDE project config directly in the working directory (`.idea`, `.vscode`,
+`.run`, `*.code-workspace`) is read-only, because your IDE runs commands from
+it; on Linux only if it exists at launch. If your repository commits such
+files, git commands that change them fail in the sandbox; list the name in
+`filesystem.override_deny` to allow it.
+
 You can block additional files by adding entries to
 `filesystem.deny` in `~/.config/omac/sandbox-profiles/default.json` — for
 example, `"*.key"` blocks all files ending in `.key` inside any directory the
@@ -384,6 +390,7 @@ can and cannot access.
 | `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
 | `~/.local/state/omac`, `$XDG_STATE_HOME/omac` when that variable is set, and on macOS `~/Library/Logs/omac` (sandbox log, audit trail) | **blocked** | The agent must not read or change the record of what sessions did; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
+| `.idea`, `.vscode`, `.run`, `*.code-workspace` directly in `<workdir>` | read-only | Your IDE runs commands from them |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
 | Files matching `filesystem.deny` patterns (e.g. `*.key`); an entry that contains `/`, or starts with `~` or `$`, denies that exact path | **blocked** | User-defined extra restrictions |
 | `network.listen_port` | bind | TCP ports the agent may listen on. Entries are port numbers or inclusive ranges such as `"8000-8100"`, capped at 1000 ports per field; see [Granting port ranges](./configuration.md#granting-port-ranges). On macOS a list does not limit bind access to the named ports: any non-empty list permits binding any port and accepting connections on it |

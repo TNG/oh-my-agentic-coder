@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,6 +50,11 @@ type Grants struct {
 	// Always empty on Linux, which cannot hide files by name.
 	NameDenyRoots []string
 	NameDenyGlobs []string
+
+	// ReadOnlyPaths are the existing workdir entries matching
+	// WorkdirReadOnlyNames; macOS also blocks the names when missing.
+	ReadOnlyPaths        []string
+	WorkdirReadOnlyNames []string
 
 	// Network.
 	NetworkMode     string // filtered|blocked|open
@@ -315,6 +321,10 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 		UnixSocketDirs:  dedupe(unixDirs),
 		Enforcement:     p.Network.EffectiveEnforcement(),
 	}
+	if p.Workdir.Access == sandboxprofile.AccessReadWrite || p.Workdir.Access == sandboxprofile.AccessWrite {
+		g.WorkdirReadOnlyNames = withoutOverrides(base.WorkdirReadOnly, p.Filesystem.OverrideDeny)
+		g.ReadOnlyPaths = g.workdirReadOnlyPaths()
+	}
 
 	// Unix sockets: any allow-granted path that is a socket file gets
 	// the macOS AF_UNIX carve-out.
@@ -324,6 +334,45 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 		}
 	}
 	return g, nil
+}
+
+func withoutOverrides(names, overrideDeny []string) []string {
+	overrides := sandboxprofile.BuildOverrideLookup(overrideDeny)
+	var out []string
+	for _, n := range names {
+		if !overrides[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// workdirReadOnlyPaths skips symlinks: the agent could redirect a link's
+// target, and a link to the workdir would make all of it read-only.
+func (g *Grants) workdirReadOnlyPaths() []string {
+	if len(g.WorkdirReadOnlyNames) == 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(g.Workdir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 && matchesAny(e.Name(), g.WorkdirReadOnlyNames) {
+			out = append(out, filepath.Join(g.Workdir, e.Name()))
+		}
+	}
+	return dedupe(out)
+}
+
+func matchesAny(name string, globs []string) bool {
+	for _, glob := range globs {
+		if ok, _ := filepath.Match(glob, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // gitWorktreeGrants returns the extra grants a linked git worktree needs.
@@ -1185,6 +1234,7 @@ func (g *Grants) withUnrestrictedFilesystem() *Grants {
 	out.AllowPaths = append(append([]string{}, g.AllowPaths...), "/")
 	out.ProtectedPaths = nil
 	out.NameDenyRoots, out.NameDenyGlobs = nil, nil
+	out.ReadOnlyPaths, out.WorkdirReadOnlyNames = nil, nil
 	return &out
 }
 

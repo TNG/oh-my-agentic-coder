@@ -131,7 +131,7 @@ func TestResolveGrantsNoNameRuleForCompleteScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(g.NameDenyRoots) > 0 || strings.Contains(GenerateSBPL(g), "(regex #\"^"+regexQuote(workdir)) {
+	if len(g.NameDenyRoots) > 0 || strings.Contains(GenerateSBPL(g), "(deny file-read* (regex #\"^"+regexQuote(workdir)) {
 		t.Errorf("complete scan must not add a name rule: %v", g.NameDenyRoots)
 	}
 }
