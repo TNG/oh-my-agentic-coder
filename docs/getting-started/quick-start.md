@@ -36,7 +36,7 @@ Replace `zenity` with `kdialog` if you use KDE.
 
 **AppArmor note (Ubuntu):** Bubblewrap needs user namespaces to build the sandbox without root privileges, and Ubuntu restricts them through AppArmor. What you need depends on your Ubuntu version. If `omac doctor` reports a sandbox failure later, its message names the cause and the fix for your system.
 
-- **Ubuntu 26.04 and later:** Nothing to do. Ubuntu ships an AppArmor profile for bubblewrap (`/etc/apparmor.d/bwrap-userns-restrict`). Do not create `/etc/apparmor.d/bwrap`: two profiles for bubblewrap conflict, and the sandbox no longer starts.
+- **Ubuntu 26.04 and later:** Nothing to do. Ubuntu ships an AppArmor profile for bubblewrap (`/etc/apparmor.d/bwrap-userns-restrict`).
 - **Upgraded from 24.04 to 26.04:** If you created `/etc/apparmor.d/bwrap` on 24.04, remove it:
 
   ```bash
