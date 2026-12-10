@@ -101,14 +101,9 @@ func usernsDiagnosis(runErr error, firstOutLine string) string {
 		apparmorKnown: apparmorKnown,
 		clone:         clone,
 		cloneKnown:    cloneKnown,
-		ubuntuProfile: fileExists(ubuntuBwrapProfile),
-		omacProfile:   fileExists(omacBwrapProfile),
+		ubuntuProfile: exists(ubuntuBwrapProfile),
+		omacProfile:   exists(omacBwrapProfile),
 	})
-}
-
-func fileExists(path string) bool {
-	_, err := os.Lstat(path)
-	return err == nil
 }
 
 // The AppArmor profiles for /usr/bin/bwrap: Ubuntu 26.04 and later ship
