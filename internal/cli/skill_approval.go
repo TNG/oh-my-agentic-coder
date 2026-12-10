@@ -261,6 +261,25 @@ func approvedSpawnDir(c skillCopy, bundleHash string) (snapshotDir string, refus
 	return snap, nil
 }
 
+// runsEarlierApproval reports whether an approved copy runs a version other
+// than the one its registry entry recorded: its files changed since it was
+// registered, but match a version approved earlier, for example after
+// switching back to an older branch. Approvals are kept per version, so this
+// may run; the user is told because it is not the version they registered
+// last. bundleHash is the hash of the files on disk; "" means unknown.
+func runsEarlierApproval(c skillCopy, bundleHash string) bool {
+	return bundleHash != "" && bundleHash != c.RecordedHash
+}
+
+// earlierApprovalDetail is the audit detail for a skill that runsEarlierApproval.
+const earlierApprovalDetail = "files changed since registration; running the earlier approved version they match"
+
+// earlierApprovalLine is the launch warning for a skill that runsEarlierApproval.
+func earlierApprovalLine(prefix string, c skillCopy) string {
+	return fmt.Sprintf("%s: warning: skill %s runs a version approved earlier, not the one registered last: its files changed since registration and match that version. To register the current files, run from a host terminal: %s",
+		prefix, c, c.registerCmd("--force"))
+}
+
 // snapshotMeta loads the skill manifest from the approved snapshot directory.
 // All spawn sites must derive Command, EnvPassthrough and Health from this
 // rather than from the earlier workdir read, so the executed argv is always

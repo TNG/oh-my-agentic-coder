@@ -23,7 +23,7 @@ A skill gives the agent a controlled path to an external service without exposin
 
 3. **Start**: run `omac start <harness>`. omac starts the skill alongside the agent. To verify the skill is running, check that it appears in `omac list` and that the agent can reach it.
 
-If a skill in your project is not registered, omac refuses to start and tells you exactly which `omac register` command to run.
+If a skill in your project is not registered, omac refuses to start and tells you exactly which `omac register` command to run. To start without it for now, pass `--skip-unregistered`.
 
 ## Built-in skills
 

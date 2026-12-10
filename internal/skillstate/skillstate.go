@@ -158,8 +158,10 @@ type Options struct {
 	// mutate the process.
 	Env func(string) (string, bool)
 
-	// AcceptBundleDrift suppresses BundleDrift problems (`--accept-skill-changes`).
-	AcceptBundleDrift bool
+	// DeferDriftToGate suppresses BundleDrift problems (`--skip-unregistered`).
+	// Only a caller that runs the spawn-approval gate on the result may set
+	// it: the gate then decides whether changed files may run.
+	DeferDriftToGate bool
 
 	// SkipSecretPattern suppresses InvalidSecret problems
 	// (`--skip-secret-pattern`), the escape hatch for a stale pattern in a
@@ -195,9 +197,10 @@ type Armed struct {
 	// the tree twice. Empty when SkipBundleHash or when hashing failed.
 	Bundle string
 	// BundleErr is a hashing I/O failure, kept distinct from BundleDrift
-	// because callers treat them differently: start aborts the whole launch
-	// (it cannot produce useful per-skill diagnostics for an unreadable
-	// directory), while serve leaves the hash empty for the approval gate to
+	// because callers treat them differently: start without
+	// --skip-unregistered aborts the whole launch (it cannot produce useful
+	// per-skill diagnostics for an unreadable directory), while start with
+	// the flag and serve leave the hash empty for the approval gate to
 	// re-derive and refuse.
 	BundleErr error
 
@@ -269,12 +272,14 @@ func (r *Resolver) Load(e registry.Entry, absDir string, cfg *skillconfig.Store)
 // bundle, report a broken meta or drift — and reads no secret at all.
 //
 // Callers with a gate between structural validation and credential resolution
-// use it: serve and live reload must clear the spawn-approval gate (a security
-// decision, see internal/skilltrust) BEFORE touching the keychain, otherwise a
-// skill that is about to be refused still costs a keychain read each — one
-// blocking authorization prompt per refused skill on macOS — and its plaintext
-// credentials are materialized for nothing. Follow with Fill once the gate
-// passes. Callers with no such gate (start's preflight, doctor) use Load.
+// use it: serve, live reload and start under --skip-unregistered must clear
+// the spawn-approval gate (a security decision, see internal/skilltrust)
+// BEFORE touching the keychain, otherwise a skill that is about to be refused
+// still costs a keychain read each — one blocking authorization prompt per
+// refused skill on macOS — and its plaintext credentials are materialized for
+// nothing. Follow with Fill once the gate passes. Callers that report every
+// skill's values regardless of the gate (start's default preflight, doctor)
+// use Load.
 //
 // A meta that is missing, unparseable, or sidecar-less yields a single
 // MetaBroken problem; nothing further can be resolved, and Fill on that Armed
@@ -319,7 +324,7 @@ func (r *Resolver) inspectMeta(m *config.Meta, e registry.Entry, absDir string) 
 		armed.Bundle, armed.BundleErr = bundle, err
 		// Report drift only when the hash is trustworthy; a hashing failure
 		// is the caller's to interpret via BundleErr.
-		if err == nil && !r.opts.AcceptBundleDrift && bundle != e.BundleHash {
+		if err == nil && !r.opts.DeferDriftToGate && bundle != e.BundleHash {
 			problems = append(problems, Problem{
 				Kind:   BundleDrift,
 				Skill:  e.Name,

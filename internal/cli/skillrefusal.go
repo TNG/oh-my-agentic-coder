@@ -50,9 +50,8 @@ func renderSkillRefusal(w io.Writer, prefix string, problems []skillstate.Proble
 
 	// Bundle drift uses skillProblemLine so the skill name is labeled
 	// separately from the copy-pasteable command (issue #227). The remedy is
-	// review-then-re-register, not the drift-acceptance flag: a change the
-	// user did not make may have been written inside the sandbox, and the
-	// flag must not be the recommended way past that.
+	// review-then-re-register: a change the user did not make may have been
+	// written inside the sandbox.
 	labeledSkills(w, s, problems, skillstate.BundleDrift,
 		"files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):",
 		"re-register")
@@ -74,11 +73,17 @@ func renderSkillRefusal(w io.Writer, prefix string, problems []skillstate.Proble
 
 	fmt.Fprintln(w)
 
+	// --skip-unregistered never runs a change nobody approved, so offering it
+	// cannot lead the user past a change made inside the sandbox.
+	if skillstate.Has(problems, skillstate.BundleDrift, skillstate.MetaBroken) {
+		fmt.Fprintf(w, "To start without the changed or broken skills for now, add --skip-unregistered: %s --skip-unregistered\n", prefix)
+	}
+
 	// Pick the most actionable exit code. Keychain-unavailable outranks
 	// everything: no per-skill fix applies until the backend works. Then
 	// secrets/fields refused, usually a one-command fix. Bundle drift and
-	// broken metas are config-invalid — drift because the user has not
-	// explicitly accepted the change yet.
+	// broken metas are config-invalid — drift because nobody has reviewed and
+	// registered the change yet.
 	if skillstate.Has(problems, skillstate.KeychainUnavailable) {
 		return ExitKeychainError
 	}
@@ -271,14 +276,21 @@ var spawnRefusalClasses = []spawnRefusalClass{
 		doctorTag: "skill snapshots"},
 	{kind: skillstate.NotApproved,
 		// NotApproved covers both a never-registered skill and one whose files
-		// changed after registration (live reload and doctor skip the drift
-		// check), so the wording must fit both.
+		// changed after registration (live reload, doctor and
+		// --skip-unregistered leave drift to the gate), so the wording must fit
+		// both.
 		cause: "current version not approved (new skill, or changed since it was registered)",
 		// Every skill the gate sees is in the registry, so the command is
 		// always a re-registration; registerCmd adds --force when the
 		// content changed since it was recorded.
 		label:     "re-register with",
 		doctorTag: "skill registrations"},
+	// Only a launch with --skip-unregistered reports a broken omac.yaml
+	// here; without it the launch refuses to start (renderSkillRefusal).
+	{kind: skillstate.MetaBroken,
+		cause:     "broken " + config.MetaFileName + ": missing, unreadable or without a sidecar block (fix it, then re-register)",
+		label:     "re-register with",
+		doctorTag: "skill manifests"},
 	{kind: skillstate.SnapshotMissing,
 		cause:     "snapshot missing from the host store",
 		label:     "rebuild with",
@@ -368,6 +380,23 @@ func renderApprovalRefusals(w io.Writer, prefix string, problems []skillstate.Pr
 		footer += " Once registered, the running session picks them up."
 	}
 	fmt.Fprintln(w, footer)
+}
+
+// warnSkippedUnregistered is the launch warning for the unregistered skills
+// --skip-unregistered goes on without. Each skill gets the command that
+// registers it, like every other skill a launch leaves out.
+func warnSkippedUnregistered(w io.Writer, prefix string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	s := stylerFor(w)
+	fmt.Fprintf(w, "%s: warning: continuing without unregistered skills (--skip-unregistered). "+
+		"Their sidecars, secrets and install scripts will not run. Run each command from a host terminal, outside the sandbox:\n", prefix)
+	for _, name := range names {
+		fmt.Fprintln(w, skillProblemLine(s, name, "register with", registerCmd(name)))
+	}
+	fmt.Fprintln(w, "\n  The built-in sandbox hides only skill content that is not host-approved; previously approved, unchanged content stays visible.\n"+
+		"  Other backends do not hide skill content.")
 }
 
 // reloadRefusalLine is the one-line form live reload prints for a refusal

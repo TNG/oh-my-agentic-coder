@@ -482,7 +482,7 @@ func TestOptionalSecretSurvivesDeadBackend(t *testing.T) {
 // ---- bundle ----
 
 // TestBundleDrift reports drift against the recorded hash, and
-// AcceptBundleDrift suppresses it.
+// DeferDriftToGate suppresses it.
 func TestBundleDrift(t *testing.T) {
 	dir := skillDir(t)
 	e := entry(t, "probe", dir)
@@ -499,11 +499,11 @@ func TestBundleDrift(t *testing.T) {
 		t.Error("Bundle should be populated for the caller's approval gate even on drift")
 	}
 
-	armed2, problems2 := New(Options{AcceptBundleDrift: true}).Resolve(m, e, dir, nil)
+	armed2, problems2 := New(Options{DeferDriftToGate: true}).Resolve(m, e, dir, nil)
 	defer armed2.Zero()
 	wantKinds(t, problems2)
 	if armed2.Bundle == "" {
-		t.Error("Bundle should still be computed under AcceptBundleDrift: the approval gate needs it")
+		t.Error("Bundle should still be computed under DeferDriftToGate: the approval gate needs it")
 	}
 }
 

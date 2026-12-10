@@ -847,8 +847,9 @@ func TestRunStart_SkipUnregisteredStartsWithWarning(t *testing.T) {
 		t.Errorf("missing warning naming the skipped skill:\n%s", out)
 	}
 	for _, want := range []string{
-		"hides\n  only skill content that is not host-approved",
-		"previously approved, unchanged content\n  stays visible",
+		"no-required — register with: omac register no-required",
+		"hides only skill content that is not host-approved",
+		"previously approved, unchanged content stays visible",
 		"Other backends do not hide skill content",
 	} {
 		if !strings.Contains(stderr(), want) {

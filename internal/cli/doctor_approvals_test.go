@@ -5,8 +5,10 @@ package cli
 // just upgraded can see the one-time rebuild without launching a session.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,11 +17,19 @@ import (
 )
 
 // writeSidecarManifest replaces stageWorkdir's bare omac.yaml with one that
-// declares a sidecar, so doctor's per-skill check does not fail the skill
-// before the spawn-gate check is reached.
-func writeSidecarManifest(t *testing.T, dir, name string) {
+// declares a sidecar running command, by default `python3 sidecar.py`, so a
+// skill is not refused as broken before the spawn-gate check is reached.
+func writeSidecarManifest(t *testing.T, dir, name string, command ...string) {
 	t.Helper()
-	manifest := "name: " + name + "\ntype: skill\nsidecar:\n  command: [\"python3\", \"sidecar.py\"]\n  mount: " + name + "\n"
+	if len(command) == 0 {
+		command = []string{"python3", "sidecar.py"}
+	}
+	quoted := make([]string, len(command))
+	for i, arg := range command {
+		quoted[i] = strconv.Quote(arg)
+	}
+	manifest := fmt.Sprintf("name: %s\ntype: skill\nsidecar:\n  command: [%s]\n  mount: %s\n",
+		name, strings.Join(quoted, ", "), name)
 	if err := os.WriteFile(filepath.Join(dir, "omac.yaml"), []byte(manifest), 0o644); err != nil {
 		t.Fatal(err)
 	}

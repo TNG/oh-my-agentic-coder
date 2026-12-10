@@ -439,6 +439,15 @@ skill after it was approved. At approval time, the skill directory is frozen
 into a host-only snapshot; the sidecar is always spawned from that snapshot,
 never from the still-agent-writable workdir.
 
+Approvals are kept per version: `omac register --force` adds the new one and
+keeps the older ones. `omac deregister` removes only the approval of the
+version registered last, so earlier ones stay. Files that change
+back to a version you approved before, for example after you switch branches,
+match that approval again. `omac start` still refuses to launch, because the
+files differ from what you registered last. With `--skip-unregistered` the
+approved version runs and omac prints a warning. A running session that
+reloads its skills also runs it.
+
 ### Skill instructions
 
 The harness also reads each skill's `SKILL.md` itself and gives it to the model
@@ -465,7 +474,7 @@ replaced by a file), or it holds more than 50,000 folders, omac hides that
 whole folder and keeps checking the others.
 
 For example, if an agent appends text to `.opencode/skills/slack/SKILL.md`,
-`omac start` refuses to launch; `omac start --accept-skill-changes` instead
+`omac start` refuses to launch; `omac start --skip-unregistered` instead
 prints `skill "slack": its files do not match an approved version, so its
 SKILL.md instructions are untrusted ...` and hides the skill when using the
 built-in sandbox.
