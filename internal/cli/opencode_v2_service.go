@@ -16,10 +16,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/safeio"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
@@ -103,6 +103,15 @@ func pinOpenCodeV2Service(h config.Harness, inner []string, sandboxTmp string) (
 		StateDir:  filepath.Join(sandboxTmp, "opencode-state"),
 		hold:      hold,
 		hostPorts: hostPorts,
+	}
+	// The pinned state dir's omac leaf must exist before the sandbox
+	// starts: bwrap masks a protected path only where it exists at
+	// launch, and the TTY-only diag sink is its only other creator, so
+	// a non-TTY launch would leave the leaf unmasked inside the
+	// read-write sandbox tmp.
+	if err := os.MkdirAll(filepath.Join(p.StateDir, "omac"), 0o700); err != nil {
+		_ = hold.Close()
+		return nil, err
 	}
 	// Best-effort: a missing host file is the normal first launch. A
 	// read error only loses the saved model choice, never the session.
@@ -198,29 +207,18 @@ func (p *openCodeServicePin) saveModelState() error {
 	return writeFileAtomic(dst, raw)
 }
 
-// readModelStateFile reads a model.json without following a final symlink and
-// only when it is a regular file. O_NONBLOCK keeps the open from blocking on a
-// FIFO the agent left at the path; O_NOFOLLOW closes the gap between the Lstat
-// check and the open.
+// readModelStateFile reads a model.json through safeio.OpenRegularFile:
+// no symlink at the path, nothing but a regular file. The state dir is
+// writable from the sandbox, so model.json is agent-controlled in both
+// directions; a link could otherwise make omac copy ~/.ssh/id_rsa into
+// the agent-readable session state, or write the session's bytes into
+// ~/.config/omac/approvals.json.
 func readModelStateFile(path string) ([]byte, error) {
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%s is a symlink, refusing to follow it", path)
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := safeio.OpenRegularFile(path, os.O_RDONLY, 0)
 	if err != nil {
-		if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.EMLINK) {
-			return nil, fmt.Errorf("%s is a symlink, refusing to follow it", path)
-		}
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file, refusing to read it", path)
-	}
 	return io.ReadAll(f)
 }
 

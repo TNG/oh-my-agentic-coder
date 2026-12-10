@@ -44,7 +44,7 @@ omac SHALL read and write all of its own user-level config in the config folder:
 - **THEN** the message names `/a/b/omac/sandbox-profiles/default.json`, not a path under `$HOME/.config`
 
 ### Requirement: XDG variables must be absolute paths
-This requirement applies to the XDG variables omac reads: `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME`, and on Linux also `XDG_RUNTIME_DIR`. When one of them is set, not empty, and not an absolute path, every omac subcommand except `version` SHALL exit with code 3 before it reads or writes any file. A subcommand invoked with `--help` SHALL print its help instead. The error SHALL name the variable, SHALL show its value, and SHALL say that an absolute path is required. omac SHALL NOT use the value, SHALL NOT fall back to the default folder, and SHALL NOT expand a leading `~`.
+This requirement applies to the XDG variables omac reads: `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME`, and on Linux also `XDG_RUNTIME_DIR`. When one of them is set, not empty, and not an absolute path, every omac subcommand except `version` SHALL exit with code 3 before it reads or writes any file. A subcommand invoked with `--help` SHALL print its help instead. The error SHALL name the variable, SHALL show its value, and SHALL say that an absolute path is required. omac SHALL NOT use the value, SHALL NOT fall back to the default folder, and SHALL NOT expand a leading `~`.
 
 The specification's section "Basics" says a relative path "should" be considered invalid and ignored. omac considers it invalid and stops instead of ignoring it, because ignoring it means silently using the default folder.
 

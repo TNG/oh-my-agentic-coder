@@ -227,9 +227,9 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 
 #### Scenario: Default location is a persistent state directory
 
-- **WHEN** no audit path is configured on Linux
-- **THEN** the log is written under `$XDG_STATE_HOME/omac/audit/` when set, otherwise `$HOME/.local/state/omac/audit/`
-- **AND** on macOS it is written under `$HOME/Library/Logs/omac/audit/`
+- **WHEN** no audit path is configured
+- **THEN** the log is written under `$XDG_STATE_HOME/omac/audit/` when the variable is set, on Linux and macOS alike
+- **AND** otherwise it is written under `$HOME/.local/state/omac/audit/` on Linux, and under `$HOME/Library/Logs/omac/audit/` on macOS
 
 #### Scenario: Log survives across restarts
 
@@ -237,10 +237,13 @@ The audit log SHALL default to a persistent, central, host-level directory that 
 - **THEN** the second run appends to the existing log file rather than replacing it
 - **AND** events from the two runs carry different `run_id` values
 
-#### Scenario: Default location is outside sandbox writable grants
+#### Scenario: Default location stays out of the confined child's reach
 
 - **WHEN** the default persistent path is used
-- **THEN** the audit directory is not among the sandbox's writable grants, so the confined child cannot modify the host audit trail
+- **THEN** the baseline's protected paths cover the audit directory, so the confined child cannot read the shared trail or truncate its own while it stays at the protected path
+- **AND** on Linux renaming the protected directory itself fails because the mask is a mount point, but a broader grant over its parent tree (for example over `~`) can still rename a folder above it and move the real tree, so a later launch can read the moved trail
+- **AND** on macOS a grant that also covers a folder above the audit directory can rename that folder and move the tree out from under the deny
+- **AND** the trail's parent must stay outside granted trees on both platforms
 
 #### Scenario: Directory and file permissions
 

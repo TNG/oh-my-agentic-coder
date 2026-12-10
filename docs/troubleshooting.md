@@ -292,6 +292,16 @@ Fix it in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json
 
 To find the right limit, run `omac start` in a terminal once and choose "continue". When the session ends, omac prints the value it needed. See [Security model](./security.md#filesystem) for what "start with incomplete protection" leaves readable.
 
+### omac start: the tool cache is inside a sandbox-writable folder
+
+```
+omac start: the tool cache /work/.cache/omac is inside the sandbox-writable /work.
+```
+
+omac's [tool cache](./advanced/cache.md) (`~/.cache/omac`, or `$XDG_CACHE_HOME/omac`) lies in a folder the agent can write, usually the working directory. The agent could then change the caches of your other projects, so omac does not start. This also happens when you run `omac start` in your home folder.
+
+Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outside the ones the sandbox can write. `--ephemeral-cache` does not help.
+
 ### omac prints a `not scanning` notice at launch
 
 omac announces a granted folder when the `.env` scan skips it because its
@@ -304,7 +314,7 @@ notice is expected at every launch on a machine with nvm or rustup. To hide a
 secret in such a folder anyway, deny its path with `filesystem.deny`
 (`"~/.conan2/.env"`): on Linux this hides a file that exists at launch, while
 one created later stays readable; on macOS it covers later files too. Terminal
-launches log every notice to `~/.local/state/omac/sandbox.log`; notices for
+launches log every notice to the sandbox log (`$XDG_STATE_HOME/omac/sandbox.log`, default `~/.local/state/omac/sandbox.log`); notices for
 grants the default profile does not make are also printed on the screen before
 the harness starts.
 

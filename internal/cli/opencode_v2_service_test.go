@@ -250,6 +250,125 @@ func TestPinOpenCodeV2ServiceSeedsConfig(t *testing.T) {
 	}
 }
 
+// TestPinOpenCodeV2ServicePreCreatesProtectedLeaf pins that the pin
+// creates <StateDir>/omac before the sandbox starts: bwrap masks a
+// protected path only where it exists at launch, and the TTY-only diag
+// sink is the leaf's only other creator, so without the pin a non-TTY
+// launch leaves the leaf unmasked inside the read-write sandbox tmp.
+func TestPinOpenCodeV2ServicePreCreatesProtectedLeaf(t *testing.T) {
+	h, ok := config.LookupHarness("opencode")
+	if !ok {
+		t.Fatal("opencode harness not found")
+	}
+	cfgRoot := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgRoot)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	sandboxTmp := t.TempDir()
+	inner := []string{fakeVersionBinary(t, "#!/bin/sh\necho 2.1.0\n")}
+
+	pin, err := pinOpenCodeV2Service(h, inner, sandboxTmp)
+	if err != nil {
+		t.Fatalf("pinOpenCodeV2Service: %v", err)
+	}
+	if pin == nil {
+		t.Fatal("v2 inner command produced no pin")
+	}
+	defer pin.release()
+
+	leaf := filepath.Join(pin.StateDir, "omac")
+	fi, err := os.Stat(leaf)
+	if err != nil {
+		t.Fatalf("pin did not pre-create the protected leaf: %v", err)
+	}
+	if !fi.IsDir() {
+		t.Fatalf("%s is not a directory", leaf)
+	}
+}
+
+// TestStartPassesHostSandboxLogToLauncher pins the other half of the fix:
+// the launcher child inherits this process's env, where the opencode v2
+// pin redirects XDG_STATE_HOME into the per-launch tmp, so the launch
+// must pass the host sandbox log path to `omac sandbox run` explicitly
+// and the session log survives the session.
+func TestStartPassesHostSandboxLogToLauncher(t *testing.T) {
+	shortTmp := shortTmpDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", "")
+	stateHome := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateHome)
+	outsideBaselineCacheHome(t)
+	workdir := t.TempDir()
+	stageBuiltinLauncher(t, home)
+
+	argsPath := filepath.Join(t.TempDir(), "args")
+	envPath := filepath.Join(t.TempDir(), "env")
+	t.Setenv("OMAC_TEST_ARGS", argsPath)
+	t.Setenv("OMAC_TEST_ENV", envPath)
+
+	harness, ok := config.LookupHarness("claude")
+	if !ok {
+		t.Fatal("claude harness missing")
+	}
+	env, stderr := launchTestEnv(t, workdir)
+	code := runLaunch(env, launchOpts{label: "start", harness: harness, innerCmdOverride: "/bin/true"})
+	out := stderr()
+	if code != ExitOK {
+		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitOK, out)
+	}
+	captured, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("read captured launcher argv: %v", err)
+	}
+	wantLog := filepath.Join(stateHome, "omac", "sandbox.log")
+	if !strings.Contains(string(captured), "--sandbox-log") || !strings.Contains(string(captured), wantLog) {
+		t.Errorf("captured launcher argv = %q, want it to carry --sandbox-log %s", captured, wantLog)
+	}
+}
+
+// TestStartDoesNotPassSandboxLogToOpaqueLauncher pins the native-only
+// contract: --sandbox-log belongs to `omac sandbox run`; an external
+// launcher such as nono rejects it.
+func TestStartDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
+	shortTmp := shortTmpDir(t)
+	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	outsideBaselineCacheHome(t)
+	workdir := t.TempDir()
+
+	argsPath := filepath.Join(t.TempDir(), "args")
+	t.Setenv("OMAC_TEST_ARGS", argsPath)
+	capturePath := filepath.Join(t.TempDir(), "capture")
+	if err := os.WriteFile(capturePath, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$OMAC_TEST_ARGS\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stageCaptureLauncher(t, home, capturePath)
+
+	harness, ok := config.LookupHarness("claude")
+	if !ok {
+		t.Fatal("claude harness missing")
+	}
+	env, stderr := launchTestEnv(t, workdir)
+	code := runLaunch(env, launchOpts{label: "start", harness: harness, innerCmdOverride: "/bin/true"})
+	out := stderr()
+	if code != ExitOK {
+		t.Fatalf("runLaunch() = %d, want %d\nstderr:\n%s", code, ExitOK, out)
+	}
+	captured, err := os.ReadFile(argsPath)
+	if err != nil {
+		t.Fatalf("read captured launcher argv: %v", err)
+	}
+	if strings.Contains(string(captured), "--sandbox-log") {
+		t.Errorf("captured launcher argv = %q, must not carry --sandbox-log", captured)
+	}
+}
+
 // v1 (the pinned e2e suite) keeps the unchanged path: no pin, no dirs, no extra grants.
 func TestPinOpenCodeV2ServiceSkipsV1(t *testing.T) {
 	h, _ := config.LookupHarness("opencode")

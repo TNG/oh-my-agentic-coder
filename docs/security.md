@@ -162,6 +162,13 @@ Docker can reach.
 On Linux, a grant for a folder inside a protected path makes that folder
 reachable without `override_deny`.
 
+A protected path stays protected only while it keeps its path. If a grant
+covers a folder above it, the agent can rename a folder in between, and the
+files then sit at a path that nothing blocks. Example: with a grant for
+`~/work` and `XDG_STATE_HOME=~/work/state`, renaming `~/work/state` moves
+omac's logs out of the protection. Do not grant a folder above a protected
+path.
+
 The `.env` / `.envrc` scan covers your working directory, even when its name
 is on the skip list below (unless the profile grants the workdir no access,
 `workdir.access: "none"`), and every directory you grant explicitly, but it
@@ -186,7 +193,7 @@ it drops this way. The default profile grants `~/.nvm` and `~/.rustup`, and
 both names are on the skip list, so a launch on a machine with nvm or
 rustup installed prints the notice for each of them. During terminal
 launches the notices go to the sandbox log
-(`~/.local/state/omac/sandbox.log`); those for granted folders the default
+(`$XDG_STATE_HOME/omac/sandbox.log`, default `~/.local/state/omac/sandbox.log`); those for granted folders the default
 profile does not itself grant are also printed on the terminal before the
 harness starts.
 
@@ -367,7 +374,7 @@ can and cannot access.
 | Git config (`~/.gitconfig`, `~/.gitignore_global`) | read-only | Read commit settings and global ignores; write access would affect all your repos |
 | System directories (`/usr`, `/bin`, `/lib`, `/etc`, …) | read-only | OS binaries and libraries needed to run any command (`bash`, `git`, `python`, …) |
 | `$TMPDIR` (private per-launch dir) | read + write | Temporary files during the agent's work; on Linux a private tmpfs is mounted over `/tmp` so nothing the agent writes there is visible on the host or to other sessions |
-| Facade socket (in `~/.local/state/omac/run/` on Linux, `~/Library/Application Support/omac/run/` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute |
+| Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
 | `/tmp/omac-pty-<random>` (one folder per session) | read + write + connect (OpenCode harness) | OpenCode runs the agent's shell commands through a helper program that listens on a socket in this folder. omac creates the folder at launch, points OpenCode at it, and removes it when the session ends. If you set `OPENCODE_PTY_SOCKET_DIR` yourself, omac replaces it with this folder. If omac cannot create the folder, for example because `/tmp` is not writable for you, it warns and starts OpenCode without it; shell commands are then slow. A profile that opens all of `/tmp` for socket connections, or sets the network mode to open, lets other sandboxed sessions reach this folder too |
 | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, … | **blocked** | Sensitive credentials |
 | `~/.npmrc` | **blocked**; registry addresses can be shared as a stripped copy | Usually holds an access token. See [Private package registries](./configuration.md#private-package-registries) |
@@ -375,6 +382,7 @@ can and cannot access.
 | `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
 | OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
 | `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
+| `~/.local/state/omac`, `$XDG_STATE_HOME/omac` when that variable is set, and on macOS `~/Library/Logs/omac` (sandbox log, audit trail) | **blocked** | The agent must not read or change the record of what sessions did; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
 | Files matching `filesystem.deny` patterns (e.g. `*.key`); an entry that contains `/`, or starts with `~` or `$`, denies that exact path | **blocked** | User-defined extra restrictions |

@@ -238,8 +238,10 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 				// the whole tool homes (~/go, ~/.cargo, ~/.rustup). Only
 				// the toolchain bin leaves (~/.cargo/bin, ~/.rustup,
 				// ~/go/bin, ~/.nvm, ~/.bun/bin) are read-only; the
-				// selected tool-cache scope leaf
-				// (~/.cache/omac/<sha256(scope)>) is granted rw at launch
+				// selected tool-cache scope leaf under omac's cache
+				// root (~/.cache/omac/<sha256(scope)>, or
+				// $XDG_CACHE_HOME/omac/… when the variable is set) is
+				// granted rw at launch
 				// via --allow (see internal/toolcache and
 				// internal/cli/start.go's prepareLaunchCache). Default
 				// scope is "workdir" so each project has its own cache.

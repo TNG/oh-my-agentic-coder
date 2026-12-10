@@ -11,5 +11,7 @@ import (
 
 func TestMain(m *testing.M) {
 	testenv.ClearXDGBaseDirs()
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(e2eCacheBase())
+	os.Exit(code)
 }

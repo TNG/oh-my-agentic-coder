@@ -337,6 +337,12 @@ func runServe(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, "omac serve: cache:", err)
 		return ExitConfigInvalid
 	}
+	// The gate must see the workdir the sandbox actually gets: serve grants
+	// env.Workdir read-write (sandboxServeArgv below), while the --workdir
+	// flag only pre-activates a served folder and grants it no write.
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, "serve", plan.Policy, noSandbox || noInner, env.Workdir, sandboxTmp); refusal != ExitOK {
+		return refusal
+	}
 	cacheScope, err := prepareServeCache(noSandbox, noInner, ephemeralCache, scope, workdir, env.Workdir, cfgPath, sandboxTmp)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve: cache:", err)
@@ -640,6 +646,17 @@ func runServe(args []string, env *Env) int {
 			argv = injectSandboxFlag(argv, "--audit-run-id", auditor.RunID())
 			argv = injectSandboxFlag(argv, "--audit-mode", string(auditCfg.Mode))
 		}
+		// The launcher child inherits this process's env, where a pin
+		// (the opencode v2 service) may redirect XDG_STATE_HOME into the
+		// per-launch tmp this launch removes on exit. Pass the host
+		// sandbox log path explicitly, so the session log survives. Only
+		// omac's native `sandbox run` parses the flag; an external
+		// launcher (nono) must not receive it.
+		if plan.Native {
+			if lp, lerr := sandboxrun.DiagLogPath(); lerr == nil {
+				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
+			}
+		}
 		// --learn: pass through to the built-in sandbox, which lifts
 		// filesystem restrictions and records folder usage.
 		if learn {
@@ -661,6 +678,9 @@ func runServe(args []string, env *Env) int {
 		}
 	}
 	ptyDir.apply(extra)
+	if !noSandbox && !noInner {
+		argv = injectHostProtectedPaths(argv, extra, plan)
+	}
 	if verbose {
 		fmt.Fprintf(env.Stderr, "[verbose] inner argv: %v\n", argv)
 	}

@@ -29,7 +29,7 @@ dispatched. `version` skips both. `--help` is handled before them.
 - [ ] 2.1 Tests for every scenario of "XDG variables must be absolute paths",
   including that no folder is created in the current directory
 - [ ] 2.2 The absolute-path check for `XDG_CONFIG_HOME`, `XDG_STATE_HOME`,
-  `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`, exit code `ExitConfigInvalid`. The
+  `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` and `XDG_DATA_HOME`, exit code `ExitConfigInvalid`. The
   message names the variable and shows the value. When the value starts with
   `~`, it also explains the quoting and suggests `$HOME`
 - [ ] 2.3 Tests for every scenario of "Config left in the old folder is not

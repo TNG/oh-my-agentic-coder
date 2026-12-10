@@ -80,7 +80,13 @@ omac's own folders:
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
 ```
 
-If you set `XDG_CONFIG_HOME`, all of this is in `$XDG_CONFIG_HOME/omac` instead: the registered skills, their configuration, approvals, preferences, the sandbox profiles and `config.yaml`. Delete that folder too.
+If you set one of these variables, omac uses a different folder. Delete it too:
+
+| Variable | Folder | Replaces |
+|---|---|---|
+| `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/omac` | `~/.config/omac` |
+| `XDG_CACHE_HOME` | `$XDG_CACHE_HOME/omac` | `~/.cache/omac` |
+| `XDG_STATE_HOME` | `$XDG_STATE_HOME/omac` | `~/.local/state/omac`, and on macOS `~/Library/Logs/omac` |
 
 **Keychain:** secrets of skills, stored under names starting with `omac/`. See [step 1](#1-remove-your-skills-secrets).
 
@@ -99,17 +105,13 @@ The `.opencode` folder can also hold OpenCode's own files, so delete only these 
 | `~/.local/state/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. If `XDG_STATE_HOME` is set, it is in `$XDG_STATE_HOME/omac/audit` instead. |
 | `$XDG_RUNTIME_DIR/omac` | Temporary files of running sessions. The OS clears this folder at logout. If `XDG_RUNTIME_DIR` is not set, omac uses `~/.local/state/omac/run`. |
 
-The general command above already deletes `~/.local/state/omac`. If `XDG_STATE_HOME` is set, also run:
-
-```bash
-rm -rf "$XDG_STATE_HOME/omac"
-```
+The general command above already deletes `~/.local/state/omac`.
 
 ### macOS
 
 | Location | What is in it |
 |---|---|
-| `~/Library/Logs/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. |
+| `~/Library/Logs/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. If `XDG_STATE_HOME` is set, it is in `$XDG_STATE_HOME/omac/audit` instead. |
 | `$TMPDIR/omac` | Temporary files of running sessions. macOS clears this folder by itself. |
 
 ```bash

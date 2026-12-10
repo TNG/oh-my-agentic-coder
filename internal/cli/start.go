@@ -571,6 +571,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": cache:", err)
 		return ExitConfigInvalid
 	}
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox, env.Workdir, sandboxTmp); refusal != ExitOK {
+		return refusal
+	}
 	cacheScope, err := prepareLaunchCache(noSandbox, opts.ephemeralCache, scope, env.Workdir, cfgPath, sandboxTmp)
 	if err != nil {
 		if opts.ephemeralCache {
@@ -811,6 +814,17 @@ func runLaunch(env *Env, opts launchOpts) int {
 			argv = injectSandboxFlag(argv, "--audit-run-id", auditor.RunID())
 			argv = injectSandboxFlag(argv, "--audit-mode", string(auditCfg.Mode))
 		}
+		// The launcher child inherits this process's env, where a pin
+		// (the opencode v2 service) may redirect XDG_STATE_HOME into the
+		// per-launch tmp this launch removes on exit. Pass the host
+		// sandbox log path explicitly, so the session log survives. Only
+		// omac's native `sandbox run` parses the flag; an external
+		// launcher (nono) must not receive it.
+		if plan.Native {
+			if lp, lerr := sandboxrun.DiagLogPath(); lerr == nil {
+				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
+			}
+		}
 		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxrun.WatchTuning{
 			FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 			FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
@@ -912,6 +926,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 				defer removeBriefingFile(filepath.Join(env.Workdir, rel))
 			}
 		}
+	}
+	if !noSandbox {
+		argv = injectHostProtectedPaths(argv, extra, plan)
 	}
 
 	// Now that the supervisor, facade, and control plane exist, give the

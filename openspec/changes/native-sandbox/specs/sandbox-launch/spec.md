@@ -33,7 +33,7 @@ Under the default `builtin` profile, the inner harness MUST be able to reach the
 - **THEN** the request reaches the facade and the response streams back (including SSE without buffering)
 
 ### Requirement: Default sandbox profile content
-The compiled-in `default` sandbox profile SHALL provide the equivalent of today's `tng-sandbox.json` for harness state paths — readwrite workdir; `filesystem.allow` for the harness state/cache paths (`~/.local/share/opencode`, `~/.local/state/opencode`, `~/.local/share/claude`, `~/.claude`) — but SHALL NOT broad-grant the host cache roots (`~/.cache`, `~/Library/Caches`) or the whole tool homes (`~/go`, `~/.cargo`). Toolchain runtime paths (`~/.cargo/bin`, `~/.rustup`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.local/share/pnpm`, `~/Library/pnpm`, `~/.local/share/uv/python`) SHALL be granted read-only so installed compilers stay runnable, pnpm and its globally installed tools can run, and uv can discover interpreters installed on the host; `~/.rustup` is not a writable or cache grant. The rest of `~/.local/share/uv` SHALL NOT be granted, because uv can store index credentials there; uv tool environments are redirected into the cache instead. `~/.cargo/config`, `~/.cargo/credentials`, and the rest of `~/go` / `~/.cargo` SHALL NOT be reachable. The selected cache scope leaf (`~/.cache/omac/<sha256(scope)>` for persistent mode, or the per-launch temp cache for `--ephemeral-cache`) is granted read+write at launch time by the launcher (`--allow <scope>`), not by the profile. `filesystem.read` for config paths (`~/.config/agents/skills`, `~/.agents/skills`, `~/.gitconfig`, `~/.gitignore_global`); `network.listen_port: [4097]`; `network.allow_tcp_connect: [22]`; prompt enabled with 60 s timeout and `on_unavailable: deny`; `environment.allow_vars` unset (pass-through minus blocklist).
+The compiled-in `default` sandbox profile SHALL provide the equivalent of today's `tng-sandbox.json` for harness state paths — readwrite workdir; `filesystem.allow` for the harness state/cache paths (`~/.local/share/opencode`, `~/.local/state/opencode`, `~/.local/share/claude`, `~/.claude`) — but SHALL NOT broad-grant the host cache roots (`~/.cache`, `~/Library/Caches`) or the whole tool homes (`~/go`, `~/.cargo`). Toolchain runtime paths (`~/.cargo/bin`, `~/.rustup`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.local/share/pnpm`, `~/Library/pnpm`, `~/.local/share/uv/python`) SHALL be granted read-only so installed compilers stay runnable, pnpm and its globally installed tools can run, and uv can discover interpreters installed on the host; `~/.rustup` is not a writable or cache grant. The rest of `~/.local/share/uv` SHALL NOT be granted, because uv can store index credentials there; uv tool environments are redirected into the cache instead. `~/.cargo/config`, `~/.cargo/credentials`, and the rest of `~/go` / `~/.cargo` SHALL NOT be reachable. The selected cache scope leaf (a `<sha256(scope)>` directory below omac's cache root, `$XDG_CACHE_HOME/omac` when the variable is set and `~/.cache/omac` otherwise, for persistent mode, or the per-launch temp cache for `--ephemeral-cache`) is granted read+write at launch time by the launcher (`--allow <scope>`), not by the profile. `filesystem.read` for config paths (`~/.config/agents/skills`, `~/.agents/skills`, `~/.gitconfig`, `~/.gitignore_global`); `network.listen_port: [4097]`; `network.allow_tcp_connect: [22]`; prompt enabled with 60 s timeout and `on_unavailable: deny`; `environment.allow_vars` unset (pass-through minus blocklist).
 
 #### Scenario: Harness state persists
 - **WHEN** the inner harness writes session state under `~/.local/share/opencode`
@@ -67,7 +67,7 @@ The default cache scope SHALL be `workdir` so that each workdir gets its own iso
 
 #### Scenario: Persistent cache scope reused across launches
 - **WHEN** `omac start` is run twice from the same workdir
-- **THEN** both launches use the same `~/.cache/omac/<sha256(v1:workdir:<canonical workdir>)>` directory and `OMAC_CACHE_MODE=persistent`
+- **THEN** both launches use the same `<sha256(v1:workdir:<canonical workdir>)>` scope below omac's cache root (`$XDG_CACHE_HOME/omac` when the variable is set, else `~/.cache/omac`) and `OMAC_CACHE_MODE=persistent`
 
 #### Scenario: Ephemeral cache removed on exit
 - **WHEN** `omac start --ephemeral-cache` runs and the inner command exits
@@ -91,17 +91,17 @@ The default cache scope SHALL be `workdir` so that each workdir gets its own iso
 
 #### Scenario: Inactive scope removed
 - **WHEN** `omac cache clear --all` runs and a scope's exclusive lock is acquirable
-- **THEN** that scope is reported `removed` and deleted from `~/.cache/omac`
+- **THEN** that scope is reported `removed` and deleted from omac's cache root (`$XDG_CACHE_HOME/omac` when the variable is set, else `~/.cache/omac`)
 
 ### Requirement: Cache cleanup CLI
-`omac cache clear` SHALL remove the current workdir's persistent cache scope. `omac cache clear --all` SHALL walk every scope under `~/.cache/omac` and remove the inactive ones, reporting each as `removed`, `active` (lock held by a running launch, left intact), or `skipped` (unsafe, missing, or replaced between open and remove). There SHALL be no interactive prompt; `--all` is the explicit destructive confirmation. Active scopes SHALL be refused/skipped: omac holds a shared lock on a persistent scope for the lifetime of the launch, and `--all` takes an exclusive lock per scope.
+`omac cache clear` SHALL remove the current workdir's persistent cache scope. `omac cache clear --all` SHALL walk every scope under omac's cache root (`$XDG_CACHE_HOME/omac` when the variable is set, else `~/.cache/omac`) and remove the inactive ones, reporting each as `removed`, `active` (lock held by a running launch, left intact), or `skipped` (unsafe, missing, or replaced between open and remove). There SHALL be no interactive prompt; `--all` is the explicit destructive confirmation. Active scopes SHALL be refused/skipped: omac holds a shared lock on a persistent scope for the lifetime of the launch, and `--all` takes an exclusive lock per scope.
 
 #### Scenario: Clear current workdir scope
 - **WHEN** `omac cache clear` is run from workdir `/p`
-- **THEN** the scope `~/.cache/omac/<sha256(v1:workdir:/p)>` is removed and reported `removed` (or `active`/`skipped` as above)
+- **THEN** the scope `<sha256(v1:workdir:/p)>` below omac's cache root is removed and reported `removed` (or `active`/`skipped` as above)
 
 #### Scenario: Unsafe scope skipped
-- **WHEN** a scope directory under `~/.cache/omac` is a symlink or is replaced between the open and the remove
+- **WHEN** a scope directory under omac's cache root is a symlink or is replaced between the open and the remove
 - **THEN** `omac cache clear --all` reports it `skipped` and does not follow the symlink
 
 ### Requirement: Doctor sandbox-profile grant warnings
@@ -148,7 +148,7 @@ Folder recording SHALL aggregate to a sensible granularity (project/directory le
 - **THEN** `~/.ssh` does not appear in the offered folder list
 
 ### Requirement: Human-readable output formatting
-All JSON files omac writes (profiles, pages files, scaffolded defaults) SHALL be pretty-printed (2-space indent, trailing newline). Sandbox log lines (`~/.local/state/omac/sandbox.log` and stderr diagnostics) SHALL carry a timestamp and a level/category prefix in aligned columns so the log is scannable.
+All JSON files omac writes (profiles, pages files, scaffolded defaults) SHALL be pretty-printed (2-space indent, trailing newline). Sandbox log lines (`$XDG_STATE_HOME/omac/sandbox.log` when the variable is set, else `~/.local/state/omac/sandbox.log`, and stderr diagnostics) SHALL carry a timestamp and a level/category prefix in aligned columns so the log is scannable.
 
 #### Scenario: Scaffolded profile is pretty-printed
 - **WHEN** `default.json` is auto-created on first start

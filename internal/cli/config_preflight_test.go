@@ -61,6 +61,7 @@ func TestPreflightRejectsRelativeXDGValues(t *testing.T) {
 		{"literal tilde", "XDG_CONFIG_HOME", "~/work/.config", []string{`"~/work/.config"`, `XDG_CONFIG_HOME="$HOME/work/.config"`}},
 		{"relative config", "XDG_CONFIG_HOME", "conf", []string{`"conf"`, "absolute path", "unset it", `"omac version"`}},
 		{"relative state", "XDG_STATE_HOME", "state", []string{"XDG_STATE_HOME", `"state"`}},
+		{"relative cache", "XDG_CACHE_HOME", "cache", []string{"XDG_CACHE_HOME", `"cache"`}},
 		{"relative data", "XDG_DATA_HOME", "data", []string{"XDG_DATA_HOME"}},
 	}
 	for _, tc := range cases {

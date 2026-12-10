@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,6 +77,39 @@ func TestResolveGrantsBaselineIncluded(t *testing.T) {
 	}
 	if !hasDockerSock {
 		t.Errorf("protected paths missing docker.sock: %v", g.ProtectedPaths)
+	}
+}
+
+// TestResolveGrantsKeepsDarwinAuditDirProtectedUnderHomeGrant asserts that
+// the audit trail's macOS default directory stays a protected path when the
+// whole home is granted read-write: ~/Library/Logs/omac is where the trail
+// lives without an XDG_STATE_HOME redirect. The entry closes that path under
+// the grant; on macOS a grant over an ancestor (for example ~/Library) can
+// still rename ~/Library/Logs and move the trail out of the deny (see
+// docs/security.md#filesystem), so this test pins the protected-list entry,
+// not immunity to an ancestor rename. The grants layer is where the rule
+// lands (the sandbox builders deny every ProtectedPaths entry regardless of
+// grants); the Keychains integration test exercises that emission end-to-end.
+func TestResolveGrantsKeepsDarwinAuditDirProtectedUnderHomeGrant(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the audit trail's ~/Library/Logs/omac default is darwin-only; elsewhere the trail lives in the protected state dir")
+	}
+	home := stagedHome(t)
+	if err := os.MkdirAll(filepath.Join(home, "Library", "Logs", "omac", "audit"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := &sandboxprofile.Profile{
+		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{Allow: []string{home}},
+		Network:    sandboxprofile.Network{Mode: sandboxprofile.ModeBlocked},
+	}
+	g, err := ResolveGrants(p, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditDir := filepath.Join(home, "Library", "Logs", "omac")
+	if !slices.Contains(g.ProtectedPaths, auditDir) {
+		t.Errorf("a read-write grant over the home must keep the audit dir in the protected paths: %s is missing from %v", auditDir, g.ProtectedPaths)
 	}
 }
 

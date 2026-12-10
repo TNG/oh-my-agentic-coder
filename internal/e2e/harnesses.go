@@ -7,6 +7,8 @@
 package e2e
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -853,6 +855,24 @@ command = "env | grep -E '^(OMAC_|GOCACHE=|GOMODCACHE=|NPM_CONFIG_CACHE=|NPM_CON
 // E2E_CACHE_DIR is restored from a workflow cache — doesn't need a
 // fresh registry round-trip. Registry flakiness under CI network
 // throttling is a leading cause of e2e infra failures.
+// e2eCacheBase is the shared /tmp parent for per-home cache roots;
+// TestMain removes it after the run.
+func e2eCacheBase() string { return filepath.Join("/tmp", "omac-e2e-cache") }
+
+// e2eCacheHome returns the XDG_CACHE_HOME for a child launched with home.
+// The cache root must stay outside a home the e2e profile grants read-write
+// (writeSandboxProfile): the launch's cache-root gate refuses a root inside
+// a writable grant. /tmp is outside every platform baseline's write tree.
+// Nested runs launch with --no-sandbox (the gate is skipped) and cannot
+// write /tmp, so they keep the home's cache.
+func e2eCacheHome(home string) string {
+	if os.Getenv("E2E_NESTED") == "1" || os.Getenv("OMAC_SOCKET") != "" {
+		return filepath.Join(home, ".cache")
+	}
+	sum := sha256.Sum256([]byte(home))
+	return filepath.Join(e2eCacheBase(), hex.EncodeToString(sum[:8]))
+}
+
 func withHome(environ []string, home string) []string {
 	extraBins := []string{
 		filepath.Join(home, ".bun", "bin"),
@@ -864,7 +884,7 @@ func withHome(environ []string, home string) []string {
 	npmCacheDir := filepath.Join(cacheRoot, "npm")
 	bunCacheDir := filepath.Join(cacheRoot, "bun-install-cache")
 	out := make([]string, 0, len(environ)+8)
-	seenHome, seenNpmPrefix, seenXDG, seenXDGData, seenXDGState := false, false, false, false, false
+	seenHome, seenNpmPrefix, seenXDG, seenXDGData, seenXDGState, seenXDGCache := false, false, false, false, false, false
 	seenNpmCache, seenBunCache := false, false
 	for _, kv := range environ {
 		switch {
@@ -886,6 +906,13 @@ func withHome(environ []string, home string) []string {
 		case strings.HasPrefix(kv, "XDG_STATE_HOME="):
 			out = append(out, "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"))
 			seenXDGState = true
+		case strings.HasPrefix(kv, "XDG_CACHE_HOME="):
+			// Redirected like the other XDG vars, but outside the per-test
+			// HOME: writeSandboxProfile grants that home read-write, and the
+			// cache-root gate refuses a root inside a writable grant. See
+			// e2eCacheHome.
+			out = append(out, "XDG_CACHE_HOME="+e2eCacheHome(home))
+			seenXDGCache = true
 		case strings.HasPrefix(kv, "NPM_CONFIG_CACHE="):
 			out = append(out, "NPM_CONFIG_CACHE="+npmCacheDir)
 			seenNpmCache = true
@@ -910,6 +937,9 @@ func withHome(environ []string, home string) []string {
 	}
 	if !seenXDGState {
 		out = append(out, "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"))
+	}
+	if !seenXDGCache {
+		out = append(out, "XDG_CACHE_HOME="+e2eCacheHome(home))
 	}
 	if !seenNpmCache {
 		out = append(out, "NPM_CONFIG_CACHE="+npmCacheDir)

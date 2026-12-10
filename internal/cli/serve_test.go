@@ -1100,6 +1100,9 @@ func TestRunServeRetainsCacheLockAndAllowsOnlyScope(t *testing.T) {
 	// Runtime dir now lives under XDG_RUNTIME_DIR (not TMPDIR). Use a short
 	// path so the bridge socket stays under the 108-char Unix socket limit.
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	// The cache root must sit outside TMPDIR too — the baseline grants the
+	// sandbox $TMPDIR, which this test has just repointed at shortTmp.
+	outsideBaselineCacheHome(t)
 
 	workdir := t.TempDir()
 	argsPath := filepath.Join(t.TempDir(), "args")
@@ -1243,6 +1246,9 @@ func TestServeRefusesWithoutTerminal(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(shortTmp) })
 	t.Setenv("TMPDIR", shortTmp)
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	// The cache root must clear the cache-root gate so the launch reaches
+	// the .env scan this test is about; see outsideBaselineCacheHome.
+	outsideBaselineCacheHome(t)
 
 	workdir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

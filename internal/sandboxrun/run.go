@@ -84,7 +84,7 @@ func Run(opts Options) int {
 	// yet). Runtime diagnostics — proxy decisions, prompt notices —
 	// fire while the inner TUI owns the terminal, so they go through
 	// the diag sink (a log file when stderr is a terminal).
-	diag := newDiagSink(stderr)
+	diag := newDiagSinkWithLog(stderr, opts.Flags.SandboxLog)
 	defer diag.Close()
 
 	fail := func(format string, args ...any) int {
@@ -164,9 +164,15 @@ func Run(opts Options) int {
 		recorder = newLearnRecorder(grants, intentBase)
 		grants = grants.withUnrestrictedFilesystem()
 	}
+	// A granted Unix socket can still be closed by protection. On macOS
+	// Seatbelt denies every protected path; on Linux the bwrap mask
+	// covers one only when a bind covers it. Both platforms announce
+	// what closes — the remedies are in the warning, not here.
+	builtInProtected := sandboxprofile.EffectiveProtectedPaths(sandboxprofile.PlatformBaseline(), nil)
 	if runtime.GOOS == "darwin" {
-		builtInProtected := sandboxprofile.EffectiveProtectedPaths(sandboxprofile.PlatformBaseline(), nil)
 		warnSocketsClosedByProtection(stderr, grants, builtInProtected)
+	} else {
+		warnSocketsClosedByBwrapProtection(stderr, grants, builtInProtected)
 	}
 
 	// Injected child env. The validated cache redirect is recreated here
