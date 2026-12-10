@@ -143,6 +143,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check that the checkout has LF line endings
+        shell: bash
+        run: |
+          crlf=$(git ls-files --eol | grep -E 'w/(crlf|mixed)' || true)
+          if [ -n "$crlf" ]; then
+            echo "::error::These files have CRLF line endings in the Windows checkout. Tests read repository files and expect LF; .gitattributes must check out every text file with LF."
+            echo "$crlf"
+            exit 1
+          fi
+
       - name: Strip CRLF from shell and TypeScript files
         # actions/checkout defaults to core.autocrlf=true on Windows, which
         # converts LF->CRLF. CRLF breaks bash scripts inside WSL (e.g.
