@@ -311,7 +311,8 @@ func TestQuickStartShowsTheDiagnosisCommands(t *testing.T) {
 		}
 		return strings.Join(lines, "\n")
 	}
-	doc := unindent(string(data))
+	// A checkout on Windows, as in the WSL2 CI job, has CRLF line endings.
+	doc := unindent(strings.ReplaceAll(string(data), "\r\n", "\n"))
 	for _, want := range []string{omacBwrapProfileText, removeOmacBwrapProfileCmd, ubuntuBwrapProfile} {
 		if !strings.Contains(doc, unindent(want)) {
 			t.Errorf("docs/getting-started/quick-start.md does not show %q", want)
