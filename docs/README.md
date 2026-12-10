@@ -40,7 +40,7 @@ The default sandbox uses security features built into the OS: Seatbelt on macOS 
 
 ## Supported harnesses and OS
 
-omac is tested on Ubuntu 26.04, on Ubuntu 24.04 under WSL2, and on macOS 15.
+CI tests omac on Ubuntu 26.04, on Ubuntu 24.04 under WSL2, and on macOS 26.
 Currently, the following harnesses are supported.
 
 | Harness                        | OS                           | Install |
