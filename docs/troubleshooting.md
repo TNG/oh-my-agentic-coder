@@ -99,7 +99,7 @@ Fix: grant a one-time AppArmor exception — see [Installation → Linux (Debian
 omac start: unregistered skills found in this workdir:
   <skill-name> — register with: omac register <skill-name>
 ...
-To start without them for now (they will not run), add --skip-unregistered: omac start --skip-unregistered
+To start without them for now, add --skip-unregistered: omac start --skip-unregistered
 ```
 
 Cause: the skill directory exists but `omac register` was never run for it.
@@ -130,7 +130,7 @@ omac start: refusing to start, found 1 problem(s):
   files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):
     <skill-name> — re-register: omac register <skill-name> --force
 
-To start without the changed or broken skills for now (a changed skill still runs if its files match a version approved earlier), add --skip-unregistered: omac start --skip-unregistered
+To start without the changed or broken skills for now, add --skip-unregistered: omac start --skip-unregistered
 ```
 
 Cause: a file of the skill changed after you registered it. You may have edited

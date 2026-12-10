@@ -19,7 +19,7 @@ This page covers the most commonly used subcommands and flags. Run `omac --help`
 
 Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. After the session ends, prints a hint with a session ID you can use to resume with `omac continue -s <id>`.
 
-Refuses to start if any skill in the workdir is unregistered, its source files have changed since registration (review and run `omac register` again to fix), or a required config field cannot be resolved. Pass `--skip-unregistered` to start without the unregistered and changed skills instead.
+Refuses to start if any skill in the workdir is unregistered, its source files have changed since registration (review and run `omac register` again to fix), or a required config field cannot be resolved.
 
 ```bash
 omac start              # default harness (opencode)

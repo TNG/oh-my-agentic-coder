@@ -197,9 +197,10 @@ type Armed struct {
 	// the tree twice. Empty when SkipBundleHash or when hashing failed.
 	Bundle string
 	// BundleErr is a hashing I/O failure, kept distinct from BundleDrift
-	// because callers treat them differently: start aborts the whole launch
-	// (it cannot produce useful per-skill diagnostics for an unreadable
-	// directory), while serve leaves the hash empty for the approval gate to
+	// because callers treat them differently: start without
+	// --skip-unregistered aborts the whole launch (it cannot produce useful
+	// per-skill diagnostics for an unreadable directory), while start with
+	// the flag and serve leave the hash empty for the approval gate to
 	// re-derive and refuse.
 	BundleErr error
 

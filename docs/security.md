@@ -440,7 +440,8 @@ into a host-only snapshot; the sidecar is always spawned from that snapshot,
 never from the still-agent-writable workdir.
 
 Approvals are kept per version: `omac register --force` adds the new one and
-keeps the older ones, and only `omac deregister` removes one. Files that change
+keeps the older ones. `omac deregister` removes only the approval of the
+version registered last, so earlier ones stay. Files that change
 back to a version you approved before, for example after you switch branches,
 match that approval again. `omac start` still refuses to launch, because the
 files differ from what you registered last. With `--skip-unregistered` the

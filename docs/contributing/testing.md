@@ -51,7 +51,8 @@ Runtime skipping is a separate mechanism: some facade and serve tests are compil
 Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and a socket path may be at most about 100 characters long. Inside an omac sandbox the temporary folder's path is too long, so these tests fail with `bind: invalid argument`. Run them with a short `TMPDIR` in the checkout:
 
 ```bash
-mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/; rm -rf .t
+mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/
+rm -rf .t
 ```
 
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.

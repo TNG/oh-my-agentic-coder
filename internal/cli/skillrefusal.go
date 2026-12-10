@@ -76,7 +76,7 @@ func renderSkillRefusal(w io.Writer, prefix string, problems []skillstate.Proble
 	// --skip-unregistered never runs a change nobody approved, so offering it
 	// cannot lead the user past a change made inside the sandbox.
 	if skillstate.Has(problems, skillstate.BundleDrift, skillstate.MetaBroken) {
-		fmt.Fprintf(w, "To start without the changed or broken skills for now (a changed skill still runs if its files match a version approved earlier), add --skip-unregistered: %s --skip-unregistered\n", prefix)
+		fmt.Fprintf(w, "To start without the changed or broken skills for now, add --skip-unregistered: %s --skip-unregistered\n", prefix)
 	}
 
 	// Pick the most actionable exit code. Keychain-unavailable outranks

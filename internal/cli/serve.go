@@ -1345,7 +1345,7 @@ func (s *serveServer) checkGlobalDrift() int {
 		}
 	}
 	fmt.Fprintln(s.env.Stderr)
-	fmt.Fprintln(s.env.Stderr, "To start without them for now (a changed skill still runs if its files match a version approved earlier), add --skip-unregistered: omac serve --skip-unregistered")
+	fmt.Fprintln(s.env.Stderr, "To start without them for now, add --skip-unregistered: omac serve --skip-unregistered")
 	if len(unregistered) > 0 || len(brokenMeta) > 0 {
 		return ExitPrerequisiteMissing
 	}
