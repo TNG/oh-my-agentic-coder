@@ -1,4 +1,7 @@
-# Guards against recurring mistakes
+---
+title: Guards against recurring mistakes
+description: Which kind of automated check to add when a mistake shows up again.
+---
 
 Rules for mistakes that keep coming back. The checks are the source of
 truth; a row only says which kind of check to add when the same mistake
