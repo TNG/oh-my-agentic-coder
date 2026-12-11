@@ -18,7 +18,8 @@
 //	               "enforcement": "kernel",
 //	               "upstream_proxy": "http://proxy:8080",
 //	               "no_proxy": ["internal.corp"] },
-//	  "environment": { "allow_vars": [...] }
+//	  "environment": { "allow_vars": [...] },
+//	  "seatbelt":    { "headless_browser": true }
 //	}
 //
 // Unknown fields are rejected so typos fail loudly instead of silently
@@ -72,6 +73,7 @@ type Profile struct {
 	Filesystem  Filesystem  `json:"filesystem,omitempty"`
 	Network     Network     `json:"network,omitempty"`
 	Environment Environment `json:"environment,omitempty"`
+	Seatbelt    Seatbelt    `json:"seatbelt,omitempty"`
 	// Denial configures the text shown to an agent that touches a
 	// protected path. When nil, compiled-in defaults are used.
 	Denial *Denial `json:"denial,omitempty"`

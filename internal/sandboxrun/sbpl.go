@@ -49,6 +49,18 @@ func GenerateSBPL(g *Grants) string {
 	// unreadable: the legacy keychain API opens the keychain files in-process,
 	// and keychain files are denied by folder and by name (see below).
 	b.WriteString("(allow mach-lookup)\n")
+
+	// seatbelt.headless_browser: the rules a headless Chromium-family
+	// browser needs (see docs/configuration.md). They precede every deny
+	// omac writes (last-match-wins), so they cannot reopen the keychain,
+	// secret or protected-path denials below; omac's own allows come
+	// later, so they cannot narrow an existing grant either.
+	if g.SeatbeltHeadlessBrowser {
+		b.WriteString("(allow iokit-open)\n")
+		b.WriteString(`(allow mach-register (global-name-regex #"^(org\.chromium\.|com\.google\.chrome\.)"))` + "\n")
+		b.WriteString(`(allow file-read-metadata (regex #"^/Users/[^/]+/Library$"))` + "\n")
+		b.WriteString(`(allow file-read-metadata (regex #"^/Users/[^/]+/Library/Caches$"))` + "\n\n")
+	}
 	for _, svc := range []string{
 		"com.apple.securityd",
 		"com.apple.security.keychaind",
