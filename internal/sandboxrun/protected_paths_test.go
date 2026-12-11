@@ -95,12 +95,14 @@ func TestProtectedPathSetNilSafe(t *testing.T) {
 }
 
 func TestProtectedPathSetAddMidSession(t *testing.T) {
+	// A name no static entry covers: ".env" is in the baseline's workdir list,
+	// so it answers true before Add and would test nothing here.
 	set := NewProtectedPathSet(&sandboxprofile.Profile{})
-	if _, ok := set.IsProtected("/workdir/.env"); ok {
+	if _, ok := set.IsProtected("/workdir/notes.md"); ok {
 		t.Fatal("IsProtected before Add = true; want false")
 	}
-	set.Add("/workdir/.env", sandboxdeny.RuleMidSession)
-	rule, ok := set.IsProtected("/workdir/.env")
+	set.Add("/workdir/notes.md", sandboxdeny.RuleMidSession)
+	rule, ok := set.IsProtected("/workdir/notes.md")
 	if !ok {
 		t.Fatal("IsProtected after Add = false; want true")
 	}
@@ -109,8 +111,53 @@ func TestProtectedPathSetAddMidSession(t *testing.T) {
 	}
 	// Subpaths of a dynamically added directory are covered too,
 	// matching the static-entry semantics.
-	rule, ok = set.IsProtected("/workdir/.env/nested")
+	rule, ok = set.IsProtected("/workdir/notes.md/nested")
 	if !ok || rule != sandboxdeny.RuleMidSession {
 		t.Errorf("IsProtected(subpath) = %q,%v; want %q,true", rule, ok, sandboxdeny.RuleMidSession)
+	}
+}
+
+// TestProtectedPathSetBasenameDeny is #598: a deny entry without a path, such
+// as ".gacrc", masks the file in every granted tree, but the facade answered
+// "not protected", so the agent was told a masked file was simply missing.
+func TestProtectedPathSetBasenameDeny(t *testing.T) {
+	prof := &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{Deny: []string{".gacrc", "*.key"}},
+	}
+	set := NewProtectedPathSet(prof)
+
+	for _, path := range []string{"/workdir/.gacrc", "/workdir/sub/.gacrc", "/workdir/server.key"} {
+		rule, ok := set.IsProtected(path)
+		if !ok {
+			t.Errorf("IsProtected(%q) = false; want true (a basename deny masks the file)", path)
+			continue
+		}
+		if rule != "profile" {
+			t.Errorf("IsProtected(%q) rule = %q; want profile", path, rule)
+		}
+	}
+	if rule, ok := set.IsProtected("/workdir/notes.txt"); ok {
+		t.Errorf("IsProtected(/workdir/notes.txt) = %q, true; want false", rule)
+	}
+}
+
+// TestProtectedPathSetBaselineWorkdirProtected covers the same answer for the
+// platform's own basename list: ".env" is masked inside the workdir, so the
+// endpoint must say so, and override_deny must still take it back.
+func TestProtectedPathSetBaselineWorkdirProtected(t *testing.T) {
+	set := NewProtectedPathSet(&sandboxprofile.Profile{})
+	rule, ok := set.IsProtected("/workdir/.env")
+	if !ok {
+		t.Fatal("IsProtected(/workdir/.env) = false; want true — the baseline masks that name")
+	}
+	if rule != "baseline" {
+		t.Errorf("rule = %q; want baseline", rule)
+	}
+
+	holed := NewProtectedPathSet(&sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{OverrideDeny: []string{".env"}},
+	})
+	if rule, ok := holed.IsProtected("/workdir/.env"); ok {
+		t.Errorf("IsProtected(/workdir/.env) = %q, true after override_deny; want false", rule)
 	}
 }

@@ -30,6 +30,12 @@ type ProtectedPathSet struct {
 	// entries. This is a coarse tag — the goal is "tell the agent which
 	// knob to turn," not a full audit trail.
 	rules []string
+	// nameEntries are the basename patterns (e.g. ".env", "*.key") that
+	// mask a file by its name in every granted tree, with their rule tags
+	// parallel to them. They carry no path, so they take part in no path
+	// comparison and are matched against the queried path's base name.
+	nameEntries []string
+	nameRules   []string
 	// dyn* hold the entries Add appends while the session runs:
 	// protected-pattern matches created after launch. Guarded by dynMu.
 	dynMu      sync.Mutex
@@ -64,6 +70,25 @@ func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
 	for _, lit := range literalDenies(p) {
 		set.entries = append(set.entries, lit)
 		set.rules = append(set.rules, "profile")
+	}
+	// Basename denies mask a file by its name in every granted tree, so they
+	// have no path to compare and need their own list. The platform's
+	// workdir-protected names come first, then the profile's bare filename
+	// patterns; override_deny takes either back, as it does for a path.
+	overrides := sandboxprofile.BuildOverrideLookup(p.Filesystem.OverrideDeny)
+	for _, name := range base.WorkdirProtected {
+		if overrides[name] {
+			continue
+		}
+		set.nameEntries = append(set.nameEntries, name)
+		set.nameRules = append(set.nameRules, "baseline")
+	}
+	for _, d := range p.Filesystem.Deny {
+		if !sandboxprofile.IsBasenameGlob(d) || overrides[d] {
+			continue
+		}
+		set.nameEntries = append(set.nameEntries, d)
+		set.nameRules = append(set.nameRules, "profile")
 	}
 	return set
 }
@@ -111,6 +136,14 @@ func (s *ProtectedPathSet) IsProtected(absPath string) (rule string, ok bool) {
 		entry = filepath.Clean(entry)
 		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
 			return s.dynRules[i], true
+		}
+	}
+	// A basename entry protects the name, not a path: ".env" masks the file
+	// in every granted tree, so the queried path's base name is what decides.
+	name := filepath.Base(absPath)
+	for i, pattern := range s.nameEntries {
+		if matched, err := filepath.Match(pattern, name); err == nil && matched {
+			return s.nameRules[i], true
 		}
 	}
 	return "", false
