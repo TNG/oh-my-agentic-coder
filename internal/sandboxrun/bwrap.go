@@ -2,8 +2,10 @@ package sandboxrun
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -183,7 +185,7 @@ func buildMounts(g *Grants) (ordered []*mount, rootGranted bool) {
 	// read-only entries away with the workdir and recreate them. The
 	// workdir keeps the access of the mount that covers it.
 	if _, ok := mounts[g.Workdir]; !ok && len(g.ReadOnlyPaths) > 0 {
-		if covering := innermostMountAbove(g.Workdir, mounts); covering != nil {
+		if covering := innermostMount(g.Workdir, slices.Collect(maps.Values(mounts))); covering != nil {
 			add(g.Workdir, covering.rw)
 		}
 	}
@@ -422,16 +424,6 @@ func coveredByAny(path string, mounts []*mount) bool {
 		}
 	}
 	return false
-}
-
-func innermostMountAbove(path string, mounts map[string]*mount) *mount {
-	var innermost *mount
-	for p, m := range mounts {
-		if isUnder(path, p) && (innermost == nil || len(p) > len(innermost.path)) {
-			innermost = m
-		}
-	}
-	return innermost
 }
 
 // Stage2Args serializes the network rules for the stage2 re-exec.
