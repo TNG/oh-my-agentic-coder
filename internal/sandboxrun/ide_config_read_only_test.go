@@ -70,8 +70,8 @@ func TestResolveGrantsMakesWorkdirIDEConfigReadOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g.workdirWritable() {
-			t.Skip("a baseline grant (macOS: $TMPDIR) makes the test workdir writable")
+		if runtime.GOOS == "darwin" {
+			t.Skip("the macOS baseline grants $TMPDIR, which holds the test workdir, as writable")
 		}
 		if len(g.ReadOnlyPaths) != 0 || len(g.WorkdirReadOnlyNames) != 0 {
 			t.Errorf("read-only workdir got read-only entries %v / %v", g.ReadOnlyPaths, g.WorkdirReadOnlyNames)
@@ -127,6 +127,46 @@ func TestResolveGrantsMakesWorkdirIDEConfigReadOnly(t *testing.T) {
 			}
 			if !slices.Equal(g.ReadOnlyPaths, want) {
 				t.Errorf("ReadOnlyPaths = %v, want %v: the workdir is writable", g.ReadOnlyPaths, want)
+			}
+		})
+	}
+}
+
+func TestWorkdirWritable(t *testing.T) {
+	parent := t.TempDir()
+	wd := filepath.Join(parent, "proj")
+	if err := os.Mkdir(wd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	links := t.TempDir()
+	linkToWorkdir, linkToParent := filepath.Join(links, "wd"), filepath.Join(links, "parent")
+	for target, link := range map[string]string{wd: linkToWorkdir, parent: linkToParent} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		grant string
+		want  bool
+	}{
+		{"workdir", wd, true},
+		{"parent", parent, true},
+		{"link to workdir", linkToWorkdir, true},
+		{"link to parent", linkToParent, true},
+		{"subfolder only", filepath.Join(wd, "sub"), false},
+		{"unrelated folder", t.TempDir(), false},
+		{"sibling with workdir as prefix", wd + "2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for field, g := range map[string]*Grants{
+				"write": {Workdir: wd, WritePaths: []string{tc.grant}},
+				"allow": {Workdir: wd, AllowPaths: []string{tc.grant}},
+			} {
+				if got := g.workdirWritable(); got != tc.want {
+					t.Errorf("%s grant %s: workdirWritable() = %v, want %v", field, tc.grant, got, tc.want)
+				}
 			}
 		})
 	}

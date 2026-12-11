@@ -379,7 +379,7 @@ func (g *Grants) workdirReadOnlyPaths() ([]string, error) {
 // workdir, whichever way the profile grants it.
 func (g *Grants) workdirWritable() bool {
 	return slices.ContainsFunc(append(slices.Clone(g.WritePaths), g.AllowPaths...), func(grant string) bool {
-		return isUnder(g.Workdir, grant) || insideFolder(g.Workdir, grant) || sameFile(grant, g.Workdir)
+		return insideFolder(g.Workdir, grant) || sameFile(grant, g.Workdir)
 	})
 }
 
