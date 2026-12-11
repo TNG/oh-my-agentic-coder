@@ -143,14 +143,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Strip CRLF from shell and TypeScript files
-        # actions/checkout defaults to core.autocrlf=true on Windows, which
-        # converts LF->CRLF. CRLF breaks bash scripts inside WSL (e.g.
-        # `set -euo pipefail\r` → exit 2) and can cause issues with TypeScript
-        # tooling. Strip \r from .sh and .ts files so WSL sees clean LF.
-        shell: bash
-        run: find . \( -name '*.sh' -o -name '*.ts' \) -not -path './.git/*' -exec sed -i 's/\r$//' {} +
-
       - name: Set up WSL2 (Ubuntu 24.04)
         uses: Vampire/setup-wsl@v7
         with:
@@ -161,7 +153,7 @@ jobs:
       - name: Set up Go in WSL2
         shell: wsl-bash {0}
         run: |
-          GO_VERSION=$(grep '^go ' go.mod | tr -d '\r' | awk '{print $2}')
+          GO_VERSION=$(grep '^go ' go.mod | awk '{print $2}')
           curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | sudo tar -C /usr/local -xz
 
       - name: Verify module tidy
@@ -187,6 +179,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # Git for Windows clones with core.autocrlf=true, so this clone has the
+      # line endings of a Windows checkout.
+      - name: LF line endings in a Windows checkout
+        shell: bash
+        run: |
+          git clone --quiet --config core.autocrlf=true "file://$PWD" "$RUNNER_TEMP/autocrlf-checkout"
+          crlf=$(git -C "$RUNNER_TEMP/autocrlf-checkout" ls-files --eol | awk '$2 ~ /^w\/(crlf|mixed)$/')
+          if [ -n "$crlf" ]; then
+            echo "::error::These files get CRLF line endings in a Windows checkout. Tests read repository files and expect LF; .gitattributes must check out every text file with LF."
+            echo "$crlf"
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5

@@ -487,14 +487,6 @@ jobs:
         shell: bash
         run: echo "SMOKE_LOG_DIR=${RUNNER_TEMP}/e2e-smoke-logs" >> "$GITHUB_ENV"
 
-      - name: Strip CRLF from shell and TypeScript files
-        # actions/checkout defaults to core.autocrlf=true on Windows, which
-        # converts LF->CRLF. CRLF breaks bash scripts inside WSL (e.g.
-        # `set -euo pipefail\r` → exit 2) and can cause issues with TypeScript
-        # tooling. Strip \r from .sh and .ts files so WSL sees clean LF.
-        shell: bash
-        run: find . \( -name '*.sh' -o -name '*.ts' \) -not -path './.git/*' -exec sed -i 's/\r$//' {} +
-
       - name: Set up WSL2 (Ubuntu 24.04)
         uses: Vampire/setup-wsl@v7
         with:
@@ -508,7 +500,7 @@ jobs:
       - name: Set up Go and Node in WSL2 (as root)
         shell: wsl-bash -u root {0}
         run: |
-          GO_VERSION=$(grep '^go ' go.mod | tr -d '\r' | awk '{print $2}')
+          GO_VERSION=$(grep '^go ' go.mod | awk '{print $2}')
           curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar -C /usr/local -xz
           curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
           apt-get install -y nodejs
