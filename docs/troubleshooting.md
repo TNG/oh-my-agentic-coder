@@ -89,9 +89,9 @@ cd ~/projects/repo
 bwrap: No permissions to creating new namespace, likely because the kernel does not allow non-privileged user namespaces
 ```
 
-Cause: Ubuntu 23.10+ restricts unprivileged user namespaces by default (`kernel.apparmor_restrict_unprivileged_userns=1`).
+Cause: Ubuntu 23.10+ restricts unprivileged user namespaces by default (`kernel.apparmor_restrict_unprivileged_userns=1`). On 24.04 bubblewrap needs an AppArmor exception. On 26.04 Ubuntu ships one, and a second profile for bubblewrap, for example one carried over from 24.04, conflicts with it.
 
-Fix: grant a one-time AppArmor exception — see [Installation → Linux (Debian / Ubuntu)](./getting-started/quick-start.md#linux-debian--ubuntu).
+Fix: `omac doctor` names the cause on your system and the command that fixes it. The setup per Ubuntu version is in [Installation → Linux (Debian / Ubuntu)](./getting-started/quick-start.md#linux-debian--ubuntu).
 
 ### unregistered skills found
 

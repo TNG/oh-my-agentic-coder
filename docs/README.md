@@ -40,17 +40,17 @@ The default sandbox uses security features built into the OS: Seatbelt on macOS 
 
 ## Supported harnesses and OS
 
-omac is tested for Ubuntu 26.04 (native and WSL2), as well as for macOS 15.
+CI tests omac on Ubuntu 26.04, on Ubuntu 24.04 under WSL2, and on macOS 26.
 Currently, the following harnesses are supported.
 
 | Harness                        | OS                           | Install |
 |--------------------------------|------------------------------|---|
-| **OpenCode CLI** and **Desktop** | Linux Ubuntu 24.04, macOS 15 | `sudo npm install -g opencode-ai` ([docs](https://github.com/anomalyco/opencode)) |
-| **Claude Code**                | Linux Ubuntu 24.04, macOS 15 | [Claude Code docs](https://code.claude.com/docs) |
-| **Copilot**                    | Linux Ubuntu 24.04, macOS 15 | [Copilot CLI docs](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) |
-| **Codex** (experimental)       | Linux Ubuntu 24.04           | [Codex docs](https://github.com/openai/codex) |
-| **Pi** (experimental)          | Linux Ubuntu 24.04, macOS 15 | [Pi docs](https://pi.dev) |
-| **CodeWhale** (experimental)   | Linux Ubuntu 24.04, macOS 15 | `npm install -g codewhale` |
+| **OpenCode CLI** and **Desktop** | Linux Ubuntu 24.04 and 26.04, macOS 15 | `sudo npm install -g opencode-ai` ([docs](https://github.com/anomalyco/opencode)) |
+| **Claude Code**                | Linux Ubuntu 24.04 and 26.04, macOS 15 | [Claude Code docs](https://code.claude.com/docs) |
+| **Copilot**                    | Linux Ubuntu 24.04 and 26.04, macOS 15 | [Copilot CLI docs](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) |
+| **Codex** (experimental)       | Linux Ubuntu 24.04 and 26.04 | [Codex docs](https://github.com/openai/codex) |
+| **Pi** (experimental)          | Linux Ubuntu 24.04 and 26.04, macOS 15 | [Pi docs](https://pi.dev) |
+| **CodeWhale** (experimental)   | Linux Ubuntu 24.04 and 26.04, macOS 15 | `npm install -g codewhale` |
 
 codex is not supported on macOS — its HTTP client is incompatible with the macOS sandbox and every model call hangs.
 

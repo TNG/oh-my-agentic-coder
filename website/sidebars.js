@@ -37,6 +37,7 @@ const sidebars = {
       items: [
         'contributing/development',
         'contributing/testing',
+        'contributing/guards',
         'contributing/design',
         'contributing/echo-rest',
         'contributing/serve-spec',

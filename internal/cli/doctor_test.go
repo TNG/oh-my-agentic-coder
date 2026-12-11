@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -774,5 +775,27 @@ func TestDoctorReportsMissingRequiredField(t *testing.T) {
 	}
 	if !strings.Contains(out, "[warn]") {
 		t.Errorf("a skill start would refuse must not read as ok:\n%s", out)
+	}
+}
+
+// TestDoctorFailsWhenTheSandboxCannotStart: a sandbox that cannot start
+// makes every `omac start` fail, so doctor must not report success.
+func TestDoctorFailsWhenTheSandboxCannotStart(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	orig := checkSandboxPlatform
+	t.Cleanup(func() { checkSandboxPlatform = orig })
+	checkSandboxPlatform = func() error { return errors.New("bwrap is installed but not functional") }
+
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDoctor([]string{}, env)
+	drain()
+	output := outBuf.String()
+
+	if !strings.Contains(output, "[fail] built-in sandbox: bwrap is installed but not functional") {
+		t.Fatalf("doctor output misses the sandbox failure; got:\n%s", output)
+	}
+	if code == ExitOK {
+		t.Errorf("doctor exit = ExitOK, want a failure exit when the sandbox cannot start")
 	}
 }

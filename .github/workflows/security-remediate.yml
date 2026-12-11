@@ -170,7 +170,7 @@ jobs:
         # needs a working bwrap.
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
-          repo/.github/scripts/allow-bwrap-userns.sh
+          repo/.github/scripts/check-bwrap.sh
 
       - name: Set up Bun
         # install_opencode in lib.sh installs the pinned opencode CLI with bun.
@@ -358,7 +358,7 @@ jobs:
       - name: Install bubblewrap
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
-          repo/.github/scripts/allow-bwrap-userns.sh
+          repo/.github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -443,7 +443,7 @@ jobs:
       - name: Install bubblewrap
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
-          repo/.github/scripts/allow-bwrap-userns.sh
+          repo/.github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -518,7 +518,7 @@ jobs:
       - name: Install bubblewrap
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
-          repo/.github/scripts/allow-bwrap-userns.sh
+          repo/.github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -593,7 +593,7 @@ jobs:
       - name: Install bubblewrap
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
-          repo/.github/scripts/allow-bwrap-userns.sh
+          repo/.github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5

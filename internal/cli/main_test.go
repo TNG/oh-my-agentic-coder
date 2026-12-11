@@ -50,6 +50,8 @@ func TestMain(m *testing.M) {
 		os.Exit(97)
 	}
 	keyring.MockInit()
+	// doctor tests check doctor, not whether this host can run bubblewrap.
+	checkSandboxPlatform = func() error { return nil }
 	clearHarnessHomeEnvs()
 	os.Exit(runWithTestPTYSocketParent(m))
 }
