@@ -86,7 +86,9 @@ func saveTerminalWith(ops terminalOps, inFd int, out io.Writer, outFd int, warn 
 		prev := signalIgnore(syscall.SIGTTOU)
 		defer signalReset(syscall.SIGTTOU, prev)
 		if err := ops.restore(inFd, state); err != nil {
-			_, _ = fmt.Fprintf(warn, "omac: could not restore the terminal settings (%v); run `stty sane` if your shell looks broken\n", err)
+			// The terminal may still be in raw mode here, where "\n" alone
+			// does not return to the first column.
+			_, _ = fmt.Fprintf(warn, "omac: warning: could not restore the terminal settings (%v); run `stty sane` if your shell looks broken\r\n", err)
 		}
 		_, _ = io.WriteString(out, terminalResetSeq)
 	}

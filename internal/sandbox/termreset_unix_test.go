@@ -73,10 +73,13 @@ func TestSaveTerminalTellsHowToRecoverWhenRestoreFails(t *testing.T) {
 	var out, warn strings.Builder
 	saveTerminalWith(f.ops(), 0, &out, 1, &warn)()
 
-	for _, want := range []string{"input/output error", "stty sane"} {
+	for _, want := range []string{"omac: warning: ", "input/output error", "stty sane"} {
 		if !strings.Contains(warn.String(), want) {
 			t.Fatalf("warning %q does not mention %q", warn.String(), want)
 		}
+	}
+	if !strings.HasSuffix(warn.String(), "\r\n") {
+		t.Fatalf("warning %q must end with \\r\\n to stay readable in raw mode", warn.String())
 	}
 }
 
