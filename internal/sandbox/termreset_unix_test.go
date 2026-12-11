@@ -78,6 +78,9 @@ func TestSaveTerminalTellsHowToRecoverWhenRestoreFails(t *testing.T) {
 			t.Fatalf("warning %q does not mention %q", warn.String(), want)
 		}
 	}
+	if out.String() != terminalResetSeq {
+		t.Fatalf("wrote %q, want the reset %q also after a failed restore", out.String(), terminalResetSeq)
+	}
 	if !strings.HasSuffix(warn.String(), "\r\n") {
 		t.Fatalf("warning %q must end with \\r\\n to stay readable in raw mode", warn.String())
 	}
@@ -102,18 +105,17 @@ func TestSaveTerminalSkipsWhenNotForeground(t *testing.T) {
 	}
 }
 
-// Every sequence must be a mode reset ("l") or cursor show, never something
-// that moves the cursor or clears the screen after a well-behaved program.
-func TestTerminalResetSeqOnlyResetsModes(t *testing.T) {
-	for _, part := range strings.Split(terminalResetSeq, "\x1b")[1:] {
-		if !strings.HasPrefix(part, "[?") {
-			t.Fatalf("sequence %q is not a private mode switch", part)
+// Each mode a TUI leaves on must be switched off. The alternate screen is
+// left alone, because leaving it can move the cursor.
+func TestTerminalResetSeqSwitchesOffEveryReportMode(t *testing.T) {
+	for _, mode := range []string{"?1000l", "?1002l", "?1003l", "?1005l", "?1006l", "?1015l", "?1004l", "?2004l", "?2031l", "?25h"} {
+		if !strings.Contains(terminalResetSeq, "\x1b["+mode) {
+			t.Errorf("reset does not send %s", mode)
 		}
-		if part != "[?25h" && !strings.HasSuffix(part, "l") {
-			t.Fatalf("sequence %q enables a mode", part)
-		}
-		if part == "[?1049l" || part == "[?1047l" {
-			t.Fatalf("sequence %q leaves the alternate screen and may move the cursor", part)
+	}
+	for _, mode := range []string{"?1049", "?1047"} {
+		if strings.Contains(terminalResetSeq, mode) {
+			t.Errorf("reset touches the alternate screen (%s)", mode)
 		}
 	}
 }

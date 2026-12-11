@@ -363,6 +363,9 @@ func ExecDetachedSession(argv []string, env []string, workdir string, onReady fu
 	return execChild(argv, env, workdir, onReady, true)
 }
 
+// snapshotTerminal is saveTerminal, swappable in tests.
+var snapshotTerminal = saveTerminal
+
 func execChild(argv []string, env []string, workdir string, onReady func(pid int), detached bool) (int, error) {
 	if len(argv) == 0 {
 		return 1, fmt.Errorf("empty argv")
@@ -399,7 +402,7 @@ func execChild(argv []string, env []string, workdir string, onReady func(pid int
 	// before claimTerminalFor's restore so it runs after it: by then omac is
 	// the terminal's foreground group again. If the sandbox process cannot
 	// be started, nothing is written.
-	restoreTerminal := saveTerminal(os.Stdin, os.Stdout)
+	restoreTerminal := snapshotTerminal(os.Stdin, os.Stdout)
 	childStarted := false
 	defer func() {
 		if childStarted {
