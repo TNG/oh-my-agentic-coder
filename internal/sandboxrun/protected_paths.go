@@ -30,6 +30,12 @@ type ProtectedPathSet struct {
 	// entries. This is a coarse tag — the goal is "tell the agent which
 	// knob to turn," not a full audit trail.
 	rules []string
+	// nameGlobs are the basename patterns the sandbox masks by name — the
+	// user's basename globs plus the baseline WorkdirProtected names that
+	// filesystem.override_deny does not lift. They match any folder, so a
+	// path-form entry cannot answer for them (TNG/oh-my-agentic-coder#598).
+	nameGlobs []string
+	nameRules []string
 	// dyn* hold the entries Add appends while the session runs:
 	// protected-pattern matches created after launch. Guarded by dynMu.
 	dynMu      sync.Mutex
@@ -64,6 +70,25 @@ func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
 	for _, lit := range literalDenies(p) {
 		set.entries = append(set.entries, lit)
 		set.rules = append(set.rules, "profile")
+	}
+	// Basename globs are the one part of the deny list that is not a path:
+	// the sandbox masks every file with that name below its granted trees, so
+	// the answer depends on the basename alone. Profile globs come first, so a
+	// user entry names the user's knob; the baseline names follow, minus what
+	// override_deny lifts.
+	overrides := sandboxprofile.BuildOverrideLookup(p.Filesystem.OverrideDeny)
+	for _, d := range p.Filesystem.Deny {
+		if sandboxprofile.IsBasenameGlob(d) {
+			set.nameGlobs = append(set.nameGlobs, d)
+			set.nameRules = append(set.nameRules, "profile")
+		}
+	}
+	for _, b := range base.WorkdirProtected {
+		if overrides[b] {
+			continue
+		}
+		set.nameGlobs = append(set.nameGlobs, b)
+		set.nameRules = append(set.nameRules, "baseline")
 	}
 	return set
 }
@@ -103,6 +128,14 @@ func (s *ProtectedPathSet) IsProtected(absPath string) (rule string, ok bool) {
 		entry = filepath.Clean(entry)
 		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
 			return s.rules[i], true
+		}
+	}
+	// A file the sandbox masks by name is protected wherever it sits, so a
+	// path-form entry list never answers for it.
+	base := filepath.Base(absPath)
+	for i, glob := range s.nameGlobs {
+		if matched, err := filepath.Match(glob, base); err == nil && matched {
+			return s.nameRules[i], true
 		}
 	}
 	s.dynMu.Lock()
