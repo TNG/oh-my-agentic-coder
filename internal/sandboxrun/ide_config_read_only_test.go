@@ -70,6 +70,9 @@ func TestResolveGrantsMakesWorkdirIDEConfigReadOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if g.workdirWritable() {
+			t.Skip("a baseline grant (macOS: $TMPDIR) makes the test workdir writable")
+		}
 		if len(g.ReadOnlyPaths) != 0 || len(g.WorkdirReadOnlyNames) != 0 {
 			t.Errorf("read-only workdir got read-only entries %v / %v", g.ReadOnlyPaths, g.WorkdirReadOnlyNames)
 		}
@@ -90,6 +93,43 @@ func TestResolveGrantsMakesWorkdirIDEConfigReadOnly(t *testing.T) {
 			t.Errorf("override of .vscode lifted .idea too: %v", g.ReadOnlyPaths)
 		}
 	})
+
+	t.Run("override_deny lifts a glob by its pattern", func(t *testing.T) {
+		p := readWriteProfile()
+		p.Filesystem.OverrideDeny = []string{"*.code-workspace"}
+		g, err := ResolveGrants(p, wd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(g.ReadOnlyPaths, filepath.Join(wd, "proj.code-workspace")) || slices.Contains(g.WorkdirReadOnlyNames, "*.code-workspace") {
+			t.Errorf("*.code-workspace still read-only despite override_deny: %v / %v", g.ReadOnlyPaths, g.WorkdirReadOnlyNames)
+		}
+	})
+
+	writableOtherwise := map[string]func(*sandboxprofile.Profile){
+		"write-only workdir": func(p *sandboxprofile.Profile) { p.Workdir.Access = sandboxprofile.AccessWrite },
+		"workdir granted by allow": func(p *sandboxprofile.Profile) {
+			p.Workdir.Access = sandboxprofile.AccessNone
+			p.Filesystem.Allow = []string{wd}
+		},
+		"parent granted by write": func(p *sandboxprofile.Profile) {
+			p.Workdir.Access = sandboxprofile.AccessRead
+			p.Filesystem.Write = []string{filepath.Dir(wd)}
+		},
+	}
+	for name, grant := range writableOtherwise {
+		t.Run(name, func(t *testing.T) {
+			p := readWriteProfile()
+			grant(p)
+			g, err := ResolveGrants(p, wd, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(g.ReadOnlyPaths, want) {
+				t.Errorf("ReadOnlyPaths = %v, want %v: the workdir is writable", g.ReadOnlyPaths, want)
+			}
+		})
+	}
 }
 
 // A link's target could be redirected by the agent, and a link to the
@@ -205,6 +245,9 @@ func TestSBPLReadOnlyDeniesWritesButNotReads(t *testing.T) {
 
 func TestResolveGrantsNoticesWhenIDEConfigIsNotWriteProtected(t *testing.T) {
 	t.Run("unreadable workdir", func(t *testing.T) {
+		if runtime.GOOS == "darwin" {
+			t.Skip("the macOS name rule still protects the names")
+		}
 		wd := t.TempDir()
 		if err := os.Chmod(wd, 0o300); err != nil {
 			t.Fatal(err)

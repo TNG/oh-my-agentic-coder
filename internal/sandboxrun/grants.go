@@ -321,14 +321,15 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 		UnixSocketDirs:  dedupe(unixDirs),
 		Enforcement:     p.Network.EffectiveEnforcement(),
 	}
-	if p.Workdir.Access == sandboxprofile.AccessReadWrite || p.Workdir.Access == sandboxprofile.AccessWrite {
+	if g.workdirWritable() {
 		g.WorkdirReadOnlyNames = withoutOverrides(base.WorkdirReadOnly, p.Filesystem.OverrideDeny)
 		var err error
-		if g.ReadOnlyPaths, err = g.workdirReadOnlyPaths(); err != nil && notices != nil {
+		// macOS still protects the names by rule when the listing fails.
+		if g.ReadOnlyPaths, err = g.workdirReadOnlyPaths(); err != nil && notices != nil && runtime.GOOS != "darwin" {
 			fmt.Fprintf(notices, "omac sandbox: notice: IDE config in %s is not write-protected this session: %v\n", workdir, err)
 		}
 		if notices != nil && runtime.GOOS == "darwin" && len(g.WorkdirReadOnlyNames) > 0 {
-			if _, err := nameRegex(workdir, g.WorkdirReadOnlyNames, "/"); err != nil {
+			if err := canWriteProtectByName(workdir, g.WorkdirReadOnlyNames); err != nil {
 				fmt.Fprintf(notices, "omac sandbox: notice: IDE config created in %s during this session is not write-protected: %v\n", workdir, err)
 			}
 		}
@@ -372,6 +373,14 @@ func (g *Grants) workdirReadOnlyPaths() ([]string, error) {
 		}
 	}
 	return dedupe(out), nil
+}
+
+// workdirWritable reports whether any grant lets the agent write the
+// workdir, whichever way the profile grants it.
+func (g *Grants) workdirWritable() bool {
+	return slices.ContainsFunc(append(slices.Clone(g.WritePaths), g.AllowPaths...), func(grant string) bool {
+		return isUnder(g.Workdir, grant) || insideFolder(g.Workdir, grant) || sameFile(grant, g.Workdir)
+	})
 }
 
 func matchesAny(name string, globs []string) bool {
@@ -1115,14 +1124,7 @@ func walkOneDenyRoot(root string, globs []string, protected map[string]bool, par
 			if d.IsDir() && protected[path] {
 				continue
 			}
-			matched := false
-			for _, g := range globs {
-				if ok, _ := filepath.Match(g, d.Name()); ok {
-					matched = true
-					break
-				}
-			}
-			if matched {
+			if matchesAny(d.Name(), globs) {
 				// A matched folder is masked whole, not descended.
 				found = append(found, filepath.Join(root, strings.TrimPrefix(path, rootSep)))
 				continue
