@@ -132,8 +132,8 @@ GnuPG agent in `~/.gnupg`. This holds in every network mode.
 IDE project config directly in the working directory (`.idea`, `.vscode`,
 `.run`, `*.code-workspace`) is read-only, because your IDE runs commands from
 it; on Linux only if it exists at launch. If your repository commits such
-files, git commands that change them fail in the sandbox; list the name in
-`filesystem.override_deny` to allow it.
+files, git cannot update them; add the entry to `filesystem.override_deny` to
+allow it.
 
 You can block additional files by adding entries to
 `filesystem.deny` in `~/.config/omac/sandbox-profiles/default.json` — for

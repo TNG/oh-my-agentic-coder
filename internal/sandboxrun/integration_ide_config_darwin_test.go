@@ -21,7 +21,10 @@ func TestIntegrationWorkdirIDEConfigReadOnly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(vscode, "settings.json"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	g.ReadOnlyPaths = g.workdirReadOnlyPaths()
+	var err error
+	if g.ReadOnlyPaths, err = g.workdirReadOnlyPaths(); err != nil {
+		t.Fatal(err)
+	}
 
 	run := func(script string) string {
 		t.Helper()
@@ -40,6 +43,7 @@ func TestIntegrationWorkdirIDEConfigReadOnly(t *testing.T) {
 		"echo x > .VSCODE/tasks.json",
 		"echo x > .v\u017fcode/tasks.json",
 		"mv .vscode vscode.moved",
+		"ln .vscode/settings.json hl",
 		"mkdir .idea",
 		"mkdir -p staged && mv staged .run",
 		"echo {} > proj.code-workspace",

@@ -321,7 +321,7 @@ func sbplReadOnlyDenies(g *Grants) string {
 		return b.String()
 	}
 	for _, fp := range pathForms(g.Workdir) {
-		res, err := sbplTopLevelNameRegex(fp, g.WorkdirReadOnlyNames)
+		res, err := nameRegex(fp, g.WorkdirReadOnlyNames, "/")
 		if err != nil {
 			continue
 		}
@@ -330,11 +330,6 @@ func sbplReadOnlyDenies(g *Grants) string {
 		}
 	}
 	return b.String()
-}
-
-// sbplTopLevelNameRegex is sbplNameRegex for entries directly in root only.
-func sbplTopLevelNameRegex(root string, globs []string) ([]string, error) {
-	return nameRegex(root, globs, "/")
 }
 
 // sbplNameRegex returns one regular expression per glob that matches a

@@ -323,7 +323,15 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 	}
 	if p.Workdir.Access == sandboxprofile.AccessReadWrite || p.Workdir.Access == sandboxprofile.AccessWrite {
 		g.WorkdirReadOnlyNames = withoutOverrides(base.WorkdirReadOnly, p.Filesystem.OverrideDeny)
-		g.ReadOnlyPaths = g.workdirReadOnlyPaths()
+		var err error
+		if g.ReadOnlyPaths, err = g.workdirReadOnlyPaths(); err != nil && notices != nil {
+			fmt.Fprintf(notices, "omac sandbox: notice: IDE config in %s is not write-protected this session: %v\n", workdir, err)
+		}
+		if notices != nil && runtime.GOOS == "darwin" && len(g.WorkdirReadOnlyNames) > 0 {
+			if _, err := nameRegex(workdir, g.WorkdirReadOnlyNames, "/"); err != nil {
+				fmt.Fprintf(notices, "omac sandbox: notice: IDE config created in %s during this session is not write-protected: %v\n", workdir, err)
+			}
+		}
 	}
 
 	// Unix sockets: any allow-granted path that is a socket file gets
@@ -349,13 +357,13 @@ func withoutOverrides(names, overrideDeny []string) []string {
 
 // workdirReadOnlyPaths skips symlinks: the agent could redirect a link's
 // target, and a link to the workdir would make all of it read-only.
-func (g *Grants) workdirReadOnlyPaths() []string {
+func (g *Grants) workdirReadOnlyPaths() ([]string, error) {
 	if len(g.WorkdirReadOnlyNames) == 0 {
-		return nil
+		return nil, nil
 	}
 	entries, err := os.ReadDir(g.Workdir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, e := range entries {
@@ -363,7 +371,7 @@ func (g *Grants) workdirReadOnlyPaths() []string {
 			out = append(out, filepath.Join(g.Workdir, e.Name()))
 		}
 	}
-	return dedupe(out)
+	return dedupe(out), nil
 }
 
 func matchesAny(name string, globs []string) bool {
@@ -830,13 +838,7 @@ func denyGlobs(userDeny, baselineBasenames, overrideDeny []string) []string {
 			globs = append(globs, d)
 		}
 	}
-	overrides := sandboxprofile.BuildOverrideLookup(overrideDeny)
-	for _, b := range baselineBasenames {
-		if !overrides[b] {
-			globs = append(globs, b)
-		}
-	}
-	return globs
+	return append(globs, withoutOverrides(baselineBasenames, overrideDeny)...)
 }
 
 // nameDeny hides, below each of roots, every file or folder whose name

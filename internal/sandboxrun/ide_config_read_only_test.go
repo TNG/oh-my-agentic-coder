@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -200,4 +201,40 @@ func TestSBPLReadOnlyDeniesWritesButNotReads(t *testing.T) {
 			t.Errorf("%s must stay writable", p)
 		}
 	}
+}
+
+func TestResolveGrantsNoticesWhenIDEConfigIsNotWriteProtected(t *testing.T) {
+	t.Run("unreadable workdir", func(t *testing.T) {
+		wd := t.TempDir()
+		if err := os.Chmod(wd, 0o300); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(wd, 0o700) })
+		if _, err := os.ReadDir(wd); err == nil {
+			t.Skip("the workdir is still listable (running as root?)")
+		}
+		var notices strings.Builder
+		if _, err := ResolveGrants(readWriteProfile(), wd, &notices); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(notices.String(), "IDE config in "+wd+" is not write-protected") {
+			t.Errorf("want a notice that nothing is protected, got %q", notices.String())
+		}
+	})
+	t.Run("macOS name rule cannot be spelled", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("only the macOS profile uses the name rule")
+		}
+		wd := filepath.Join(t.TempDir(), `quo"te`)
+		if err := os.Mkdir(wd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var notices strings.Builder
+		if _, err := ResolveGrants(readWriteProfile(), wd, &notices); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(notices.String(), "created in "+wd+" during this session is not write-protected") {
+			t.Errorf("want a notice that new entries are not protected, got %q", notices.String())
+		}
+	})
 }

@@ -42,6 +42,7 @@ func TestSbplNameRegex(t *testing.T) {
 		"/Users/me/big.data+x/.env.local",
 		"/Users/me/big.data+x/node_modules/pkg/.env",
 		"/Users/me/big.data+x/k/id_rsa2",
+		"/Users/me/big.data+x/k/id_r\u017fa2", // long s: APFS folds it to s
 		"/Users/me/big.data+x/.ENV",
 		"/Users/me/big.data+x/a/.Env",
 	} {
