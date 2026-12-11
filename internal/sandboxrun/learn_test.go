@@ -87,11 +87,12 @@ func TestCollapseAncestors(t *testing.T) {
 func TestWithUnrestrictedFilesystem(t *testing.T) {
 	g := learnGrants(t, t.TempDir())
 	g.NameDenyRoots, g.NameDenyGlobs = []string{g.Workdir}, []string{".env"}
+	g.ReadOnlyPaths, g.WorkdirReadOnlyNames = []string{filepath.Join(g.Workdir, ".vscode")}, []string{".vscode"}
 	u := g.withUnrestrictedFilesystem()
 	if !slices.Contains(u.AllowPaths, "/") {
 		t.Error("learn grants must include /")
 	}
-	if len(u.ProtectedPaths) != 0 || len(u.NameDenyRoots) != 0 || strings.Contains(GenerateSBPL(u), "(regex #\"^"+regexQuote(g.Workdir)) {
+	if len(u.ProtectedPaths) != 0 || len(u.NameDenyRoots) != 0 || len(u.ReadOnlyPaths) != 0 || strings.Contains(GenerateSBPL(u), "(regex #\"^"+regexQuote(g.Workdir)) {
 		t.Error("learn grants must drop protected denials, name rules included")
 	}
 	// Original untouched.

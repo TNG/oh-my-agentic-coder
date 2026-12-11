@@ -25,6 +25,9 @@ type Baseline struct {
 	// they catch workdir-relative files the static ProtectedPaths set
 	// cannot.
 	WorkdirProtected []string
+	// WorkdirReadOnly are names (globs allowed) of workdir entries the agent
+	// may read but not change: the host IDE runs commands from them.
+	WorkdirReadOnly []string
 	// CreatedToHide are protected folders that omac creates at launch when
 	// they are missing and a grant covers them. The Linux sandbox hides a
 	// protected folder by mounting over it, which needs the folder to exist.
@@ -139,6 +142,10 @@ func openCodeDesktopDirs() []string {
 	return out
 }
 
+func workdirReadOnlyCommon() []string {
+	return []string{".idea", ".vscode", ".run", "*.code-workspace"}
+}
+
 // workdirProtectedCommon are basenames denied inside the workdir and
 // any explicitly granted tree. Resolved at launch time against the
 // actual workdir (see ResolveGrants), so workdir-relative files like
@@ -221,6 +228,7 @@ func darwinBaseline() Baseline {
 			"~/Library/Application Support/MobileSync",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
+		WorkdirReadOnly:  workdirReadOnlyCommon(),
 	}
 }
 
@@ -255,6 +263,7 @@ func linuxBaseline() Baseline {
 			"~/.config/BraveSoftware",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
+		WorkdirReadOnly:  workdirReadOnlyCommon(),
 		// A helper of an OpenCode outside the sandbox appears here when that
 		// OpenCode starts, which can be after the session did.
 		CreatedToHide: []HiddenDir{{
