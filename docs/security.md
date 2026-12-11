@@ -136,6 +136,12 @@ files, git cannot update them; to allow it, add the bare name, such as
 `.vscode`, to `filesystem.override_deny`. This applies to every project started
 with that profile.
 
+This only catches the most common case. Host tools also run code from other
+project files that the agent can change, such as Makefiles, `package.json`
+scripts or `.husky` hooks. Let unattended agents work in a separate clone, and
+review their changes before you run anything from it on the host, for
+example in a fresh checkout or with `git status --ignored`.
+
 You can block additional files by adding entries to
 `filesystem.deny` in `~/.config/omac/sandbox-profiles/default.json` — for
 example, `"*.key"` blocks all files ending in `.key` inside any directory the
