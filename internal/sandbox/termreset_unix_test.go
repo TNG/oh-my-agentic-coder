@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ type fakeTerminal struct {
 	terminal   map[int]bool
 	foreground bool
 	getErr     error
+	restoreErr error
 	restored   int
 }
 
@@ -22,7 +24,7 @@ func (f *fakeTerminal) ops() terminalOps {
 	return terminalOps{
 		isTerminal:   func(fd int) bool { return f.terminal[fd] },
 		getState:     func(int) (*term.State, error) { return &term.State{}, f.getErr },
-		restore:      func(int, *term.State) error { f.restored++; return nil },
+		restore:      func(int, *term.State) error { f.restored++; return f.restoreErr },
 		isForeground: func(int) bool { return f.foreground },
 	}
 }
@@ -30,7 +32,7 @@ func (f *fakeTerminal) ops() terminalOps {
 func TestSaveTerminalRestoresModesAndResetsTUIState(t *testing.T) {
 	f := &fakeTerminal{terminal: map[int]bool{0: true, 1: true}, foreground: true}
 	var out strings.Builder
-	saveTerminalWith(f.ops(), 0, &out, 1)()
+	saveTerminalWith(f.ops(), 0, &out, 1, io.Discard)()
 
 	if f.restored != 1 {
 		t.Fatalf("termios restored %d times, want 1", f.restored)
@@ -49,7 +51,7 @@ func TestSaveTerminalSkipsWhenNotInteractive(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeTerminal{terminal: ttys, foreground: true}
 			var out strings.Builder
-			saveTerminalWith(f.ops(), 0, &out, 1)()
+			saveTerminalWith(f.ops(), 0, &out, 1, io.Discard)()
 			if f.restored != 0 || out.Len() != 0 {
 				t.Fatalf("touched a non-interactive terminal: restored=%d wrote=%q", f.restored, out.String())
 			}
@@ -60,9 +62,30 @@ func TestSaveTerminalSkipsWhenNotInteractive(t *testing.T) {
 func TestSaveTerminalSkipsWhenStateUnreadable(t *testing.T) {
 	f := &fakeTerminal{terminal: map[int]bool{0: true, 1: true}, foreground: true, getErr: errors.New("ioctl")}
 	var out strings.Builder
-	saveTerminalWith(f.ops(), 0, &out, 1)()
+	saveTerminalWith(f.ops(), 0, &out, 1, io.Discard)()
 	if f.restored != 0 || out.Len() != 0 {
 		t.Fatalf("restored=%d wrote=%q, want nothing", f.restored, out.String())
+	}
+}
+
+func TestSaveTerminalTellsHowToRecoverWhenRestoreFails(t *testing.T) {
+	f := &fakeTerminal{terminal: map[int]bool{0: true, 1: true}, foreground: true, restoreErr: errors.New("input/output error")}
+	var out, warn strings.Builder
+	saveTerminalWith(f.ops(), 0, &out, 1, &warn)()
+
+	for _, want := range []string{"input/output error", "stty sane"} {
+		if !strings.Contains(warn.String(), want) {
+			t.Fatalf("warning %q does not mention %q", warn.String(), want)
+		}
+	}
+}
+
+func TestSaveTerminalStaysQuietWhenRestoreWorks(t *testing.T) {
+	f := &fakeTerminal{terminal: map[int]bool{0: true, 1: true}, foreground: true}
+	var out, warn strings.Builder
+	saveTerminalWith(f.ops(), 0, &out, 1, &warn)()
+	if warn.Len() != 0 {
+		t.Fatalf("unexpected warning %q", warn.String())
 	}
 }
 
@@ -70,7 +93,7 @@ func TestSaveTerminalSkipsWhenStateUnreadable(t *testing.T) {
 func TestSaveTerminalSkipsWhenNotForeground(t *testing.T) {
 	f := &fakeTerminal{terminal: map[int]bool{0: true, 1: true}, foreground: false}
 	var out strings.Builder
-	saveTerminalWith(f.ops(), 0, &out, 1)()
+	saveTerminalWith(f.ops(), 0, &out, 1, io.Discard)()
 	if f.restored != 0 || out.Len() != 0 {
 		t.Fatalf("restored=%d wrote=%q, want nothing", f.restored, out.String())
 	}

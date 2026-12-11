@@ -3,6 +3,7 @@
 package sandbox
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 //   - ?1005/?1006/?1015: mouse report encodings (UTF-8, SGR, urxvt)
 //   - ?1004: focus in/out reports (^[[I / ^[[O)
 //   - ?2004: bracketed paste
+//   - ?2031: reports when the terminal's colour theme changes
 //   - ?25h: show the cursor
 //
 // The alternate screen (?1049) is left alone on purpose: leaving it also
@@ -27,7 +29,7 @@ import (
 // never entered it.
 const terminalResetSeq = "\x1b[?1000l\x1b[?1002l\x1b[?1003l" +
 	"\x1b[?1005l\x1b[?1006l\x1b[?1015l" +
-	"\x1b[?1004l\x1b[?2004l\x1b[?25h"
+	"\x1b[?1004l\x1b[?2004l\x1b[?2031l\x1b[?25h"
 
 // terminalOps are the terminal calls saveTerminal makes, swappable in tests.
 type terminalOps struct {
@@ -54,17 +56,18 @@ var realTerminalOps = terminalOps{
 // its own cleanup. The terminal then stays in raw mode and keeps sending
 // mouse and focus reports, which the shell prints as text such as
 // "^[[<35;80;12M". The returned function restores the saved termios
-// settings (echo, line editing) and writes terminalResetSeq to out.
+// settings (echo, line editing) and writes terminalResetSeq to out. If the
+// settings cannot be restored, it says so on warn.
 //
 // It does nothing unless in and out are both terminals, and it skips the
 // restore if omac is not in the terminal's foreground process group at that
 // point (e.g. omac was moved to the background), so it never changes the
 // terminal under another job.
 func saveTerminal(in, out *os.File) func() {
-	return saveTerminalWith(realTerminalOps, int(in.Fd()), out, int(out.Fd()))
+	return saveTerminalWith(realTerminalOps, int(in.Fd()), out, int(out.Fd()), os.Stderr)
 }
 
-func saveTerminalWith(ops terminalOps, inFd int, out io.Writer, outFd int) func() {
+func saveTerminalWith(ops terminalOps, inFd int, out io.Writer, outFd int, warn io.Writer) func() {
 	noop := func() {}
 	if !ops.isTerminal(inFd) || !ops.isTerminal(outFd) {
 		return noop
@@ -82,7 +85,9 @@ func saveTerminalWith(ops terminalOps, inFd int, out io.Writer, outFd int) func(
 		// but ignore the signal anyway so a race cannot suspend omac here.
 		prev := signalIgnore(syscall.SIGTTOU)
 		defer signalReset(syscall.SIGTTOU, prev)
-		_ = ops.restore(inFd, state)
+		if err := ops.restore(inFd, state); err != nil {
+			_, _ = fmt.Fprintf(warn, "omac: could not restore the terminal settings (%v); run `stty sane` if your shell looks broken\n", err)
+		}
 		_, _ = io.WriteString(out, terminalResetSeq)
 	}
 }

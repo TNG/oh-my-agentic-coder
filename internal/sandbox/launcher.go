@@ -397,13 +397,20 @@ func execChild(argv []string, env []string, workdir string, onReady func(pid int
 	// once the child is gone, so a TUI that died without cleaning up does
 	// not leave the shell in raw mode with mouse reports turned on. Deferred
 	// before claimTerminalFor's restore so it runs after it: by then omac is
-	// the terminal's foreground group again.
+	// the terminal's foreground group again. A child that never started
+	// cannot have changed the terminal, so nothing is written then.
 	restoreTerminal := saveTerminal(os.Stdin, os.Stdout)
-	defer restoreTerminal()
+	childStarted := false
+	defer func() {
+		if childStarted {
+			restoreTerminal()
+		}
+	}()
 
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("exec %s: %w", argv[0], err)
 	}
+	childStarted = true
 
 	pid := cmd.Process.Pid
 	pgid, err := syscall.Getpgid(pid)

@@ -46,7 +46,7 @@ func TestSaveTerminalOnRealPTY(t *testing.T) {
 	ops := realTerminalOps
 	// The test process does not own this pty as its controlling terminal.
 	ops.isForeground = func(int) bool { return true }
-	restore := saveTerminalWith(ops, fd, tty, fd)
+	restore := saveTerminalWith(ops, fd, tty, fd, io.Discard)
 
 	// What the dying TUI leaves behind.
 	if _, err := term.MakeRaw(fd); err != nil {
