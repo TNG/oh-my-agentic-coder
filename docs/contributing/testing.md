@@ -44,7 +44,7 @@ go test -v -run TestIntegrationUsabilityMatrix ./internal/sandboxrun/ | grep MAT
 
 Terminal resize on Linux is covered at two levels, because bwrap detaches the sandboxed program from the terminal and omac has to pass resize notifications (`SIGWINCH`) on by itself. The tests in `internal/sandboxrun/resize_integration_linux_test.go` run a small shell script that prints the window size on every resize. They start it inside a pseudo-terminal, through `omac sandbox run` and through `omac start`, resize the terminal and check that the new size arrives. The E2E stage `resize` (below) does the same with the real OpenCode interface.
 
-Restoring the terminal after the harness exits (raw mode, mouse and focus reports) is tested with fakes in `internal/sandbox/termreset_unix_test.go`, which run on every platform. The test with a real pseudo-terminal, `internal/sandbox/termreset_linux_test.go`, runs on Linux only.
+Restoring the terminal after the harness exits (raw mode, mouse and focus reports) is tested with fakes in `internal/sandbox/termreset_unix_test.go`, which run on macOS, Linux and the BSDs. The test with a real pseudo-terminal, `internal/sandbox/termreset_linux_test.go`, runs on Linux only.
 
 A test that needs a compiled binary, such as `omac` or a fake sidecar, builds it with `testbuild.Omac(t)` or `testbuild.Binary(t, …)` from `internal/testbuild`, so the build also works in a checkout that `git` refuses. A guard test flags direct `os/exec` calls with literal `go build` or `go install` arguments.
 

@@ -92,7 +92,7 @@ func TestSaveTerminalStaysQuietWhenRestoreWorks(t *testing.T) {
 	}
 }
 
-// omac in the background must not change the terminal under another job.
+// A backgrounded omac does not restore the terminal.
 func TestSaveTerminalSkipsWhenNotForeground(t *testing.T) {
 	f := &fakeTerminal{terminal: map[int]bool{0: true, 1: true}, foreground: false}
 	var out strings.Builder

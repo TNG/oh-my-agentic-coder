@@ -14,8 +14,10 @@ import (
 
 // terminalResetSeq turns off the terminal modes a TUI typically enables and
 // only disables again on a clean exit. Every sequence is a plain mode switch
-// that does nothing if the mode is already off, so writing it after a
-// program that never touched them (e.g. `ls`) changes nothing visible.
+// that does nothing if the mode is already off. The modes are switched off
+// even if the program that started omac had them on, because their state
+// cannot be read back. Most shells switch bracketed paste on again at the
+// next prompt.
 //
 //   - ?1000/?1002/?1003: mouse click, drag and motion reports
 //   - ?1005/?1006/?1015: mouse report encodings (UTF-8, SGR, urxvt)
@@ -60,9 +62,8 @@ var realTerminalOps = terminalOps{
 // settings cannot be restored, it says so on warn.
 //
 // It does nothing unless in and out are both terminals, and it skips the
-// restore if omac is not in the terminal's foreground process group at that
-// point (e.g. omac was moved to the background), so it never changes the
-// terminal under another job.
+// restore if this omac process is not in the terminal's foreground process
+// group when the child exits.
 func saveTerminal(in, out *os.File) func() {
 	return saveTerminalWith(realTerminalOps, int(in.Fd()), out, int(out.Fd()), os.Stderr)
 }
