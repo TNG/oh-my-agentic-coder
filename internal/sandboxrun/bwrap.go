@@ -179,6 +179,11 @@ func buildMounts(g *Grants) (ordered []*mount, rootGranted bool) {
 	for _, p := range g.AllowPaths {
 		add(p, true)
 	}
+	// A mount point cannot be renamed, so the agent cannot move the
+	// read-only entries away with the workdir and recreate them.
+	if _, ok := mounts[g.Workdir]; !ok && len(g.ReadOnlyPaths) > 0 {
+		add(g.Workdir, true)
+	}
 	// Unix-socket dirs are the one grant ResolveGrants doesn't
 	// existence-filter (the daemon may mint the dir after launch). bwrap
 	// --bind aborts the launch on a missing source, so bind them with the

@@ -9,17 +9,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 )
 
-// IDE config present at launch stays readable but cannot be changed or moved.
+// IDE config present at launch stays readable but cannot be changed or
+// moved, also not together with the workdir when only a parent is granted.
 func TestSecurityWorkdirIDEConfigReadOnlyAtKernelLevel(t *testing.T) {
 	requireWorkingBwrap(t)
 	omac := testbuild.Omac(t)
-	wd := t.TempDir()
-	paths := ideConfigFixture(t, wd)
+	t.Run("workdir granted", func(t *testing.T) {
+		wd := t.TempDir()
+		assertIDEConfigReadOnlyInSandbox(t, omac, readWriteProfile(), wd)
+	})
+	t.Run("only parent granted", func(t *testing.T) {
+		wd := filepath.Join(t.TempDir(), "proj")
+		if err := os.Mkdir(wd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := readWriteProfile()
+		p.Workdir.Access = sandboxprofile.AccessNone
+		p.Filesystem.Allow = []string{filepath.Dir(wd)}
+		assertIDEConfigReadOnlyInSandbox(t, omac, p, wd)
+	})
+}
 
-	g, err := ResolveGrants(readWriteProfile(), wd, nil)
+func assertIDEConfigReadOnlyInSandbox(t *testing.T, omac string, p *sandboxprofile.Profile, wd string) {
+	t.Helper()
+	paths := ideConfigFixture(t, wd)
+	g, err := ResolveGrants(p, wd, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,5 +71,8 @@ func TestSecurityWorkdirIDEConfigReadOnlyAtKernelLevel(t *testing.T) {
 		if strings.Contains(out, "WRITE-SUCCEEDED") || strings.Contains(out, "MOVE-SUCCEEDED") {
 			t.Errorf("%s must be read-only and pinned in place, got %q", p, out)
 		}
+	}
+	if out := run("mv " + wd + " " + wd + ".moved && echo MOVE-SUCCEEDED"); strings.Contains(out, "MOVE-SUCCEEDED") {
+		t.Errorf("the workdir must not be movable, or new IDE config could take its place: %q", out)
 	}
 }
