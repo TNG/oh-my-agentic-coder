@@ -180,9 +180,12 @@ func buildMounts(g *Grants) (ordered []*mount, rootGranted bool) {
 		add(p, true)
 	}
 	// A mount point cannot be renamed, so the agent cannot move the
-	// read-only entries away with the workdir and recreate them.
+	// read-only entries away with the workdir and recreate them. The
+	// workdir keeps the access of the mount that covers it.
 	if _, ok := mounts[g.Workdir]; !ok && len(g.ReadOnlyPaths) > 0 {
-		add(g.Workdir, true)
+		if covering := innermostMountAbove(g.Workdir, mounts); covering != nil {
+			add(g.Workdir, covering.rw)
+		}
 	}
 	// Unix-socket dirs are the one grant ResolveGrants doesn't
 	// existence-filter (the daemon may mint the dir after launch). bwrap
@@ -419,6 +422,16 @@ func coveredByAny(path string, mounts []*mount) bool {
 		}
 	}
 	return false
+}
+
+func innermostMountAbove(path string, mounts map[string]*mount) *mount {
+	var innermost *mount
+	for p, m := range mounts {
+		if isUnder(path, p) && (innermost == nil || len(p) > len(innermost.path)) {
+			innermost = m
+		}
+	}
+	return innermost
 }
 
 // Stage2Args serializes the network rules for the stage2 re-exec.

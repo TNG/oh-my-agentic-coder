@@ -14,7 +14,8 @@ import (
 )
 
 // IDE config present at launch stays readable but cannot be changed or
-// moved, also not together with the workdir when only a parent is granted.
+// moved, also not together with the workdir when only a parent is granted,
+// and pinning the workdir must not widen its access.
 func TestSecurityWorkdirIDEConfigReadOnlyAtKernelLevel(t *testing.T) {
 	requireWorkingBwrap(t)
 	omac := testbuild.Omac(t)
@@ -32,11 +33,26 @@ func TestSecurityWorkdirIDEConfigReadOnlyAtKernelLevel(t *testing.T) {
 		p.Filesystem.Allow = []string{filepath.Dir(wd)}
 		assertIDEConfigReadOnlyInSandbox(t, omac, p, wd)
 	})
+	t.Run("read grant between parent and workdir", func(t *testing.T) {
+		readOnly := filepath.Join(t.TempDir(), "sub")
+		wd := filepath.Join(readOnly, "proj")
+		if err := os.MkdirAll(wd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ideConfigFixture(t, wd)
+		p := readWriteProfile()
+		p.Workdir.Access = sandboxprofile.AccessNone
+		p.Filesystem.Allow = []string{filepath.Dir(readOnly)}
+		p.Filesystem.Read = []string{readOnly}
+		run := sandboxRunner(t, omac, p, wd)
+		if out := run("echo x > main.go && echo WRITE-SUCCEEDED"); strings.Contains(out, "WRITE-SUCCEEDED") {
+			t.Errorf("the read grant must keep the workdir read-only, got %q", out)
+		}
+	})
 }
 
-func assertIDEConfigReadOnlyInSandbox(t *testing.T, omac string, p *sandboxprofile.Profile, wd string) {
+func sandboxRunner(t *testing.T, omac string, p *sandboxprofile.Profile, wd string) func(script string) string {
 	t.Helper()
-	paths := ideConfigFixture(t, wd)
 	g, err := ResolveGrants(p, wd, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +60,7 @@ func assertIDEConfigReadOnlyInSandbox(t *testing.T, omac string, p *sandboxprofi
 	g.WritePaths = stripBareTmp(g.WritePaths)
 	g.AllowPaths = stripBareTmp(g.AllowPaths)
 	g.ReadPaths = append(g.ReadPaths, filepath.Dir(omac))
-	run := func(script string) string {
+	return func(script string) string {
 		t.Helper()
 		stage2 := append([]string{omac, "sandbox", "stage2"}, Stage2Args(g)...)
 		argv, err := BuildBwrapArgv(g, append(append(stage2, "--"), "/bin/sh", "-c", script))
@@ -54,6 +70,12 @@ func assertIDEConfigReadOnlyInSandbox(t *testing.T, omac string, p *sandboxprofi
 		out, _ := exec.Command(argv[0], argv[1:]...).CombinedOutput()
 		return string(out)
 	}
+}
+
+func assertIDEConfigReadOnlyInSandbox(t *testing.T, omac string, p *sandboxprofile.Profile, wd string) {
+	t.Helper()
+	paths := ideConfigFixture(t, wd)
+	run := sandboxRunner(t, omac, p, wd)
 
 	if out := run("echo x > main.go && echo control-written"); !strings.Contains(out, "control-written") {
 		t.Fatalf("control: the workdir is not writable at all (%q), so a refusal below would prove nothing", out)
