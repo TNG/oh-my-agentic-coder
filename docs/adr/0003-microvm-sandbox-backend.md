@@ -40,7 +40,29 @@ proxy, and the work completed. It also found what the runtime costs and
 needs: small-file work in the shared folder is 6 to 20 times slower than
 on the Mac, every host service must use one multiplexed vsock connection
 (Apple's Virtualization service crashed otherwise), and omac has to build
-its own guest kernel.
+its own guest kernel. OpenCode 2.4.1 also ran in the VM, used from the
+Mac's terminal UI; a real agent task was blocked only by model access,
+because the default provider's login lives in a plugin's own folders on
+the Mac.
+
+## For the meeting
+
+Besides accepting or rejecting this record, the spike leaves these
+decisions, each described in the design:
+
+1. **Runner** (design D1): vfkit, an external signed binary that leaks vsock
+   connections under load, or omac running the VM itself, which is faster
+   but needs cgo and a code-signed omac.
+2. **Shared-folder speed** (design Open Questions 2 and 3): `git status`
+   takes 0.8 s instead of 0.05 s and `npm ci` 16 s instead of 2 s in the
+   project folder. Accept it, keep dependency folders on the VM's disk
+   (invisible to the editor on the Mac), or invest in a caching middle
+   ground.
+3. **Logins** (design D7): harnesses and their plugins keep logins in the
+   macOS Keychain or in their own folders. Which of them the guest may
+   receive, and how.
+4. **Upkeep**: omac would build and publish its own Linux kernel and guest
+   image and keep install recipes for six harnesses current.
 
 ## Consequences
 

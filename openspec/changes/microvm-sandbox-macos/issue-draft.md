@@ -38,7 +38,9 @@ grants such as `open_port: [0]`.
 ### Evidence (optional)
 
 - ADR 0002 (`docs/adr/0002-vm-execution-outside-core.md`), Context section
-- Spec and spike: `openspec/changes/microvm-sandbox-macos/`
+- Spec and spike: `openspec/changes/microvm-sandbox-macos/`; a spike ran
+  git, npm, Docker, SSH and OpenCode in such a VM on macOS (results in the
+  design's "Spike results")
 
 ### Suggested fix (optional)
 

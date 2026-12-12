@@ -110,6 +110,16 @@ The runner depends on a small interface (`Boot(spec) (VM, error)`,
 contained. Minimum macOS: 13 (Ventura). Guest architecture = host
 architecture.
 
+**Reopened by the spike.** vfkit leaked vsock connections under churn
+(its relay did not close the host side when the guest closed). Running the
+VM in omac's own process (`scripts/microvm-spike/vzboot`, on
+`Code-Hex/vz`) cut the vsock round trip from 55 to 40 µs and passes guest
+connections to the file server as descriptors, without a relay; it needs
+cgo and a code-signed omac with the `com.apple.security.virtualization`
+entitlement, and the library hides connection descriptors (the spike reads
+them through reflection). Both runners hit Apple's Virtualization service
+crash in the same way (D5). Decision for the meeting.
+
 ### D2: Guest image
 
 - Contents: Linux kernel (with 9P and vsock), initrd, a read-only root
@@ -477,3 +487,6 @@ Linux 6.12 with 9P `cache=loose` (not reported yet).
    editor on the Mac) or in the shared folder (visible, 6 to 100 times
    slower)? And which 9P cache mode for the `.git` folder, which `git
    status` reads in full each time?
+4. Runner: vfkit or omac's own process (D1).
+5. Logins: which Keychain items and plugin folders a harness's guest may
+   receive, and how (D7).

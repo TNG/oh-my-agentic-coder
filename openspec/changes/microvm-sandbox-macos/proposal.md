@@ -29,13 +29,24 @@ Example: `omac start` with the microVM runtime. The agent runs
 for `registry-1.docker.io`), the tests run, and nothing on the Mac changed
 except files in the project folder.
 
+## Status
+
+A spike (`scripts/microvm-spike/`) ran the design end to end on an Apple M5
+Pro: isolation, protected files, git, npm, Docker, SSH and OpenCode in the
+VM all worked. It changed the design in three places (one multiplexed vsock
+connection per service, omac's own guest kernel, no `loose` caching for
+folders the user edits) and measured its main cost (small-file work in the
+shared folder). Results: design "Spike results"; decisions left for the
+architecture meeting: ADR 0003 "For the meeting".
+
 ## What Changes
 
 - A new built-in sandbox runtime `microvm`, selected in the global launcher
   config: `sandbox.default_profile: microvm`. No new CLI flag for sessions;
   `omac start` and `omac serve` work as before.
 - Each session boots its own throwaway Linux VM using Apple's
-  Virtualization.framework, through the `vfkit` helper. The root disk is a
+  Virtualization.framework, through the `vfkit` helper or omac's own
+  process (decision open, design D1). The root disk is a
   copy-on-write clone of a verified base image and is deleted when the session
   ends.
 - **Inside the VM everything is exposed**: the agent runs as a user with

@@ -5,9 +5,12 @@ parallel because it changes no code in the repo. Each later section is one
 reviewable PR behind the opt-in runtime, so `builtin` users see nothing until
 the docs PR.
 
-**Status (spike branch `feat/microvm-sandbox`):** issue and ADR 0003 drafted,
-file server built and unit-tested, VM spike script ready for a host run.
-Items marked *(spike)* exist as spike code that still needs review.
+**Status (spike branch `feat/microvm-sandbox`):** spike done and recorded
+(design "Spike results"). Issue and ADR 0003 drafted; ADR 0003 lists the
+decisions for the architecture meeting. Open spike items: 1.5 (vfkit's
+minimal Seatbelt profile), 1.9 (the other harnesses), 1.12 (Apple report),
+1.14 (a real agent task, blocked by model access). Items marked *(spike)*
+exist as spike code that still needs review.
 
 ## 0. Decision
 
