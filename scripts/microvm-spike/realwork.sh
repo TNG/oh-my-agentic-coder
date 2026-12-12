@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# MicroVM spike with real work (tasks 1.7, 1.8 and the real-workload part
+# of 1.11). Run on the macOS host, outside omac, from the repository root:
+#
+#   scripts/microvm-spike/realwork.sh
+#
+# Boots a Debian guest (no network device) on an APFS clone of the root
+# disk, with a copy of this repository served by omac's file server, and
+# times git, npm, Docker and SSH there and on the Mac. Prints a result
+# block to paste back.
+set -euo pipefail
+
+SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
+KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
+CACHE="${CACHE:-mmap}"
+mkdir -p "$SPIKE_CACHE"
+
+die() { echo "realwork: $*" >&2; exit 1; }
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
+
+[[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || die "Apple silicon Mac only"
+[[ -f go.mod && -d internal/microvm ]] || die "run from the repository root"
+command -v vfkit >/dev/null || die "vfkit not found; install it with: brew install vfkit"
+
+KERNEL="${KERNEL:-$SPIKE_CACHE/Image-omac-$KERNEL_VERSION}"
+[[ -f "$KERNEL" ]] || SPIKE_CACHE="$SPIKE_CACHE" KERNEL_VERSION="$KERNEL_VERSION" scripts/microvm-spike/build-kernel.sh
+[[ -f "$SPIKE_CACHE/rootfs.img" ]] || SPIKE_CACHE="$SPIKE_CACHE" scripts/microvm-spike/build-rootfs.sh
+
+D="$(mktemp -d /tmp/omac-real.XXXXXX)"
+echo "realwork: working in $D"
+cleanup() {
+  for p in "${VM_PID:-}" "${FS_PID:-}" "${PROXY_PID:-}"; do
+    [[ -n "$p" ]] && kill "$p" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT
+
+export GOFLAGS=-buildvcs=false
+go build -o "$D/omac" ./cmd/omac
+go build -o "$D/hostbench" ./scripts/microvm-spike/hostbench
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$D/guestinit" ./scripts/microvm-spike/guestinit
+go run ./scripts/microvm-spike/mkinitramfs -init "$D/guestinit" -o "$D/initramfs.cpio"
+
+W="$D/work"
+mkdir -p "$W"
+git clone --quiet --no-hardlinks "$PWD" "$W/repo"
+cp scripts/microvm-spike/realwork-guest.sh "$W/spike-realwork.sh"
+
+RESULTS="$D/results.txt"
+: >"$RESULTS"
+
+# APFS clone: each run starts from the untouched root disk (design D3).
+s=$(now_ms); cp -c "$SPIKE_CACHE/rootfs.img" "$D/root.img"; e=$(now_ms)
+echo "== root disk clone: $((e - s)) ms ($(du -h "$SPIKE_CACHE/rootfs.img" | cut -f1) used of $(ls -lh "$SPIKE_CACHE/rootfs.img" | awk '{print $5}'))" >>"$RESULTS"
+
+"$D/omac" --workdir "$W" sandbox fs-listen --socket "$D/fs.sock" --export "ws=$W:rw" 2>"$D/fs-listen.log" &
+FS_PID=$!
+"$D/hostbench" proxy "$D/proxy.sock" "$D/proxy.log" 2>"$D/proxy-err.log" &
+PROXY_PID=$!
+for _ in $(seq 50); do [[ -S "$D/fs.sock" && -S "$D/proxy.sock" ]] && break; sleep 0.1; done
+[[ -S "$D/fs.sock" && -S "$D/proxy.sock" ]] || die "file server or proxy did not start"
+
+echo "realwork: booting the guest (several minutes: npm and Docker downloads)"
+LOG="$D/console.log"
+s=$(now_ms)
+vfkit --cpus 4 --memory 4096 \
+  --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)\"" \
+  --device "virtio-serial,logFilePath=$LOG" \
+  --device "virtio-blk,path=$D/root.img" \
+  --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
+  --device "virtio-vsock,port=1030,socketURL=$D/proxy.sock" \
+  >"$D/vfkit.log" 2>&1 &
+VM_PID=$!
+deadline=$((SECONDS + 1500))
+while kill -0 "$VM_PID" 2>/dev/null && (( SECONDS < deadline )); do sleep 1; done
+kill "$VM_PID" 2>/dev/null || true
+wait "$VM_PID" 2>/dev/null || true
+VM_PID=""
+e=$(now_ms)
+
+{
+  echo "== guest (cache=$CACHE), wall time $(( (e - s) / 1000 )) s"
+  grep 'SPIKE ' "$LOG" || { echo "no SPIKE lines; vfkit log:"; tail -20 "$D/vfkit.log"; echo "console:"; tail -40 "$LOG"; }
+  echo "== proxy: destinations"
+  awk '{ if ($1 == "CONNECT") print $1, $2; else print $1, $2, $3 }' "$D/proxy.log" | sed 's/:$//' | sort | uniq -c | sort -rn | head -20
+  echo "== fs-listen log"
+  sed 's/^/  /' "$D/fs-listen.log"
+} >>"$RESULTS"
+
+# --- The same work on the Mac, in a separate copy of the project.
+{
+  echo "== host (same work, no VM)"
+  H="$D/hostrepo"
+  git clone --quiet --no-hardlinks "$PWD" "$H"
+  cd "$H"
+  s=$(now_ms); git status --porcelain >/dev/null; e=$(now_ms); echo "git-status-host-1: $((e - s)) ms"
+  s=$(now_ms); git status --porcelain >/dev/null; e=$(now_ms); echo "git-status-host-2: $((e - s)) ms"
+  if command -v npm >/dev/null; then
+    cd internal/plugin
+    export npm_config_cache="$D/npm-cache" npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
+    npm ci --ignore-scripts >/dev/null 2>&1 && rm -rf node_modules || true
+    s=$(now_ms); rc=0; npm ci --ignore-scripts --offline >/dev/null 2>&1 || rc=$?; e=$(now_ms)
+    echo "npm-ci-host-offline: $((e - s)) ms, exit $rc"
+    s=$(now_ms); rm -rf node_modules; e=$(now_ms); echo "rm-node-modules-host: $((e - s)) ms"
+  else
+    echo "npm not installed on the host; skipped"
+  fi
+} >>"$RESULTS" 2>&1
+
+echo
+echo "================ paste everything below ================"
+cat "$RESULTS"
+echo "================ end ================"
+echo "realwork: logs kept in $D"

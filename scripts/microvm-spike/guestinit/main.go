@@ -48,6 +48,18 @@ func main() {
 	report("uptime-at-init", "%s s", uptime())
 	report("interfaces", "%s", interfaces())
 
+	setClock()
+	if err := loopbackUp(); err != nil {
+		report("loopback", "FAIL %v", err)
+	}
+	if cmdlineValue("omac.mode", "") == "realwork" {
+		realwork()
+		report("done", "ok")
+		unix.Sync()
+		_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
+		return
+	}
+
 	pinged := make(chan string, 1)
 	go servePing(pinged)
 

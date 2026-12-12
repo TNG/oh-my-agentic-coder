@@ -58,9 +58,10 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   the kernel cache; the minimal allow list is still open)* Run `vfkit` under `sandbox-exec` with no user-file access; record
   the mach services and paths Virtualization.framework needs (design D9)
 - [x] 1.6 APFS clone of a 2 GB image: time and disk usage. Result: 7 ms
-- [ ] 1.7 `dockerd` in the guest pulling through the proxy over vsock; a
+- [ ] 1.7 *(script ready: `realwork.sh`)* `dockerd` in the guest pulling through the proxy over vsock; a
   container reaching the proxy via the bridge gateway
-- [ ] 1.8 `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
+- [ ] 1.8 *(script ready: `realwork.sh`, with `nc -X connect` as the
+  ProxyCommand)* `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
   vsock to `github.com:22`
 - [ ] 1.9 For each harness (opencode, claude-code, codex, copilot, pi,
   codewhale): Linux install source and command, where it stores its login on

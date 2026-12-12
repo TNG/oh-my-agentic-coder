@@ -101,3 +101,43 @@ that block back into the conversation.
 - **Kernel build fails:** `build-kernel.sh` prints which required option is
   not built in, or the compiler error. `KERNEL_VERSION` selects another
   release from <https://cdn.kernel.org/pub/linux/kernel/v6.x/>.
+
+## Real work: git, npm, Docker, SSH
+
+```bash
+scripts/microvm-spike/realwork.sh
+```
+
+Boots a Debian guest instead of the bare init program and times real work
+in it. The first run also builds the root disk with `build-rootfs.sh` in
+Docker (a few minutes, about 1 GB). The guest:
+
+- has no network device. Its only way out is a proxy on the Mac, reached
+  over vsock (`hostbench proxy`). For the spike this proxy passes
+  everything to ports 443 and 22 and logs each destination, so the run
+  needs no approval dialogs; the product puts omac's filtering proxy in
+  its place.
+- gets a clone of this repository at `/work/repo`, served by omac's file
+  server, and boots from an APFS clone of the root disk, so every run
+  starts clean.
+- runs `realwork-guest.sh`, which times `git status`, copying the
+  repository to the VM's own disk, `npm ci` for `internal/plugin` (online
+  once, then offline on the shared folder and on the VM disk), starting
+  `dockerd`, pulling and running `alpine`, a container reaching the
+  proxy, a container mounting the shared folder, and `ssh git@github.com`
+  through the proxy.
+
+The script then repeats the git and npm timings on the Mac. It needs
+Docker Desktop running for the first build and network access for npm,
+Docker Hub and GitHub. `CACHE=loose` selects the other 9P cache mode.
+
+What a good result looks like:
+
+| Line | Expected |
+|---|---|
+| `SPIKE interfaces` | `lo` only |
+| `SPIKE direct-internet` | `ok unreachable` |
+| `SPIKE https-via-proxy`, `npm-ci-*`, `docker-*` | `exit 0` |
+| `SPIKE ssh-via-proxy` | `ok reached github.com:22` |
+| `SPIKE container-via-proxy` | `ok` |
+| proxy destinations | only hosts the work needed |

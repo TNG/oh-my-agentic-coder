@@ -3,6 +3,7 @@
 //	hostbench fs <dir>                 the file workload on the host disk
 //	hostbench echo <socket>            echo server for the vsock round-trip test
 //	hostbench 9p <socket> <export>     9P workload against omac's file server, no VM
+//	hostbench proxy <socket> <log>     logging pass-through proxy for the guest
 package main
 
 import (
@@ -19,7 +20,7 @@ import (
 
 func main() {
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: hostbench fs <dir> | echo <socket> | 9p <socket> <export>")
+		fmt.Fprintln(os.Stderr, "usage: hostbench fs <dir> | echo <socket> | 9p <socket> <export> | proxy <socket> <log>")
 		os.Exit(2)
 	}
 	var err error
@@ -28,6 +29,12 @@ func main() {
 		err = runFS(os.Args[2])
 	case "echo":
 		err = runEcho(os.Args[2])
+	case "proxy":
+		if len(os.Args) < 4 {
+			err = fmt.Errorf("proxy needs <socket> <log>")
+		} else {
+			err = runProxy(os.Args[2], os.Args[3])
+		}
 	case "9p":
 		if len(os.Args) < 4 {
 			err = fmt.Errorf("9p needs <socket> <export>")
