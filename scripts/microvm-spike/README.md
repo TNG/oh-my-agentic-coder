@@ -205,3 +205,27 @@ scripts/microvm-spike/bisect.sh
 
 It first prints the function names for the previous crash
 (`crash-summary.py 0`).
+
+## OpenCode in the VM
+
+```bash
+scripts/microvm-spike/opencode.sh
+```
+
+Boots the Debian guest with a fresh clone of this repository, served by
+omac's file server at the same path as on the Mac, with OpenCode at the
+host's version (the root disk is rebuilt per OpenCode version), Docker,
+and the proxy over one multiplexed vsock connection. It runs
+`opencode serve` in the guest; `vzboot -forward` makes it reachable at
+`127.0.0.1:4596` on the Mac, through one more multiplexed vsock
+connection. The script prints the command for a second terminal:
+
+```bash
+OPENCODE_SERVER_PASSWORD=<password> opencode --server http://127.0.0.1:4596 <project>
+```
+
+Your OpenCode configuration folder (without backups, `node_modules` and
+`service.json`, which omac's default profile denies) and `auth.json` are
+copied into the guest, so it uses your provider and model. The agent's
+tools run in the VM. Press Enter in the first terminal to stop it; the
+script then lists what the agent changed and where it connected to.

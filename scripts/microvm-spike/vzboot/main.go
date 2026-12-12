@@ -21,6 +21,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -36,6 +37,9 @@ const (
 	echoPort     = 1025
 	proxyPort    = 1030
 	proxyMuxPort = 1032
+	// The guest opens one vsock connection here; host connections to
+	// -forward's port become streams in it.
+	forwardMuxPort = 1033
 	// Ports where the host ends connections first (guest mode hostclose).
 	closeAfterReadPort  = 1026
 	closeAfterWritePort = 1027
@@ -53,6 +57,7 @@ type options struct {
 	fdSocket                         string // optional: omac fs-listen --receive-fds
 	proxySocket                      string // optional: host proxy for vsock port 1030
 	ping                             bool
+	forward                          string // host loopback port forwarded to the same guest port
 	timeout                          time.Duration
 }
 
@@ -68,6 +73,7 @@ func main() {
 	flag.StringVar(&o.fdSocket, "fd-socket", "", "omac fs-listen --receive-fds socket")
 	flag.StringVar(&o.proxySocket, "proxy-socket", "", "host proxy socket for the guest's proxy port")
 	flag.BoolVar(&o.ping, "ping", true, "connect to the guest's ping listener")
+	flag.StringVar(&o.forward, "forward", "", "forward host 127.0.0.1:PORT to the guest's PORT")
 	flag.DurationVar(&o.timeout, "timeout", 2*time.Minute, "stop the VM after this long")
 	flag.Parse()
 	if o.kernel == "" || o.initrd == "" || o.console == "" {
@@ -195,6 +201,11 @@ func run(o options) error {
 		defer c.Close()
 		io.Copy(c, c)
 	})
+	if o.forward != "" {
+		if err := serveForward(dev, o.forward); err != nil {
+			return err
+		}
+	}
 	if err := serveHostClose(dev); err != nil {
 		return err
 	}
@@ -287,6 +298,59 @@ func toProxy(c io.ReadWriter, proxySocket string) {
 	go func() { io.Copy(up, c); done <- struct{}{} }()
 	go func() { io.Copy(c, up); done <- struct{}{} }()
 	<-done
+}
+
+// serveForward accepts connections on host 127.0.0.1:port and carries
+// each as a stream in the one vsock connection the guest opens to
+// forwardMuxPort; the guest connects each stream to its own port.
+func serveForward(dev *vz.VirtioSocketDevice, port string) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		return err
+	}
+	vln, err := dev.Listen(forwardMuxPort)
+	if err != nil {
+		return err
+	}
+	var (
+		mu      sync.Mutex
+		current *mux.Session
+		ready   = make(chan struct{})
+		once    sync.Once
+	)
+	go acceptLoop(vln, func(c *vz.VirtioSocketConnection) {
+		// The session owns c from here; a later guest connection replaces it.
+		session := mux.Client(c)
+		mu.Lock()
+		current = session
+		mu.Unlock()
+		once.Do(func() { close(ready) })
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				<-ready
+				mu.Lock()
+				session := current
+				mu.Unlock()
+				st, err := session.Open()
+				if err != nil {
+					return
+				}
+				defer st.Close()
+				done := make(chan struct{}, 2)
+				go func() { io.Copy(st, c); done <- struct{}{} }()
+				go func() { io.Copy(c, st); done <- struct{}{} }()
+				<-done
+			}()
+		}
+	}()
+	return nil
 }
 
 // watchPanic closes panicked once the guest console shows a kernel panic.

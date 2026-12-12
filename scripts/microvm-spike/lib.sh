@@ -14,8 +14,14 @@ KERNEL_NAME="Image-omac-$KERNEL_VERSION-c$KERNEL_CONFIG_VERSION"
 # KERNEL=/path/to/uncompressed/Image boots another kernel.
 KERNEL="${KERNEL:-$SPIKE_CACHE/$KERNEL_NAME}"
 
-ROOTFS_VERSION=2
-ROOTFS="$SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img"
+# OpenCode in the guest matches the host's version (opencode.sh).
+if [[ -z "${OPENCODE_VERSION:-}" ]] && command -v opencode >/dev/null; then
+  OPENCODE_VERSION="$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+fi
+OPENCODE_VERSION="${OPENCODE_VERSION:-latest}"
+
+ROOTFS_VERSION=3
+ROOTFS="$SPIKE_CACHE/rootfs-v$ROOTFS_VERSION-opencode-$OPENCODE_VERSION.img"
 
 # Apple's hypervisor does not support SME in guests. Turned out not to be
 # the cause of the crash (README), but harmless; GUEST_CMDLINE= removes it.

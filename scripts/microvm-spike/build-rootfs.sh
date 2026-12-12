@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Debian root disk for the "real work" spike in Docker: git,
-# Node.js and npm, Docker Engine, an SSH client and a few tools, written
+# Node.js and npm, Docker Engine, OpenCode ($OPENCODE_VERSION, lib.sh), an
+# SSH client and a few tools, written
 # into a sparse ext4 image. Each spike run boots an APFS clone of it.
 #
 #   scripts/microvm-spike/build-rootfs.sh   # writes $ROOTFS (lib.sh)
@@ -15,14 +16,17 @@ docker info >/dev/null 2>&1 || { echo "build-rootfs: Docker is not running; star
 mkdir -p "$OUT"
 
 echo "build-rootfs: building the Debian image"
-docker build --platform linux/arm64 -t "$IMAGE_TAG" - <<'EOF'
+docker build --platform linux/arm64 --build-arg "OPENCODE_VERSION=$OPENCODE_VERSION" -t "$IMAGE_TAG" - <<'EOF'
 FROM debian:trixie
+ARG OPENCODE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
       ca-certificates curl git nodejs npm docker.io docker-cli iptables \
       openssh-client netcat-openbsd iproute2 procps \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" \
+ && opencode --version
 EOF
 
 echo "build-rootfs: writing the ext4 image"

@@ -18,12 +18,12 @@ import (
 )
 
 const (
-	proxyPort    = 1030 // guest -> host: the HTTP proxy, one vsock connection each
-	proxyMuxPort = 1032 // guest -> host: the HTTP proxy, all over one vsock connection
-	proxyListen  = "0.0.0.0:3128"
-	newRoot      = "/newroot"
-	rootDisk     = "/dev/vda"
-	realworkRun  = "/work/spike-realwork.sh"
+	proxyPort      = 1030 // guest -> host: the HTTP proxy, one vsock connection each
+	proxyMuxPort   = 1032 // guest -> host: the HTTP proxy, all over one vsock connection
+	forwardMuxPort = 1033 // guest -> host: host connections to guest ports, all in one vsock connection
+	proxyListen    = "0.0.0.0:3128"
+	newRoot        = "/newroot"
+	rootDisk       = "/dev/vda"
 )
 
 // setClock sets the guest clock from omac.time (Unix seconds from the
@@ -121,12 +121,57 @@ func relay(a, b io.ReadWriter) {
 	<-done
 }
 
-// realwork mounts the Debian disk and the project, then runs the
-// spike's script inside the Debian system.
+// serveForward lets the host reach a guest port: the guest opens one
+// vsock connection to the host, the host opens a stream in it for each
+// connection it accepts, and the guest connects each stream to port on
+// its own loopback.
+func serveForward(port string) error {
+	fd, err := vsockDial(forwardMuxPort)
+	if err != nil {
+		return err
+	}
+	session := mux.Server(os.NewFile(uintptr(fd), "vsock-forward"))
+	go func() {
+		for {
+			st, err := session.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer st.Close()
+				c, err := net.Dial("tcp", "127.0.0.1:"+port)
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				relay(c, st)
+			}()
+		}
+	}()
+	return nil
+}
+
+// realwork mounts the Debian disk and the shared folder (at omac.workpath,
+// default /work), then runs omac.script from it (default
+// spike-realwork.sh) inside the Debian system for at most omac.timeout
+// minutes (default 20).
 func realwork() {
 	report("mode", "realwork")
 	if err := serveProxyRelay(); err != nil {
 		report("proxy-relay", "FAIL %v", err)
+	}
+	if port := cmdlineValue("omac.forward", ""); port != "" {
+		if err := serveForward(port); err != nil {
+			report("forward", "FAIL %v", err)
+		} else {
+			report("forward", "host connections reach guest port %s", port)
+		}
+	}
+	workPath := cmdlineValue("omac.workpath", "/work")
+	script := workPath + "/" + cmdlineValue("omac.script", "spike-realwork.sh")
+	timeout := 20 * time.Minute
+	if m, err := strconv.Atoi(cmdlineValue("omac.timeout", "")); err == nil {
+		timeout = time.Duration(m) * time.Minute
 	}
 	for i := 0; i < 50; i++ {
 		if _, err := os.Stat(rootDisk); err == nil {
@@ -160,16 +205,17 @@ func realwork() {
 		}
 	}
 	cache := cmdlineValue("omac.cache", "mmap")
-	if err := mount9p("ws", newRoot+"/work", cache); err != nil {
+	_ = os.MkdirAll(newRoot+workPath, 0o755)
+	if err := mount9p("ws", newRoot+workPath, cache); err != nil {
 		report("9p-mount", "FAIL %v", err)
 		return
 	}
 	report("9p-mount", "ok (cache=%s)", cache)
 
-	cmd := exec.Command("/bin/bash", realworkRun)
+	cmd := exec.Command("/bin/bash", script)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: newRoot}
 	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=dumb"}
+	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=dumb", "WORK=" + workPath}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stdout
 	if err := cmd.Start(); err != nil {
 		report("realwork", "FAIL %v", err)
@@ -180,10 +226,10 @@ func realwork() {
 	select {
 	case err := <-done:
 		report("realwork", "exit %v", err)
-	case <-time.After(20 * time.Minute):
+	case <-time.After(timeout):
 		_ = cmd.Process.Kill()
-		report("realwork", "FAIL timeout after 20 min")
+		report("realwork", "FAIL timeout after %v", timeout)
 	}
-	_ = unix.Unmount(newRoot+"/work", 0)
+	_ = unix.Unmount(newRoot+workPath, 0)
 	fmt.Println()
 }

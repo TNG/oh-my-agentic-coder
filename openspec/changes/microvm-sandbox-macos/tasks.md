@@ -165,6 +165,9 @@ of 14.9 s). Results up to the crash
   now watch the console for a kernel panic and stop the VM. With `mmap`
   the guest sees the changed file and the new file at once, no crash, and
   every other check passes
+- [ ] 1.14 OpenCode in the VM on a real task (`opencode.sh`): `opencode
+  serve` in the guest, the Mac's OpenCode connected with `--server`
+  through a forwarded port; record how it feels and what breaks
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports
