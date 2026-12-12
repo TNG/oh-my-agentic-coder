@@ -156,6 +156,11 @@ func workdirProtectedCommon() []string {
 		".env.production.local",
 		".env.test.local",
 		".env.backup",
+		// The human's IDE reads these and runs tasks from them when the
+		// project is opened, so they are the workdir counterpart of the
+		// .git/hooks carve-out (#589).
+		".idea",
+		".vscode",
 	}
 }
 
