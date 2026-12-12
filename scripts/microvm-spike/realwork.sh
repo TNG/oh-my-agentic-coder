@@ -118,6 +118,13 @@ e=$(now_ms)
   grep 'SPIKE ' "$LOG" || { echo "no SPIKE lines; console:"; tail -40 "$LOG"; }
   grep -iE 'error|panic|stopped' "$D/vfkit.log" | sed 's/^/runner: /' || true
   grep -v 'SPIKE ' "$LOG" | grep -iE 'panic|oops|crng init|Out of memory' | sed 's/^/kernel: /' || true
+  if ! grep -q 'SPIKE realwork-done' "$LOG"; then
+    # Apple's virtualization service logs why it stopped the VM.
+    echo "== macOS log, Virtualization (last 5 minutes)"
+    log show --last 5m --style compact \
+      --predicate 'process CONTAINS "Virtualization" OR subsystem CONTAINS "Virtualization"' 2>/dev/null \
+      | grep -iE 'error|fault|exception|fail|stop|crash|abort|unhandled' | tail -40 || true
+  fi
   echo "== proxy: destinations"
   awk '{ if ($1 == "CONNECT") print $1, $2; else print $1, $2, $3 }' "$D/proxy.log" | sed 's/:$//' | sort | uniq -c | sort -rn | head -20
   echo "== fs-listen log"

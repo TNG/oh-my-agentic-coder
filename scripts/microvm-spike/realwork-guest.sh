@@ -10,6 +10,8 @@ export no_proxy=localhost,127.0.0.1 NO_PROXY=localhost,127.0.0.1
 export npm_config_cache=/root/.npm npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
 
 r() { echo "SPIKE $1: $2"; }
+# step marks what is running, so a stopped VM can be attributed to a step.
+step() { echo "SPIKE step: $1"; }
 
 # timed <key> <command...>: runs the command, reports seconds and exit code,
 # and on failure the last lines of its output.
@@ -42,6 +44,7 @@ timed https-via-proxy curl -sS -m 20 -o /dev/null https://example.com
 git config --global --add safe.directory '*'
 
 # --- git on the shared project and on the VM disk
+step git
 cd /work/repo || { r git "FAIL no /work/repo"; exit 1; }
 r repo-files "$(git ls-files | wc -l) tracked files"
 timed git-status-9p-cold git status --porcelain
@@ -51,18 +54,25 @@ cd /root/repo
 timed git-status-disk-cold git status --porcelain
 timed git-status-disk-warm git status --porcelain
 
-# --- npm: first install fills the npm cache over the network; the timed
-# offline installs then measure file-system work only.
-cd /work/repo/internal/plugin
-timed npm-ci-9p-online npm ci --ignore-scripts
+# --- npm, split so that each step has one kind of load: first an online
+# install onto the VM's disk (proxy traffic, no 9P), then an offline
+# install onto the shared folder (9P, no network), then the same offline
+# install onto the VM's disk as the reference.
+step npm-online-disk
+cd /root/repo/internal/plugin
+timed npm-ci-disk-online npm ci --ignore-scripts
 r node-modules-files "$(find node_modules -type f | wc -l) files"
 rm -rf node_modules
+step npm-offline-9p
+cd /work/repo/internal/plugin
 timed npm-ci-9p-offline npm ci --ignore-scripts --offline
 timed rm-node-modules-9p rm -rf node_modules
+step npm-offline-disk
 cd /root/repo/internal/plugin
 timed npm-ci-disk-offline npm ci --ignore-scripts --offline
 timed rm-node-modules-disk rm -rf node_modules
 
+step ssh
 # --- SSH through the proxy (task 1.8). Without a key GitHub answers
 # "Permission denied (publickey)", which proves the connection worked.
 mkdir -p /root/.ssh
@@ -75,6 +85,7 @@ else
 fi
 
 # --- Docker (task 1.7)
+step docker
 mkdir -p /etc/docker
 start=$(date +%s%N)
 dockerd >/tmp/dockerd.log 2>&1 &

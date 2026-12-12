@@ -27,6 +27,9 @@ echo "churn: working in $D"
 ECHO_PID=""
 trap '[[ -n "$ECHO_PID" ]] && kill "$ECHO_PID" 2>/dev/null || true' EXIT
 
+# The echo server holds one descriptor per open connection; macOS starts
+# processes with a limit of 256.
+ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
 export GOFLAGS=-buildvcs=false
 go build -o "$D/hostbench" ./scripts/microvm-spike/hostbench
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$D/guestinit" ./scripts/microvm-spike/guestinit

@@ -142,15 +142,12 @@ architecture.
   data root. Only one running VM may attach a given cache disk; a second
   session with the same scope gets an error naming the other session, or a
   fresh temporary disk if `microvm.cache_conflict: temporary`.
-- **Connection descriptors:** `github.com/Code-Hex/vz/v3`, which vfkit is
-  built on, closes the descriptor of every guest vsock connection although
-  the `VZVirtioSocketConnection` object owns it and closes it again. Under
-  connection churn (`npm ci` through the proxy) the second close hits a
-  reused number, and Virtualization.framework stops the VM ("hypervisor
-  virtualization error"). Whichever runner D1 picks must not carry this
-  bug: an upstream fix in the library and vfkit, or our own binding.
-  *(Hypothesis from the spike; `scripts/microvm-spike/churn.sh` tests it
-  with a one-line patch.)*
+- **VM stops under real load:** in the spike, Virtualization.framework
+  stopped the VM ("hypervisor virtualization error") during `npm ci`, with
+  vfkit and with an in-process runner. Ruled out so far: SME, the open-file
+  limit, and a descriptor double close in `Code-Hex/vz`. 2000 short vsock
+  connections alone do not trigger it. Open until the spike finds the
+  trigger; it blocks the runtime.
 - **Shutdown:** the guest agent reports the harness exit code over the
   control channel and powers off; the runner force-stops after 10 s. On
   SIGINT/SIGTERM the runner asks the guest to stop the harness, then stops the

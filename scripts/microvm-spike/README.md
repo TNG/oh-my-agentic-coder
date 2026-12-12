@@ -142,24 +142,21 @@ What a good result looks like:
 | `SPIKE container-via-proxy` | `ok` |
 | proxy destinations | only hosts the work needed |
 
-## The vsock connection crash
+## The VM stopping under load
 
-Under many short vsock connections (npm through the proxy) the VM stopped
-with "hypervisor virtualization error". The suspected cause is in
-`github.com/Code-Hex/vz/v3`, the library vfkit is built on: it closes the
-descriptor of every guest connection, and Apple's connection object, which
-owns that descriptor, closes it again later. The second close hits a
-number that may already belong to something else.
+During `npm ci` in `realwork.sh`, Virtualization.framework stopped the VM
+("hypervisor virtualization error"), with vfkit and with `vzboot`. Ruled
+out: SME (`arm64.nosme` is still passed, `GUEST_CMDLINE=` removes it), the
+open-file limit, and a descriptor double close in
+`github.com/Code-Hex/vz/v3`.
 
-```bash
-scripts/microvm-spike/churn.sh
-```
+`churn.sh` was the test for the double close: it boots the same guest
+with vfkit, with `vzboot` built against the library as released, and with
+`vzboot` built against a copy where one line hands over a `dup` of each
+connection's descriptor (`build-vzboot.sh`), and opens and closes 2000
+vsock connections, 16 at a time. Both `vzboot` builds finish.
 
-boots the same guest with vfkit, with `vzboot` built against the library as
-released, and with `vzboot` built against a copy where one line hands over
-a `dup` of the descriptor (`build-vzboot.sh`). The guest opens and closes
-2000 connections to an echo port, 16 at a time. If only the patched build
-finishes, the double close is the cause.
-
-`realwork.sh` uses the patched `vzboot` by default; `RUNNER=vfkit` selects
-vfkit.
+`realwork.sh` marks each step in the guest (`SPIKE step: ...`), splits the
+npm work into a network-only and a 9P-only step, and after a stop prints
+what Apple's Virtualization service logged. It uses the patched `vzboot`
+by default; `RUNNER=vfkit` selects vfkit.

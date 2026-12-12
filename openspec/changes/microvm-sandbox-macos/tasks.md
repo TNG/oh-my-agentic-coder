@@ -65,11 +65,12 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
 open files (macOS's default limit is 256, `npm ci` opened 184 proxy
 connections, vfkit holds two descriptors each, and vfkit logged a failed
 dial right before the stop). A third run with a limit of 65,536 crashed the same way while vfkit held
-at most 16 files, so the limit was not the cause. New hypothesis: a double
-close of vsock connection descriptors in `Code-Hex/vz`, the library vfkit
-is built on (design D3); `churn.sh` reproduces it with vfkit, an unpatched
-and a patched `vzboot`, and `realwork.sh` now defaults to the patched
-`vzboot`. virtio-rng fixed the slow first TLS connection (2.1 s instead
+at most 16 files, so the limit was not the cause. A double close of
+vsock connection descriptors in `Code-Hex/vz` is ruled out too: unpatched
+and patched `vzboot` both survive 2000 short connections, and the patched
+one still stops during `npm ci` (runner at most 13 files). Next run marks
+each step and splits npm into network-only and 9P-only steps, and collects
+Apple's Virtualization log after a stop. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
