@@ -124,7 +124,10 @@ architecture.
   out (spike, tasks §1.3).
 - The kernel configuration is explicit and has no loadable modules: the
   guest image ships none, so anything a stock configuration builds as a
-  module is missing (the spike lost iptables' `nat` table this way).
+  module is missing. The build checks every required option after
+  resolving dependencies, because an option whose dependency is a module
+  silently becomes a module too (the spike lost iptables' `nat` table, and
+  the network bridge because IPv6 was a module).
 - Docker in the guest runs with `"iptables": false`: without a network
   device there is no NAT to set up, and containers reach the proxy at the
   bridge address.

@@ -8,10 +8,7 @@
 set -euo pipefail
 
 CACHE_MODES="${CACHE_MODES:-mmap loose}"
-SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
-mkdir -p "$SPIKE_CACHE"
-# See realwork.sh: no SME in guests under Apple's hypervisor.
-GUEST_CMDLINE="${GUEST_CMDLINE:-arm64.nosme}"
+source scripts/microvm-spike/lib.sh
 
 die() { echo "spike: $*" >&2; exit 1; }
 
@@ -34,12 +31,7 @@ cleanup() {
 trap cleanup EXIT
 
 # --- Kernel: our own build with vsock and 9P (fd transport) built in.
-# Override with KERNEL=/path/to/uncompressed/Image.
-KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
-KERNEL="${KERNEL:-$SPIKE_CACHE/Image-omac-$KERNEL_VERSION}"
-if [[ ! -f "$KERNEL" ]]; then
-  SPIKE_CACHE="$SPIKE_CACHE" KERNEL_VERSION="$KERNEL_VERSION" scripts/microvm-spike/build-kernel.sh
-fi
+ensure_kernel
 echo "spike: kernel $KERNEL"
 
 # --- Build host and guest programs.

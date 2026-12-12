@@ -113,7 +113,12 @@ connection per service; `realwork.sh` uses it by default.
   failed because the kernel has those parts as modules that are never
   loaded. The VM needs no NAT (no network device; containers reach the
   proxy at the bridge address), so Docker runs with `"iptables": false`.
-  Next run: root disk v2 with `docker-cli` virtio-rng fixed the slow first TLS connection (2.1 s instead
+  Second run (root disk v2 with `docker-cli`, iptables off): `dockerd`
+  failed to create the bridge, which the kernel had as a module because
+  IPv6 was one. Kernel config v2 builds IPv6, the bridge and Docker's
+  other needs in and checks each option after `olddefconfig`. In the same
+  run the host proxy timed out connecting to Cloudflare 597 times (a host
+  network problem; npm retried and took 108 s instead of 8 s) virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;

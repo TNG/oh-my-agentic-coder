@@ -12,15 +12,12 @@
 #   scripts/microvm-spike/churn.sh
 set -euo pipefail
 
-SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
-KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
-KERNEL="${KERNEL:-$SPIKE_CACHE/Image-omac-$KERNEL_VERSION}"
-GUEST_CMDLINE="${GUEST_CMDLINE:-arm64.nosme}"
+source scripts/microvm-spike/lib.sh
 die() { echo "churn: $*" >&2; exit 1; }
 
 [[ -f go.mod && -d internal/microvm ]] || die "run from the repository root"
 command -v vfkit >/dev/null || die "vfkit not found; install it with: brew install vfkit"
-[[ -f "$KERNEL" ]] || die "no kernel at $KERNEL; run scripts/microvm-spike/build-kernel.sh"
+ensure_kernel
 
 D="$(mktemp -d /tmp/omac-churn.XXXXXX)"
 echo "churn: working in $D"

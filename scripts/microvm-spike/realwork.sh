@@ -10,8 +10,6 @@
 # block to paste back.
 set -euo pipefail
 
-SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
-KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
 CACHE="${CACHE:-mmap}"
 # vzboot (patched): runs the VM in-process with the descriptor fix from
 # build-vzboot.sh. vfkit: carries the double-close bug (churn.sh).
@@ -21,11 +19,6 @@ RUNNER="${RUNNER:-vzboot}"
 # makes Apple's Virtualization service crash under npm (README).
 PROXY_MUX="${PROXY_MUX:-1}"
 [[ "$RUNNER" == vfkit ]] && PROXY_MUX=0
-mkdir -p "$SPIKE_CACHE"
-# Apple's hypervisor does not support SME in guests; on chips that have it
-# (M4 and later), a guest kernel using SME gets the VM stopped with
-# "hypervisor virtualization error".
-GUEST_CMDLINE="${GUEST_CMDLINE:-arm64.nosme}"
 
 die() { echo "realwork: $*" >&2; exit 1; }
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
@@ -34,11 +27,9 @@ now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
 [[ -f go.mod && -d internal/microvm ]] || die "run from the repository root"
 command -v vfkit >/dev/null || die "vfkit not found; install it with: brew install vfkit"
 
-KERNEL="${KERNEL:-$SPIKE_CACHE/Image-omac-$KERNEL_VERSION}"
-[[ -f "$KERNEL" ]] || SPIKE_CACHE="$SPIKE_CACHE" KERNEL_VERSION="$KERNEL_VERSION" scripts/microvm-spike/build-kernel.sh
-ROOTFS_VERSION=2
-ROOTFS="$SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img"
-[[ -f "$ROOTFS" ]] || SPIKE_CACHE="$SPIKE_CACHE" scripts/microvm-spike/build-rootfs.sh
+source scripts/microvm-spike/lib.sh
+ensure_kernel
+ensure_rootfs
 
 D="$(mktemp -d /tmp/omac-real.XXXXXX)"
 echo "realwork: working in $D"

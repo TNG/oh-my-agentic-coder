@@ -3,16 +3,12 @@
 # Node.js and npm, Docker Engine, an SSH client and a few tools, written
 # into a sparse ext4 image. Each spike run boots an APFS clone of it.
 #
-#   scripts/microvm-spike/build-rootfs.sh   # writes $SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img
-#
-# Raise ROOTFS_VERSION (here and in realwork.sh) when the package list
-# changes, so existing caches are rebuilt.
+#   scripts/microvm-spike/build-rootfs.sh   # writes $ROOTFS (lib.sh)
 set -euo pipefail
 
-SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
+source scripts/microvm-spike/lib.sh
 OUT="$SPIKE_CACHE/rootfs-build"
 IMAGE_TAG="omac-microvm-spike-rootfs"
-ROOTFS_VERSION=2
 
 command -v docker >/dev/null || { echo "build-rootfs: docker not found" >&2; exit 1; }
 docker info >/dev/null 2>&1 || { echo "build-rootfs: Docker is not running; start Docker Desktop first" >&2; exit 1; }
@@ -41,5 +37,5 @@ mkdir -p /r/work
 rm -f /out/rootfs.img
 mkfs.ext4 -q -d /r -L root /out/rootfs.img 8G
 '
-mv "$OUT/rootfs.img" "$SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img"
-echo "build-rootfs: wrote $SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img"
+mv "$OUT/rootfs.img" "$ROOTFS"
+echo "build-rootfs: wrote $ROOTFS"
