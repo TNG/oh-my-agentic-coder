@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -101,7 +102,11 @@ func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 		conn.Close()
 		return fmt.Errorf("fsserver: unknown export %q", name)
 	}
-	return p9.NewServer(ex).Handle(conn, conn)
+	var opts []p9.ServerOpt
+	if os.Getenv("OMAC_FS_DEBUG") != "" {
+		opts = append(opts, p9.WithServerLogger(newDebugLog(os.Stderr)))
+	}
+	return p9.NewServer(ex, opts...).Handle(conn, conn)
 }
 
 // readHeader reads byte by byte so no 9P bytes are consumed with it.

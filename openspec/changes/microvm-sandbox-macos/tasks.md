@@ -132,7 +132,7 @@ of 14.9 s). Results up to the crash
   container proxy check used BusyBox wget, which does not proxy https://;
   next run checks http:// through the proxy, the proxy settings Docker's
   client configuration hands to containers, and that a container cannot
-  get out directly
+  get out directly. Fourth run (`cache=loose`): all three pass.
 - [x] 1.8 `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
   vsock to `github.com:22`. Result (`realwork.sh`, `nc -X connect` as
   ProxyCommand): connection established, GitHub answers "Permission denied
@@ -141,6 +141,13 @@ of 14.9 s). Results up to the crash
   codewhale): Linux install source and command, where it stores its login on
   Linux, and whether it starts with `HOME` set to a macOS-style path. This
   fills the recipes and guest-only paths (design D7)
+- [ ] 1.13 9P with `cache=loose`: `git status` on the shared folder
+  drops to 1.0 s cold and 0.1 s warm (from 1.8 s and 0.8 s with `mmap`;
+  52 ms on the Mac), copying the repository to 2.0 s (from 5.5 s). But
+  `npm ci` in the shared folder fails at once, and a container mounting
+  it gets EBADF on `ls`; with `mmap` both work. Likely fid handling in the
+  file server under the 9P client's caching. Diagnose with
+  `CACHE=loose FS_DEBUG=1 realwork.sh`
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports

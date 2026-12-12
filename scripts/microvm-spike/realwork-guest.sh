@@ -25,6 +25,12 @@ timed() {
   r "$key" "$(( (end - start) / 1000000 )) ms, exit $rc"
   if [[ $rc -ne 0 ]]; then
     tail -5 /tmp/out | sed "s/^/SPIKE $key-output: /"
+    # npm names its debug log; its error lines hold the reason.
+    local npmlog
+    npmlog=$(grep -o '/root/.npm/_logs/[^ ]*-debug-0.log' /tmp/out | tail -1)
+    if [[ -n "$npmlog" && -f "$npmlog" ]]; then
+      grep -E ' (error|verbose stack)' "$npmlog" | head -12 | sed "s/^/SPIKE $key-npmlog: /"
+    fi
   fi
   return $rc
 }

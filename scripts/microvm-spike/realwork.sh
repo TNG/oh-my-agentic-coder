@@ -18,6 +18,8 @@ RUNNER="${RUNNER:-vzboot}"
 # connection (vzboot only). PROXY_MUX=0: one vsock connection each, which
 # makes Apple's Virtualization service crash under npm (README).
 PROXY_MUX="${PROXY_MUX:-1}"
+# FS_DEBUG=1: the file server logs unexpected 9P errors with their request.
+[[ "${FS_DEBUG:-}" == 1 ]] && export OMAC_FS_DEBUG=1
 [[ "$RUNNER" == vfkit ]] && PROXY_MUX=0
 
 die() { echo "realwork: $*" >&2; exit 1; }
@@ -132,8 +134,8 @@ e=$(now_ms)
   fi
   echo "== proxy: destinations"
   awk '{ if ($1 == "CONNECT") print $1, $2; else print $1, $2, $3 }' "$D/proxy.log" | sed 's/:$//' | sort | uniq -c | sort -rn | head -20
-  echo "== fs-listen log"
-  sed 's/^/  /' "$D/fs-listen.log"
+  echo "== fs-listen log (first 80 lines)"
+  head -80 "$D/fs-listen.log" | sed 's/^/  /' 
 } >>"$RESULTS"
 
 # --- The same work on the Mac, in a separate copy of the project.
