@@ -1,0 +1,330 @@
+package guest
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/microvm/mux"
+	"github.com/TNG/oh-my-agentic-coder/internal/microvm/protocol"
+)
+
+// memNet is an in-memory network: Listen registers an address, Dial
+// connects to it with a pipe.
+type memNet struct {
+	mu        sync.Mutex
+	listeners map[string]*memListener
+}
+
+func newMemNet() *memNet { return &memNet{listeners: map[string]*memListener{}} }
+
+type memListener struct {
+	addr  string
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (l *memListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+func (l *memListener) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
+func (l *memListener) Addr() net.Addr { return memAddr(l.addr) }
+
+type memAddr string
+
+func (a memAddr) Network() string { return "mem" }
+func (a memAddr) String() string  { return string(a) }
+
+func (n *memNet) Listen(network, addr string) (net.Listener, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	key := network + " " + addr
+	if _, taken := n.listeners[key]; taken {
+		return nil, fmt.Errorf("%s in use", key)
+	}
+	l := &memListener{addr: addr, conns: make(chan net.Conn), done: make(chan struct{})}
+	n.listeners[key] = l
+	return l, nil
+}
+
+func (n *memNet) Dial(network, addr string) (net.Conn, error) {
+	n.mu.Lock()
+	l := n.listeners[network+" "+addr]
+	n.mu.Unlock()
+	if l == nil {
+		return nil, errors.New("connection refused")
+	}
+	a, b := net.Pipe()
+	select {
+	case l.conns <- b:
+		return a, nil
+	case <-l.done:
+		return nil, errors.New("connection refused")
+	}
+}
+
+// fakePlatform records calls; its harness writes "hello <argv1>" to the
+// terminal and exits with the code given as the last argument.
+type fakePlatform struct {
+	mu      sync.Mutex
+	calls   []string
+	resized chan [2]uint16
+	failOn  string
+}
+
+func (p *fakePlatform) record(call string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls = append(p.calls, call)
+	if call == p.failOn {
+		return errors.New("refused by test")
+	}
+	return nil
+}
+
+func (p *fakePlatform) SetClock(s int64) error     { return p.record(fmt.Sprintf("clock %d", s)) }
+func (p *fakePlatform) SetHostname(h string) error { return p.record("hostname " + h) }
+func (p *fakePlatform) Mount(m protocol.Mount, cache string) error {
+	return p.record(fmt.Sprintf("mount %s %s ro=%v cache=%s", m.Export, m.Path, m.ReadOnly, cache))
+}
+func (p *fakePlatform) PrepareUser(u protocol.User) error {
+	return p.record(fmt.Sprintf("user %s %d", u.Name, u.UID))
+}
+func (p *fakePlatform) StartDocker(port int) error { return p.record(fmt.Sprintf("docker %d", port)) }
+
+func (p *fakePlatform) Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error) {
+	if err := p.record("start " + s.Argv[0]); err != nil {
+		return nil, err
+	}
+	code, _ := strconv.Atoi(s.Argv[len(s.Argv)-1])
+	proc := &fakeProcess{code: code, resized: p.resized, done: make(chan struct{})}
+	go func() {
+		fmt.Fprintf(tty, "hello %s", s.Argv[1])
+		close(proc.done)
+	}()
+	return proc, nil
+}
+
+type fakeProcess struct {
+	code    int
+	resized chan [2]uint16
+	done    chan struct{}
+}
+
+func (f *fakeProcess) Resize(rows, cols uint16) error {
+	if f.resized != nil {
+		f.resized <- [2]uint16{rows, cols}
+	}
+	return nil
+}
+func (f *fakeProcess) Signal(string) error { return nil }
+func (f *fakeProcess) Wait() (int, error) {
+	<-f.done
+	time.Sleep(50 * time.Millisecond) // let a resize arrive first
+	return f.code, nil
+}
+
+type testRig struct {
+	host *mux.Session
+	net  *memNet
+	plat *fakePlatform
+	done chan struct{}
+	code int
+	err  error
+}
+
+func startAgent(t *testing.T, plat *fakePlatform) *testRig {
+	t.Helper()
+	a, b := net.Pipe()
+	r := &testRig{host: mux.Server(a), net: newMemNet(), plat: plat, done: make(chan struct{})}
+	agent := &Agent{
+		Session:       mux.Client(b),
+		Platform:      plat,
+		Root:          t.TempDir(),
+		Listen:        r.net.Listen,
+		Dial:          r.net.Dial,
+		StreamTimeout: 2 * time.Second,
+	}
+	t.Cleanup(func() { r.host.Close(); agent.Session.Close() })
+	go func() {
+		r.code, r.err = agent.Run()
+		close(r.done)
+	}()
+	return r
+}
+
+func baseConfig() protocol.Config {
+	return protocol.Config{
+		Time: 1700000000, Hostname: "omac", Cache: "mmap",
+		Mounts:    []protocol.Mount{{Export: "ws", Path: "/Users/me/app"}},
+		ProxyPort: 3128, FacadePort: 7000, OpenPorts: []int{5432},
+		User: protocol.User{Name: "me", UID: 501, GID: 20, Home: "/Users/me"},
+	}
+}
+
+func TestSessionRunsHarnessAndReportsExit(t *testing.T) {
+	plat := &fakePlatform{resized: make(chan [2]uint16, 1)}
+	r := startAgent(t, plat)
+
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	cfg := baseConfig()
+	if err := c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := c.Receive(); err != nil || m.Type != protocol.TypeReady {
+		t.Fatalf("after config: %+v, %v", m, err)
+	}
+	tty, err := r.host.Open(protocol.ServiceTTY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := protocol.Start{Argv: []string{"harness", "world", "3"}, TTY: true}
+	if err := c.Send(protocol.Message{Type: protocol.TypeStart, Start: &start}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := c.Receive(); err != nil || m.Type != protocol.TypeStarted {
+		t.Fatalf("after start: %+v, %v", m, err)
+	}
+	if err := c.Send(protocol.Message{Type: protocol.TypeResize, Rows: 40, Cols: 120}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-plat.resized; got != [2]uint16{40, 120} {
+		t.Fatalf("resize = %v", got)
+	}
+	buf := make([]byte, len("hello world"))
+	if _, err := io.ReadFull(tty, buf); err != nil || string(buf) != "hello world" {
+		t.Fatalf("tty: %q, %v", buf, err)
+	}
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeExit || m.Code != 3 {
+		t.Fatalf("exit message: %+v, %v", m, err)
+	}
+	<-r.done
+	if r.err != nil || r.code != 3 {
+		t.Fatalf("Run = %d, %v", r.code, r.err)
+	}
+	want := []string{"clock 1700000000", "hostname omac", "mount ws /Users/me/app ro=false cache=mmap", "user me 501", "start harness"}
+	if fmt.Sprint(plat.calls) != fmt.Sprint(want) {
+		t.Fatalf("calls = %v, want %v", plat.calls, want)
+	}
+}
+
+// configure runs the agent through config and returns the control conn.
+func configure(t *testing.T, r *testRig, cfg protocol.Config) *protocol.Conn {
+	t.Helper()
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	if err := c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := c.Receive(); err != nil || m.Type != protocol.TypeReady {
+		t.Fatalf("after config: %+v, %v", m, err)
+	}
+	return c
+}
+
+// Guest connections to the proxy, facade and open ports reach the host as
+// streams named for the service, never for an address.
+func TestGuestListenersOpenNamedStreams(t *testing.T) {
+	r := startAgent(t, &fakePlatform{})
+	configure(t, r, baseConfig())
+
+	for addr, service := range map[string]string{
+		"0.0.0.0:3128":   protocol.ServiceProxy,
+		"127.0.0.1:7000": protocol.ServiceFacade,
+		"127.0.0.1:5432": protocol.OpenPortService(5432),
+	} {
+		c, err := r.net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("%s: %v", addr, err)
+		}
+		st, err := r.host.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Service() != service {
+			t.Fatalf("%s: stream for %q, want %q", addr, st.Service(), service)
+		}
+		go c.Write([]byte("ping"))
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(st, buf); err != nil || string(buf) != "ping" {
+			t.Fatalf("%s: %q, %v", addr, buf, err)
+		}
+		c.Close()
+		st.Close()
+	}
+}
+
+func TestHostForwardReachesGuestPort(t *testing.T) {
+	r := startAgent(t, &fakePlatform{})
+	configure(t, r, baseConfig())
+	ln, err := r.net.Listen("tcp", "127.0.0.1:4096")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		io.Copy(c, c)
+	}()
+	st, err := r.host.Open(protocol.ForwardService(4096))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go st.Write([]byte("pong"))
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(st, buf); err != nil || string(buf) != "pong" {
+		t.Fatalf("forward: %q, %v", buf, err)
+	}
+}
+
+func TestUnknownHostServiceIsRefused(t *testing.T) {
+	r := startAgent(t, &fakePlatform{})
+	st, err := r.host.Open("shell")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(st); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+}
+
+func TestSetupFailureIsReported(t *testing.T) {
+	r := startAgent(t, &fakePlatform{failOn: "mount ws /Users/me/app ro=false cache=mmap"})
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	cfg := baseConfig()
+	c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg})
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeError {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+	<-r.done
+	if r.err == nil {
+		t.Fatal("Run succeeded although the mount failed")
+	}
+}
