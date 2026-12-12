@@ -175,6 +175,14 @@ each in a fresh VM, and prints the crash summary after each crash:
 | `curl-to-disk` | the same, writing them to the VM's disk |
 | `npm-1socket` | `npm ci` with one connection at a time |
 | `npm-default` | `npm ci` as in `realwork.sh` (control) |
+| `fsync-files` | 8 processes write 500 small files each, flushing every file to disk and renaming it, like npm's cache; no network |
+| `npm-tmpfs` | `npm ci` with cache and `node_modules` in memory; no disk |
+| `npm-offline-disk` | after `npm-tmpfs`, the same install offline onto the VM's disk; no network |
+
+First round: `node-cpu`, `curl-parallel` and `curl-to-disk` survive;
+`npm-1socket` and `npm-default` crash, always at the same address in the
+service. `bisect.sh` now runs the last three by default; `VARIANTS=...`
+selects others.
 
 ```bash
 scripts/microvm-spike/bisect.sh

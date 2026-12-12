@@ -80,6 +80,40 @@ for (let i = 0; i < 4; i++) {
       timed curl-to-disk sh -c "$(declare -f urls); cd /root/dl && urls | xargs -P 16 -n 1 curl -sS -O"
       r downloaded "$(ls /root/dl | wc -l) files, $(du -sh /root/dl | cut -f1)"
       ;;
+    fsync-files)
+      # npm's cache writes each file, flushes it to disk (fsync) and
+      # renames it into place. 8 processes x 500 files on the VM's disk.
+      mkdir -p /root/fs
+      timed fsync-files bash -c '
+        for w in 1 2 3 4 5 6 7 8; do
+          node -e "
+            const fs = require(\"fs\");
+            const buf = Buffer.alloc(8192, 7);
+            for (let i = 0; i < 500; i++) {
+              const tmp = \"/root/fs/w$w-\" + i + \".tmp\";
+              const fd = fs.openSync(tmp, \"w\");
+              fs.writeSync(fd, buf);
+              fs.fsyncSync(fd);
+              fs.closeSync(fd);
+              fs.renameSync(tmp, \"/root/fs/w$w-\" + i);
+            }" &
+        done
+        wait'
+      r fsync-files-written "$(ls /root/fs | wc -l) files"
+      ;;
+    npm-tmpfs|npm-offline-disk)
+      # Network and npm without the VM's disk: everything on tmpfs.
+      cp -a /work/repo/internal/plugin /tmp/p && cd /tmp/p
+      timed npm-tmpfs npm ci --ignore-scripts --cache /tmp/npm-cache
+      if [[ "$VARIANT" == npm-offline-disk ]]; then
+        # Disk and npm without network: the same install offline onto the
+        # VM's disk, from a copy of the cache.
+        step npm-offline-disk
+        cp -a /tmp/npm-cache /root/npm-cache
+        cp -a /work/repo/internal/plugin /root/p && cd /root/p
+        timed npm-offline-disk npm ci --ignore-scripts --offline --cache /root/npm-cache
+      fi
+      ;;
     npm-1socket|npm-default)
       cp -a /work/repo/internal/plugin /root/p && cd /root/p
       extra=()

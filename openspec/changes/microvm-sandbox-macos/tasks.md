@@ -85,10 +85,13 @@ churn.sh`: the VM survives the host closing first in three ways (after
 reading, after writing, half-close). It also survives the guest
 closing while the host still writes, small messages back and forth, and
 connections kept idle for 5 s. Slow readers on either side
-(flow control) do not crash it either. Next: `bisect.sh`, which runs parts
-of npm's work on their own in fresh VMs (Node CPU load, parallel downloads
-with curl, with and without writing to disk, npm with one connection), and
-prints function names for the crashing frames with `atos`. virtio-rng fixed the slow first TLS connection (2.1 s instead
+(flow control) do not crash it either. `bisect.sh`: Node CPU load, 303
+parallel downloads with curl, and the same written to disk all survive;
+`npm ci` crashes even with one connection at a time, always at the same
+address in the service (`atos` finds no names: the binary is stripped).
+Next: separate npm's disk pattern (small files, each flushed with fsync
+and renamed) from its network pattern: `fsync-files`, `npm-tmpfs`,
+`npm-offline-disk`. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;

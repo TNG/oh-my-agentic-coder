@@ -7,7 +7,9 @@
 #   VARIANTS="node-cpu npm-default" scripts/microvm-spike/bisect.sh
 set -uo pipefail
 
-VARIANTS="${VARIANTS:-node-cpu curl-parallel curl-to-disk npm-1socket npm-default}"
+VARIANTS="${VARIANTS:-fsync-files npm-tmpfs npm-offline-disk}"
+# Earlier round, all known now: node-cpu curl-parallel curl-to-disk survive,
+# npm-1socket and npm-default crash.
 
 echo "================ paste everything below ================"
 echo "== previous crash"
