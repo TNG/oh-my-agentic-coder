@@ -148,6 +148,54 @@ func TestBuildChildArgvGrantsEnvWrappedHarnessDir(t *testing.T) {
 	}
 }
 
+// TestBuildChildArgvKeepsSymlinkArgv0Unresolved pins the argv stage2
+// execs: the PATH-entry path, never the symlink target. Exec'ing the
+// target runs multi-call binaries under the wrong name (NixOS's
+// /usr/bin/env is a link into one coreutils binary) and bypasses profile
+// denies; see absoluteInnerArgv and lookPathAbs. The bare-name and
+// env-wrapper forms are covered platform-neutrally in
+// resolve_binary_argv_test.go.
+func TestBuildChildArgvKeepsSymlinkArgv0Unresolved(t *testing.T) {
+	requireBwrap(t)
+
+	dir := t.TempDir()
+	writeExecutable(t, dir, "harness.real")
+	link := filepath.Join(dir, "harness")
+	if err := os.Symlink("harness.real", link); err != nil {
+		t.Fatal(err)
+	}
+
+	// ModeOpen + env-only enforcement keeps BuildChildArgv off the
+	// Landlock ABI gate so the test runs on any kernel with bwrap.
+	g := &Grants{
+		Workdir:     dir,
+		NetworkMode: sandboxprofile.ModeOpen,
+		Enforcement: sandboxprofile.EnforceEnvOnly,
+	}
+	argv, err := BuildChildArgv(g, []string{link, "arg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The inner argv follows the last "--": bwrap's own separator and
+	// the stage2 flags come before it, the fixed inner argv contains no
+	// "--" of its own.
+	sep := -1
+	for i := len(argv) - 1; i >= 0; i-- {
+		if argv[i] == "--" {
+			sep = i
+			break
+		}
+	}
+	if sep < 0 {
+		t.Fatalf("no inner-argv separator in %v", argv)
+	}
+	got := append([]string{}, argv[sep+1:]...)
+	want := []string{link, "arg"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("inner argv = %v, want %v (the symlink path, not its target)", got, want)
+	}
+}
+
 func TestUnwrapEnv(t *testing.T) {
 	tests := []struct {
 		name string
