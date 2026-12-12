@@ -169,9 +169,22 @@ else
   r ssh-via-proxy "FAIL $(tail -2 /tmp/out | tr '\n' ' ')"
 fi
 
-# --- Docker (task 1.7)
+# --- Docker (task 1.7). The VM has no network device, so Docker needs no
+# NAT: containers reach the proxy at the bridge address. iptables off.
 step docker
+r docker-cli "$(command -v docker || echo missing)"
 mkdir -p /etc/docker
+cat >/etc/docker/daemon.json <<JSON
+{
+  "iptables": false,
+  "ip6tables": false,
+  "proxies": {
+    "http-proxy": "$http_proxy",
+    "https-proxy": "$https_proxy",
+    "no-proxy": "localhost,127.0.0.1"
+  }
+}
+JSON
 start=$(date +%s%N)
 dockerd >/tmp/dockerd.log 2>&1 &
 for _ in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 0.5; done
@@ -179,13 +192,7 @@ if docker info >/dev/null 2>&1; then
   r dockerd-start "ok $(( ($(date +%s%N) - start) / 1000000 )) ms, storage $(docker info --format '{{.Driver}}')"
 else
   r dockerd-start "FAIL"
-  tail -8 /tmp/dockerd.log | sed 's/^/SPIKE dockerd-log: /'
-  # Retry without the bridge network to tell kernel netfilter gaps apart
-  # from other problems.
-  pkill dockerd; sleep 1
-  dockerd --iptables=false --bridge=none >/tmp/dockerd.log 2>&1 &
-  for _ in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 0.5; done
-  docker info >/dev/null 2>&1 && r dockerd-start-no-bridge "ok" || r dockerd-start-no-bridge "FAIL"
+  grep -iE 'error|fail|warn' /tmp/dockerd.log | tail -8 | sed 's/^/SPIKE dockerd-log: /'
 fi
 timed docker-pull docker pull -q alpine:3.20
 timed docker-run docker run --rm alpine:3.20 echo hello

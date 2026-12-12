@@ -122,6 +122,12 @@ architecture.
 - The kernel is built by omac, not taken from another project: 9P over vsock
   needs `CONFIG_NET_9P_FD`, which prebuilt VM kernels such as Kata's leave
   out (spike, tasks §1.3).
+- The kernel configuration is explicit and has no loadable modules: the
+  guest image ships none, so anything a stock configuration builds as a
+  module is missing (the spike lost iptables' `nat` table this way).
+- Docker in the guest runs with `"iptables": false`: without a network
+  device there is no NAT to set up, and containers reach the proxy at the
+  bridge address.
 - The VM gets a virtio-rng device; without one the guest kernel's random
   generator needs about 15 s, and every TLS connection waits for it
   (spike).
@@ -393,10 +399,11 @@ is a Linux-only setting and is a launch error here, naming the field.
 
 ## Risks / Trade-offs
 
-- **File access speed.** 9P is slower than native disk and than virtio-fs,
-  especially for many small files (`node_modules`). Mitigation: dependency and
-  build caches on the cache disk; measure in the spike and set a budget
-  (tasks §1). Accepted in exchange for parity with `builtin`.
+- **File access speed.** Measured in the spike: `npm ci` offline takes
+  16.5 s in the shared folder, 2.8 s on the VM's disk, 2.4 s on the Mac;
+  `rm -rf node_modules` 13.6 s, 0.14 s and 2.4 s; `git status` 0.8 to
+  1.7 s, against 55 ms on the Mac. Small-file work in the shared folder is
+  the main cost of this runtime. See Open Questions.
 - **New security-critical component.** The 9P server parses guest-controlled
   input. Mitigation: a maintained library, fuzzing, and the Seatbelt layer
   under it (D4).
@@ -414,6 +421,12 @@ is a Linux-only setting and is a launch error here, naming the field.
   Documented; harness polling options where needed.
 
 ## Open Questions
+
+0. Dependency and build folders (`node_modules`, `.venv`, `target`,
+   `build`): keep them on the VM's disk (fast, but invisible to the user's
+   editor on the Mac) or in the shared folder (visible, 6 to 100 times
+   slower)? And which 9P cache mode for the `.git` folder, which `git
+   status` reads in full each time?
 
 1. Guest base distribution: Debian slim (glibc, prebuilt toolchains work) or
    Alpine (smaller, musl breaks some prebuilt binaries). Proposal: Debian

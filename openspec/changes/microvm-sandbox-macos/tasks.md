@@ -96,7 +96,24 @@ proxy connection (161 within 2 s before the crash). With `PROXY_MUX=1`
 (all proxy connections as streams in one long-lived vsock connection) both
 npm runs finish: 298 downloads, `npm ci` 7.0 s in memory and 8.8 s onto
 the VM's disk, no crash. Design D5 now requires one multiplexed vsock
-connection per service; `realwork.sh` uses it by default. virtio-rng fixed the slow first TLS connection (2.1 s instead
+connection per service; `realwork.sh` uses it by default.
+
+  First full `realwork.sh` run (116 s, no crash), 845-file repository and
+  `npm ci` for `internal/plugin` (29,873 files):
+
+  | | shared folder (9P, `mmap`) | VM disk | Mac |
+  |---|---|---|---|
+  | `git status`, first / second | 1.7 s / 0.8 s | 41 ms / 1 ms | 55 ms / 16 ms |
+  | `npm ci` offline | 16.5 s | 2.8 s | 2.4 s |
+  | `rm -rf node_modules` | 13.6 s | 0.14 s | 2.4 s |
+  | `npm ci` online | | 7.8 s | |
+
+  `dockerd` did not start: Debian 13 ships the `docker` command in
+  `docker-cli`, which was missing, and creating iptables' `nat` table
+  failed because the kernel has those parts as modules that are never
+  loaded. The VM needs no NAT (no network device; containers reach the
+  proxy at the bridge address), so Docker runs with `"iptables": false`.
+  Next run: root disk v2 with `docker-cli` virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
@@ -104,9 +121,10 @@ of 14.9 s). Results up to the crash
   the first HTTPS request 14.9 s, because the kernel's random generator
   needed 15 s to start without an entropy device)* `dockerd` in the guest pulling through the proxy over vsock; a
   container reaching the proxy via the bridge gateway
-- [ ] 1.8 *(script ready: `realwork.sh`, with `nc -X connect` as the
-  ProxyCommand)* `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
-  vsock to `github.com:22`
+- [x] 1.8 `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
+  vsock to `github.com:22`. Result (`realwork.sh`, `nc -X connect` as
+  ProxyCommand): connection established, GitHub answers "Permission denied
+  (publickey)" as expected without a key
 - [ ] 1.9 For each harness (opencode, claude-code, codex, copilot, pi,
   codewhale): Linux install source and command, where it stores its login on
   Linux, and whether it starts with `HOME` set to a macOS-style path. This

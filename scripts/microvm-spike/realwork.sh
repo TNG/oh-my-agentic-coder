@@ -36,7 +36,9 @@ command -v vfkit >/dev/null || die "vfkit not found; install it with: brew insta
 
 KERNEL="${KERNEL:-$SPIKE_CACHE/Image-omac-$KERNEL_VERSION}"
 [[ -f "$KERNEL" ]] || SPIKE_CACHE="$SPIKE_CACHE" KERNEL_VERSION="$KERNEL_VERSION" scripts/microvm-spike/build-kernel.sh
-[[ -f "$SPIKE_CACHE/rootfs.img" ]] || SPIKE_CACHE="$SPIKE_CACHE" scripts/microvm-spike/build-rootfs.sh
+ROOTFS_VERSION=2
+ROOTFS="$SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img"
+[[ -f "$ROOTFS" ]] || SPIKE_CACHE="$SPIKE_CACHE" scripts/microvm-spike/build-rootfs.sh
 
 D="$(mktemp -d /tmp/omac-real.XXXXXX)"
 echo "realwork: working in $D"
@@ -66,8 +68,8 @@ RESULTS="$D/results.txt"
 : >"$RESULTS"
 
 # APFS clone: each run starts from the untouched root disk (design D3).
-s=$(now_ms); cp -c "$SPIKE_CACHE/rootfs.img" "$D/root.img"; e=$(now_ms)
-echo "== root disk clone: $((e - s)) ms ($(du -h "$SPIKE_CACHE/rootfs.img" | cut -f1) used of $(ls -lh "$SPIKE_CACHE/rootfs.img" | awk '{print $5}'))" >>"$RESULTS"
+s=$(now_ms); cp -c "$ROOTFS" "$D/root.img"; e=$(now_ms)
+echo "== root disk clone: $((e - s)) ms ($(du -h "$ROOTFS" | cut -f1) used of $(ls -lh "$ROOTFS" | awk '{print $5}'))" >>"$RESULTS"
 
 FS_FLAGS=()
 [[ "$RUNNER" == vzboot ]] && FS_FLAGS=(--receive-fds)
