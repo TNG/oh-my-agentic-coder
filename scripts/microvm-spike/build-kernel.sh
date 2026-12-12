@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds an uncompressed arm64 Linux kernel for the microVM spike in a
-# Docker container: arm64 defconfig without modules, plus everything the
-# spike needs built in (virtio console, vsock, 9P with the fd transport,
-# FUSE) and what Docker inside the guest will need later.
+# Docker container: arm64 defconfig, plus everything the spike needs built
+# in (virtio console, vsock, 9P with the fd transport, FUSE) and what
+# Docker inside the guest will need later. Only the Image target is built,
+# so drivers that defconfig makes modules are skipped. Disabling MODULES
+# instead would turn every one of them into built-in code.
 #
 #   scripts/microvm-spike/build-kernel.sh   # writes $SPIKE_CACHE/Image-omac-<version>
 set -euo pipefail
@@ -16,14 +18,14 @@ docker info >/dev/null 2>&1 || { echo "build-kernel: Docker is not running; star
 mkdir -p "$OUT"
 
 echo "build-kernel: building Linux $KERNEL_VERSION in Docker (takes a while the first time)"
-docker run --rm --platform linux/arm64 -v "$OUT:/out" -e KV="$KERNEL_VERSION" debian:trixie bash -euc '
+docker run --rm --platform linux/arm64 -v "$OUT:/out" -e KV="$KERNEL_VERSION" \
+  -e DEBIAN_FRONTEND=noninteractive debian:trixie bash -euc '
 apt-get update -qq
-apt-get install -y -qq build-essential bc bison flex libssl-dev libelf-dev curl xz-utils >/dev/null
+apt-get install -y -qq build-essential bc bison flex libssl-dev libelf-dev curl xz-utils python3 >/dev/null
 cd /tmp
 curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KV.tar.xz" | tar xJ
 cd "linux-$KV"
 make -s defconfig
-scripts/config --disable MODULES
 for o in \
   VIRTIO VIRTIO_PCI VIRTIO_MMIO VIRTIO_CONSOLE VIRTIO_BLK VIRTIO_BALLOON HW_RANDOM_VIRTIO \
   VSOCKETS VIRTIO_VSOCKETS VIRTIO_VSOCKETS_COMMON \
