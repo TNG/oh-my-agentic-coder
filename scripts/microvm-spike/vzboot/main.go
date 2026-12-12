@@ -27,12 +27,15 @@ import (
 
 	"github.com/Code-Hex/vz/v3"
 	"golang.org/x/sys/unix"
+
+	"github.com/TNG/oh-my-agentic-coder/scripts/microvm-spike/mux"
 )
 
 const (
-	fsPort    = 1024
-	echoPort  = 1025
-	proxyPort = 1030
+	fsPort       = 1024
+	echoPort     = 1025
+	proxyPort    = 1030
+	proxyMuxPort = 1032
 	// Ports where the host ends connections first (guest mode hostclose).
 	closeAfterReadPort  = 1026
 	closeAfterWritePort = 1027
@@ -162,16 +165,26 @@ func run(o options) error {
 		}
 		go acceptLoop(proxyLn, func(c *vz.VirtioSocketConnection) {
 			defer c.Close()
-			up, err := net.Dial("unix", o.proxySocket)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "vzboot: proxy:", err)
-				return
+			toProxy(c, o.proxySocket)
+		})
+		// The same proxy, with all streams in one vsock connection.
+		muxLn, err := dev.Listen(proxyMuxPort)
+		if err != nil {
+			return err
+		}
+		go acceptLoop(muxLn, func(c *vz.VirtioSocketConnection) {
+			session := mux.Server(c)
+			defer session.Close()
+			for {
+				st, err := session.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer st.Close()
+					toProxy(st, o.proxySocket)
+				}()
 			}
-			defer up.Close()
-			done := make(chan struct{}, 2)
-			go func() { io.Copy(up, c); done <- struct{}{} }()
-			go func() { io.Copy(c, up); done <- struct{}{} }()
-			<-done
 		})
 	}
 	echoLn, err := dev.Listen(echoPort)
@@ -254,6 +267,21 @@ func serveHostClose(dev *vz.VirtioSocketDevice) error {
 		go acceptLoop(ln, h)
 	}
 	return nil
+}
+
+// toProxy connects c to the host proxy and copies both ways until one
+// direction ends.
+func toProxy(c io.ReadWriter, proxySocket string) {
+	up, err := net.Dial("unix", proxySocket)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vzboot: proxy:", err)
+		return
+	}
+	defer up.Close()
+	done := make(chan struct{}, 2)
+	go func() { io.Copy(up, c); done <- struct{}{} }()
+	go func() { io.Copy(c, up); done <- struct{}{} }()
+	<-done
 }
 
 func acceptLoop(ln *vz.VirtioSocketListener, handle func(*vz.VirtioSocketConnection)) {

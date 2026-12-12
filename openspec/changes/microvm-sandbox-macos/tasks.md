@@ -89,9 +89,12 @@ connections kept idle for 5 s. Slow readers on either side
 parallel downloads with curl, and the same written to disk all survive;
 `npm ci` crashes even with one connection at a time, always at the same
 address in the service (`atos` finds no names: the binary is stripped).
-Next: separate npm's disk pattern (small files, each flushed with fsync
-and renamed) from its network pattern: `fsync-files`, `npm-tmpfs`,
-`npm-offline-disk`. virtio-rng fixed the slow first TLS connection (2.1 s instead
+npm's disk pattern (4000 small files, each flushed with fsync and
+renamed) survives; `npm ci` entirely in memory crashes, so the trigger is
+npm's network traffic, which reaches the host as one vsock connection per
+proxy connection (161 within 2 s before the crash). Next: `PROXY_MUX=1`
+carries all proxy connections as streams in one long-lived vsock
+connection, like 9P. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;

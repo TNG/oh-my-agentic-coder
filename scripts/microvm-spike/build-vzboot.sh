@@ -32,7 +32,9 @@ grep -q 'fileDescriptor = dup(' "$OUT/vz-patched/virtualization_11.m" \
   || { echo "build-vzboot: patch did not apply" >&2; exit 1; }
 
 cp -R "$SRC" "$OUT/vzboot-src"
-(cd "$OUT/vzboot-src" && go mod edit -replace "github.com/Code-Hex/vz/v3=$OUT/vz-patched")
+ROOT="$(cd "$SRC/../../.." && pwd)"
+(cd "$OUT/vzboot-src" && go mod edit -replace "github.com/Code-Hex/vz/v3=$OUT/vz-patched" \
+  -replace "github.com/TNG/oh-my-agentic-coder=$ROOT")
 
 (cd "$SRC" && go build -o "$OUT/vzboot-stock" .)
 (cd "$OUT/vzboot-src" && go build -o "$OUT/vzboot-patched" .)

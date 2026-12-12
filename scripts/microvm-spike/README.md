@@ -179,6 +179,17 @@ each in a fresh VM, and prints the crash summary after each crash:
 | `npm-tmpfs` | `npm ci` with cache and `node_modules` in memory; no disk |
 | `npm-offline-disk` | after `npm-tmpfs`, the same install offline onto the VM's disk; no network |
 
+Second round: `fsync-files` survives; `npm-tmpfs` (npm's network, no
+disk) crashes, so the disk is not involved.
+
+`PROXY_MUX=1` sends all proxy connections as streams in one long-lived
+vsock connection (`mux/`) instead of one vsock connection each, as the 9P
+connection does, which has never crashed:
+
+```bash
+PROXY_MUX=1 VARIANTS="npm-tmpfs npm-default" scripts/microvm-spike/bisect.sh
+```
+
 First round: `node-cpu`, `curl-parallel` and `curl-to-disk` survive;
 `npm-1socket` and `npm-default` crash, always at the same address in the
 service. `bisect.sh` now runs the last three by default; `VARIANTS=...`

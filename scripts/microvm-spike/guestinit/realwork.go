@@ -13,14 +13,17 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/TNG/oh-my-agentic-coder/scripts/microvm-spike/mux"
 )
 
 const (
-	proxyPort   = 1030 // guest -> host: the HTTP proxy
-	proxyListen = "0.0.0.0:3128"
-	newRoot     = "/newroot"
-	rootDisk    = "/dev/vda"
-	realworkRun = "/work/spike-realwork.sh"
+	proxyPort    = 1030 // guest -> host: the HTTP proxy, one vsock connection each
+	proxyMuxPort = 1032 // guest -> host: the HTTP proxy, all over one vsock connection
+	proxyListen  = "0.0.0.0:3128"
+	newRoot      = "/newroot"
+	rootDisk     = "/dev/vda"
+	realworkRun  = "/work/spike-realwork.sh"
 )
 
 // setClock sets the guest clock from omac.time (Unix seconds from the
@@ -55,11 +58,39 @@ func loopbackUp() error {
 }
 
 // serveProxyRelay makes the host's proxy reachable at proxyListen inside
-// the guest: every TCP connection is relayed to vsock port proxyPort.
+// the guest. Every TCP connection is relayed either to its own vsock
+// connection on proxyPort, or, with omac.proxymux=1, to a stream in one
+// long-lived vsock connection on proxyMuxPort.
 func serveProxyRelay() error {
 	ln, err := net.Listen("tcp", proxyListen)
 	if err != nil {
 		return err
+	}
+	if cmdlineValue("omac.proxymux", "") == "1" {
+		fd, err := vsockDial(proxyMuxPort)
+		if err != nil {
+			return fmt.Errorf("proxy mux: %w", err)
+		}
+		session := mux.Client(os.NewFile(uintptr(fd), "vsock-mux"))
+		report("proxy-relay", "one vsock connection for all proxy traffic")
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					st, err := session.Open()
+					if err != nil {
+						return
+					}
+					defer st.Close()
+					relay(c, st)
+				}()
+			}
+		}()
+		return nil
 	}
 	go func() {
 		for {
@@ -75,14 +106,19 @@ func serveProxyRelay() error {
 				}
 				v := os.NewFile(uintptr(fd), "vsock")
 				defer v.Close()
-				done := make(chan struct{}, 2)
-				go func() { io.Copy(v, c); done <- struct{}{} }()
-				go func() { io.Copy(c, v); done <- struct{}{} }()
-				<-done
+				relay(c, v)
 			}()
 		}
 	}()
 	return nil
+}
+
+// relay copies both ways until one direction ends.
+func relay(a, b io.ReadWriter) {
+	done := make(chan struct{}, 2)
+	go func() { io.Copy(a, b); done <- struct{}{} }()
+	go func() { io.Copy(b, a); done <- struct{}{} }()
+	<-done
 }
 
 // realwork mounts the Debian disk and the project, then runs the
