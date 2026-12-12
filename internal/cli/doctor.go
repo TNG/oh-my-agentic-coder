@@ -219,6 +219,15 @@ func runDoctor(args []string, env *Env) int {
 			if !doctorBuiltinSandbox(env) {
 				failures++
 			}
+			if slices.Contains(prof.Command, sandboxprofile.RuntimeMicroVM) {
+				lines, ok := sandboxrun.MicroVMDoctor()
+				for _, line := range lines {
+					fmt.Fprintln(env.Stdout, line)
+				}
+				if !ok {
+					failures++
+				}
+			}
 		} else if _, err := exec.LookPath(head); err != nil {
 			fmt.Fprintf(env.Stdout, "[warn] sandbox profile %q head %q not on $PATH\n", profName, head)
 		} else {
