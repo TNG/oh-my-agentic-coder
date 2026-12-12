@@ -64,6 +64,13 @@ PROXY_PID=$!
 for _ in $(seq 50); do [[ -S "$D/fs.sock" && -S "$D/proxy.sock" ]] && break; sleep 0.1; done
 [[ -S "$D/fs.sock" && -S "$D/proxy.sock" ]] || die "file server or proxy did not start"
 
+# vfkit holds two descriptors per guest connection to the proxy, and npm
+# opens many at once. With macOS's default limit of 256 open files, vfkit
+# runs out and Virtualization.framework stops the VM ("hypervisor
+# virtualization error").
+ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
+echo "== open-file limit for vfkit: $(ulimit -n)" >>"$RESULTS"
+
 echo "realwork: booting the guest (several minutes: npm and Docker downloads)"
 LOG="$D/console.log"
 s=$(now_ms)
@@ -76,6 +83,15 @@ vfkit --cpus 4 --memory 4096 \
   --device "virtio-vsock,port=1030,socketURL=$D/proxy.sock" \
   >"$D/vfkit.log" 2>&1 &
 VM_PID=$!
+# Record the most files vfkit has open at once.
+(
+  max=0
+  while kill -0 "$VM_PID" 2>/dev/null; do
+    n=$(lsof -p "$VM_PID" 2>/dev/null | wc -l | tr -d ' ')
+    if (( n > max )); then max=$n; echo "$max" >"$D/vfkit-max-files"; fi
+    sleep 1
+  done
+) &
 deadline=$((SECONDS + 1500))
 while kill -0 "$VM_PID" 2>/dev/null && (( SECONDS < deadline )); do sleep 1; done
 kill "$VM_PID" 2>/dev/null || true
@@ -84,7 +100,7 @@ VM_PID=""
 e=$(now_ms)
 
 {
-  echo "== guest (cache=$CACHE), wall time $(( (e - s) / 1000 )) s"
+  echo "== guest (cache=$CACHE), wall time $(( (e - s) / 1000 )) s, vfkit open files at most $(cat "$D/vfkit-max-files" 2>/dev/null || echo '?')"
   grep 'SPIKE ' "$LOG" || { echo "no SPIKE lines; console:"; tail -40 "$LOG"; }
   grep -iE 'error|panic' "$D/vfkit.log" | sed 's/^/vfkit: /' || true
   grep -v 'SPIKE ' "$LOG" | grep -iE 'panic|oops|crng init|Out of memory' | sed 's/^/kernel: /' || true

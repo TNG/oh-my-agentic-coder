@@ -61,7 +61,11 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
 - [ ] 1.7 *(first `realwork.sh` run, M5 Pro, `cache=mmap`: the VM was
   stopped by the hypervisor during `npm ci` ("hypervisor virtualization
   error"); likely SME, which Apple's hypervisor does not support in guests;
-  retry with `arm64.nosme` and a virtio-rng device. Results up to the crash
+  `arm64.nosme` did not help; the second run points to vfkit running out of
+open files (macOS's default limit is 256, `npm ci` opened 184 proxy
+connections, vfkit holds two descriptors each, and vfkit logged a failed
+dial right before the stop). Retry with a raised limit; virtio-rng fixed
+the slow first TLS connection (2.1 s instead of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
   copying the repository from the shared folder to the VM's disk 5.4 s;

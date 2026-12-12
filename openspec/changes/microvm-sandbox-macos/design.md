@@ -122,11 +122,9 @@ architecture.
 - The kernel is built by omac, not taken from another project: 9P over vsock
   needs `CONFIG_NET_9P_FD`, which prebuilt VM kernels such as Kata's leave
   out (spike, tasks §1.3).
-- The guest kernel is built without SME (`CONFIG_ARM64_SME=n`, or booted
-  with `arm64.nosme`): Apple's hypervisor does not support it in guests and
-  stops the VM when a guest program uses it (spike on an M5 Pro). The VM
-  gets a virtio-rng device; without one the kernel's random generator needs
-  about 15 s, and every TLS connection waits for it.
+- The VM gets a virtio-rng device; without one the guest kernel's random
+  generator needs about 15 s, and every TLS connection waits for it
+  (spike).
 - omac compiles in the image's SHA-256. On first use it downloads the image
   into `~/.cache/omac/microvm/images/<sha256>/`, verifies the hash, and
   refuses to boot on mismatch. Users without network access can place the
@@ -144,6 +142,13 @@ architecture.
   data root. Only one running VM may attach a given cache disk; a second
   session with the same scope gets an error naming the other session, or a
   fresh temporary disk if `microvm.cache_conflict: temporary`.
+- **Open files:** the process that runs the VM holds descriptors for every
+  open guest connection, and Virtualization.framework stops the whole VM
+  ("hypervisor virtualization error") when that process runs out. macOS
+  starts processes with a limit of 256, which `npm ci` alone exceeded in
+  the spike. The runner raises its limit at start and caps concurrent
+  connections per vsock service, refusing new ones instead of losing the
+  VM.
 - **Shutdown:** the guest agent reports the harness exit code over the
   control channel and powers off; the runner force-stops after 10 s. On
   SIGINT/SIGTERM the runner asks the guest to stop the harness, then stops the
