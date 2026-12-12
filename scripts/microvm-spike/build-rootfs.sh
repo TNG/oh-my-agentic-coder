@@ -15,17 +15,24 @@ command -v docker >/dev/null || { echo "build-rootfs: docker not found" >&2; exi
 docker info >/dev/null 2>&1 || { echo "build-rootfs: Docker is not running; start Docker Desktop first" >&2; exit 1; }
 mkdir -p "$OUT"
 
-echo "build-rootfs: building the Debian image"
-docker build --platform linux/arm64 --build-arg "OPENCODE_VERSION=$OPENCODE_VERSION" -t "$IMAGE_TAG" - <<'EOF'
+# OpenCode 2.x ships on npm as @opencode/cli, 1.x as opencode-ai.
+case "$OPENCODE_VERSION" in
+  1.*) OPENCODE_PACKAGE="opencode-ai@$OPENCODE_VERSION" ;;
+  latest) OPENCODE_PACKAGE="@opencode/cli@latest" ;;
+  *) OPENCODE_PACKAGE="@opencode/cli@$OPENCODE_VERSION" ;;
+esac
+
+echo "build-rootfs: building the Debian image with $OPENCODE_PACKAGE"
+docker build --platform linux/arm64 --build-arg "OPENCODE_PACKAGE=$OPENCODE_PACKAGE" -t "$IMAGE_TAG" - <<'EOF'
 FROM debian:trixie
-ARG OPENCODE_VERSION
+ARG OPENCODE_PACKAGE
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
       ca-certificates curl git nodejs npm docker.io docker-cli iptables \
       openssh-client netcat-openbsd iproute2 procps \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g --no-fund --no-audit "opencode-ai@${OPENCODE_VERSION}" \
+ && npm install -g --no-fund --no-audit "${OPENCODE_PACKAGE}" \
  && opencode --version
 EOF
 
