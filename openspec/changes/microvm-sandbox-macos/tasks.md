@@ -141,7 +141,7 @@ of 14.9 s). Results up to the crash
   codewhale): Linux install source and command, where it stores its login on
   Linux, and whether it starts with `HOME` set to a macOS-style path. This
   fills the recipes and guest-only paths (design D7)
-- [ ] 1.13 9P with `cache=loose`: `git status` on the shared folder
+- [x] 1.13 9P with `cache=loose`: `git status` on the shared folder
   drops to 1.0 s cold and 0.1 s warm (from 1.8 s and 0.8 s with `mmap`;
   52 ms on the Mac), copying the repository to 2.0 s (from 5.5 s). But
   `npm ci` in the shared folder fails at once, and a container mounting
@@ -162,14 +162,15 @@ of 14.9 s). Results up to the crash
   status` 0.09 s warm, `npm ci` in the shared folder 10.8 s (17.8 s with
   `mmap`, 2.3 s on the Mac), the container bind mount lists the folder.
   `panic=-1` made Apple's hypervisor restart the guest, so the runners
-  now watch the console for a kernel panic and stop the VM. Next: the
-  coherence check with `mmap`
+  now watch the console for a kernel panic and stop the VM. With `mmap`
+  the guest sees the changed file and the new file at once, no crash, and
+  every other check passes
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports
-- [ ] 1.10 Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
+- [x] 1.10 *(design: "Spike results")* Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
   return to the proposal
-- [ ] 1.11 File-access latency. First full measurement (M-series Mac,
+- [x] 1.11 *(remaining: a cache middle ground, design Open Question 2)* File-access latency. First full measurement (M-series Mac,
   macOS 26.5.2), per file with one worker:
 
   | | Mac disk | virtio-fs (reference) | 9P `loose` | 9P `mmap` |

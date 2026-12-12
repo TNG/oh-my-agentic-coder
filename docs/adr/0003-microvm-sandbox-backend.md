@@ -31,6 +31,17 @@ Option C, as a narrow exception to ADR 0002:
 - Host files reach the guest only through omac's own file server, which runs under the same Seatbelt profile the `builtin` runtime would apply. The runtime must never be weaker than `builtin` for host files.
 - macOS first. Linux hosts may follow with another hypervisor in a later decision.
 
+## Evidence
+
+A spike (`scripts/microvm-spike/`, results in the design's "Spike results")
+ran git, npm, Docker and SSH in such a VM on an Apple M5 Pro: protected
+files stayed hidden in the guest, the guest had no route out except the
+proxy, and the work completed. It also found what the runtime costs and
+needs: small-file work in the shared folder is 6 to 20 times slower than
+on the Mac, every host service must use one multiplexed vsock connection
+(Apple's Virtualization service crashed otherwise), and omac has to build
+its own guest kernel.
+
 ## Consequences
 
 - omac's core gains VM lifecycle code, a guest image to build and publish, a guest helper (a Linux build of omac) and a 9P file server. That is more code to maintain, which ADR 0002 wanted to avoid; the exception is limited to this runtime.

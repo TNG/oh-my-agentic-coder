@@ -393,6 +393,34 @@ is a Linux-only setting and is a launch error here, naming the field.
   `microvm.vsock_refused`, file-server denials (path, operation), and
   `allow_tcp_connect` tunnels (host, port).
 
+## Spike results
+
+Measured with `scripts/microvm-spike/` on an Apple M5 Pro, macOS 26.5.2,
+guest Linux 6.12.121, details in `tasks.md` §1. In short: the design
+works end to end, with three changes it forced (one multiplexed vsock
+connection per service, our own guest kernel, no `loose` caching for
+folders the user edits) and one cost it makes visible (small-file work in
+the shared folder).
+
+| Question | Result |
+|---|---|
+| Boot | init runs 0.05 to 0.13 s after kernel start; root disk APFS clone 7 ms |
+| Isolation | only `lo` in the guest; direct connections fail, also from containers; the proxy sees only the hosts the work needs |
+| Host files | `.env` and other protected names denied in the guest (EACCES), also when Seatbelt alone enforces it; symlinks to host paths not followed; files the guest writes belong to the host user |
+| Host edits | with `mmap` the guest sees changed and new files at once; with `loose` it keeps stale data, and a file shortened on the host crashes the guest kernel |
+| git | `git status` 0.8 s warm in the shared folder (`mmap`), 1 ms on the VM's disk, 50 ms on the Mac |
+| npm | `npm ci` offline 16 to 18 s in the shared folder, 2.6 s on the VM's disk, 2.1 s on the Mac; online 7.5 s through the proxy |
+| Docker | `dockerd` 1.5 s, `docker pull` through the proxy 3 s, `docker run` 0.5 s, bind mounts of the shared folder work |
+| SSH | through the proxy to `github.com:22` |
+| Stability | Apple's Virtualization service crashes with one vsock connection per proxy connection under `npm ci`; one multiplexed connection is stable (D5) |
+| Runner | vfkit works but leaks vsock connections under churn; an in-process runner cuts the vsock round trip from 55 to 40 µs and needs cgo and code signing (D1) |
+
+Bugs found outside omac, with reports drafted: Apple's Virtualization
+service crash (`scripts/microvm-spike/apple-feedback.md`); an xattr fid
+sharing bug in `github.com/hugelgupf/p9` (`scripts/microvm-spike/p9-issue.md`,
+worked around in the file server); a netfs read-retry stack overflow in
+Linux 6.12 with 9P `cache=loose` (not reported yet).
+
 ## Security comparison with `builtin`
 
 | Aspect | `builtin` (Seatbelt) | `microvm` |
