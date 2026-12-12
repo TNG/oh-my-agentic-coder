@@ -42,7 +42,7 @@ The launcher config selects which sandbox runtime to use (global config only) an
 
 ```yaml
 sandbox:
-  default_profile: builtin          # which sandbox runtime: builtin (default), nono (deprecated), nono-netprofile (deprecated), no-sandbox-debug (debugging)
+  default_profile: builtin          # which sandbox runtime: builtin (default), microvm (experimental, macOS), nono (deprecated), nono-netprofile (deprecated), no-sandbox-debug (debugging)
   profiles: { }                     # custom runtime definitions (deprecated); leave empty unless you need a non-standard sandbox command
 facade:
   idle_timeout_secs: 300            # close idle connections after N seconds (HTTP keep-alive, and WebSocket connections with no traffic); does not end the session
@@ -56,6 +56,8 @@ audit:
 cache:
   scope: workdir                    # tool cache sharing: workdir (default), config, or global; see Cache
 ```
+
+**`default_profile: microvm`** runs the agent in a Linux virtual machine instead of under the macOS sandbox. It is experimental and needs a one-time setup; see [microVM sandbox](./advanced/microvm.md).
 
 **`cache.scope`** controls how widely omac's isolated tool cache is shared between projects. It can be overridden per session with `--cache-scope`. See [Cache](./advanced/cache.md) for details.
 

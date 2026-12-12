@@ -36,7 +36,7 @@ flowchart LR
   AG --filtered egress--> Internet
 ```
 
-The default sandbox uses security features built into the OS: Seatbelt on macOS and bubblewrap + Landlock on Linux. Alternatively, the nono sandbox can be used; see [advanced/nono.md](advanced/nono.md).
+The default sandbox uses security features built into the OS: Seatbelt on macOS and bubblewrap + Landlock on Linux. Alternatively, the nono sandbox can be used; see [advanced/nono.md](advanced/nono.md). On macOS, an experimental runtime runs the agent in a Linux virtual machine; see [advanced/microvm.md](advanced/microvm.md).
 
 ## Supported harnesses and OS
 

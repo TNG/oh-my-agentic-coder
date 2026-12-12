@@ -1,0 +1,57 @@
+---
+title: microVM sandbox (experimental)
+description: Running the agent in a Linux virtual machine on macOS.
+---
+
+:::warning[Experimental]
+The microVM runtime is a preview on macOS with Apple silicon. Its design is still under review ([ADR 0003](../adr/0003-microvm-sandbox-backend.md)), and it may change or go away.
+:::
+
+With the `microvm` runtime, omac starts a small Linux virtual machine (VM) for each session and runs the agent inside it. The agent can use `sudo`, install packages and run Docker in the VM, because nothing in the VM belongs to your Mac. Access to your Mac stays under omac's control, just as with the default runtime:
+
+- **Files:** the VM sees only the folders your sandbox profile grants, plus the project folder, at the same paths as on your Mac. omac's own file server provides them. It runs under the same Seatbelt rules as the default runtime and applies `filesystem.deny` and the `.env` protection on top.
+- **Network:** the VM has no network card. All traffic goes through omac's proxy, so the usual allow/deny rules and approval dialogs apply.
+- **Ports and skills:** the VM reaches omac's facade (skills) and the ports listed with `open_ports`. Ports in `listen_ports` are forwarded from your Mac into the VM.
+
+Example: the agent runs `sudo apt install postgresql` and `docker run redis`. Both happen inside the VM and disappear when the session ends. Changes to your project folder are written straight to your Mac.
+
+## Setup
+
+1. Install vfkit, the program that runs the VM: `brew install vfkit`.
+2. Start Docker Desktop. It is needed only to build the VM image, not to run it.
+3. From a checkout of this repository, build the VM image (about 15 minutes the first time):
+
+   ```sh
+   scripts/guest-image/build.sh
+   ```
+
+   The image goes to `~/.local/share/omac/microvm`. Set `OMAC_MICROVM_IMAGE` to use another folder. It contains a Linux kernel, a Debian disk with Docker, git, Node.js and the OpenCode version installed on your Mac, and a copy of omac built for Linux. After updating omac, rebuild that copy with `scripts/guest-image/build.sh --initramfs-only` (seconds).
+4. Select the runtime in `~/.config/omac/config.yaml`:
+
+   ```yaml
+   sandbox:
+     default_profile: microvm
+   ```
+
+5. Run `omac doctor`. It checks the image and vfkit.
+
+To try it on one command without changing the config: `omac sandbox run --runtime microvm --profile default -- uname -a`.
+
+`scripts/guest-image/e2e.sh` runs a set of end-to-end checks (files, network, user, Docker) against the VM.
+
+## Settings
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `OMAC_MICROVM_IMAGE` | `~/.local/share/omac/microvm` | Folder of the VM image |
+| `OMAC_MICROVM_CPUS` | `4` | Processor cores of the VM |
+| `OMAC_MICROVM_MEMORY_MIB` | `6144` | Memory of the VM in MiB |
+| `OMAC_VFKIT` | `vfkit` from `PATH` | Path to the vfkit program |
+
+## Limitations
+
+- The runtime refuses to start with these profile settings, and names each one: `--learn`, `network.enforcement: env-only`, `filesystem.write` (write-only folders) and `network.allow_tcp_connect`.
+- A grant of a single file, rather than a folder, is not shared with the VM. omac prints a notice for each one.
+- The agent runs on Linux. Tools from your Mac (Homebrew, the macOS keychain) are not available inside the VM, only what the image contains or the agent installs.
+- Docker in the VM has no network address translation, so containers reach the internet only through the proxy, which Docker is configured to use.
+- Each session starts from a fresh copy of the image disk; nothing the agent installs survives the session.

@@ -325,6 +325,18 @@ When you answer the network prompt, "session" decisions are held in memory only,
 - Session decision: restart `omac start` — session decisions never persist and cannot be edited from a file, so a restart clears them.
 - Permanent decision: remove the entry from `~/.config/omac/sandbox-profiles/default.pages.json`.
 
+### microvm: guest image incomplete
+
+The [microVM runtime](./advanced/microvm.md) needs its VM image. Build it with `scripts/guest-image/build.sh` from a checkout of this repository, or point `OMAC_MICROVM_IMAGE` at the folder holding it. If `omac doctor` says the initramfs is older than omac, run `scripts/guest-image/build.sh --initramfs-only`: the VM must run the same omac as your Mac.
+
+### microvm: the guest kernel panicked, or the VM stopped
+
+omac stops the session and prints the last lines of the VM's console and of vfkit's log. Include them when you report the problem. A panic while files in the project change is a known Linux bug with some caching modes; omac uses a mode that avoids it, so please report it.
+
+### microvm: the runtime cannot run this profile
+
+The microVM runtime does not support every sandbox profile setting yet. The message names each one; remove them from the profile, or use the default runtime for that project.
+
 ## Reporting a bug
 
 If `omac doctor` and the fixes above don't resolve your problem, please report it
