@@ -160,3 +160,25 @@ vsock connections, 16 at a time. Both `vzboot` builds finish.
 npm work into a network-only and a 9P-only step, and after a stop prints
 what Apple's Virtualization service logged. It uses the patched `vzboot`
 by default; `RUNNER=vfkit` selects vfkit.
+
+### Cutting down the real case
+
+None of the synthetic vsock tests (`churn.sh` with `MODE=churn`, `load`,
+`disk`, `mix`, `hostclose`) brings the crash back; only `npm ci` in
+`realwork.sh` does. `bisect.sh` runs parts of npm's work one at a time,
+each in a fresh VM, and prints the crash summary after each crash:
+
+| Variant | The guest does |
+|---|---|
+| `node-cpu` | Node only: 4 threads hashing, compressing and parsing for 15 s, no network |
+| `curl-parallel` | downloads the ~300 package files from the lock file, 16 at a time, discarding them |
+| `curl-to-disk` | the same, writing them to the VM's disk |
+| `npm-1socket` | `npm ci` with one connection at a time |
+| `npm-default` | `npm ci` as in `realwork.sh` (control) |
+
+```bash
+scripts/microvm-spike/bisect.sh
+```
+
+It first prints the function names for the previous crash
+(`crash-summary.py 0`).

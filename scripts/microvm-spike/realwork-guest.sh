@@ -41,6 +41,57 @@ else
 fi
 timed https-via-proxy curl -sS -m 20 -o /dev/null https://example.com
 
+# VARIANT (written by bisect.sh) runs one part of npm's work on its own,
+# to find which part makes Apple's Virtualization service crash.
+VARIANT=$(cat /work/spike-variant 2>/dev/null || true)
+if [[ -n "$VARIANT" ]]; then
+  export LOCK=/work/repo/internal/plugin/package-lock.json
+  urls() { grep -o '"resolved": "[^"]*"' "$LOCK" | cut -d'"' -f4; }
+  step "variant $VARIANT"
+  case "$VARIANT" in
+    node-cpu)
+      timed node-cpu node -e '
+const { Worker } = require("worker_threads");
+const code = `
+const crypto = require("crypto"), zlib = require("zlib");
+const end = Date.now() + 15000; let n = 0;
+while (Date.now() < end) {
+  const b = crypto.randomBytes(1 << 16);
+  zlib.gzipSync(b);
+  crypto.createHash("sha256").update(b).digest();
+  JSON.parse(JSON.stringify({ a: [...b.slice(0, 256)] }));
+  n++;
+}
+require("worker_threads").parentPort.postMessage(n);`;
+let total = 0, done = 0;
+for (let i = 0; i < 4; i++) {
+  new Worker(code, { eval: true }).on("message", (m) => {
+    total += m;
+    if (++done === 4) console.log(total + " rounds");
+  });
+}'
+      ;;
+    curl-parallel)
+      r urls "$(urls | wc -l) package files"
+      timed curl-parallel sh -c "$(declare -f urls); urls | xargs -P 16 -n 1 curl -sS -o /dev/null"
+      ;;
+    curl-to-disk)
+      mkdir -p /root/dl
+      timed curl-to-disk sh -c "$(declare -f urls); cd /root/dl && urls | xargs -P 16 -n 1 curl -sS -O"
+      r downloaded "$(ls /root/dl | wc -l) files, $(du -sh /root/dl | cut -f1)"
+      ;;
+    npm-1socket|npm-default)
+      cp -a /work/repo/internal/plugin /root/p && cd /root/p
+      extra=()
+      [[ "$VARIANT" == npm-1socket ]] && extra=(--maxsockets=1)
+      timed "$VARIANT" npm ci --ignore-scripts "${extra[@]}"
+      ;;
+    *) r variant "FAIL unknown variant $VARIANT" ;;
+  esac
+  r realwork-done "ok"
+  exit 0
+fi
+
 git config --global --add safe.directory '*'
 
 # --- git on the shared project and on the VM disk

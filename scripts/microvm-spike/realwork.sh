@@ -53,6 +53,9 @@ W="$D/work"
 mkdir -p "$W"
 git clone --quiet --no-hardlinks "$PWD" "$W/repo"
 cp scripts/microvm-spike/realwork-guest.sh "$W/spike-realwork.sh"
+# VARIANT runs one part of npm's work instead of the full script (bisect.sh).
+VARIANT="${VARIANT:-}"
+[[ -n "$VARIANT" ]] && printf '%s' "$VARIANT" >"$W/spike-variant"
 
 RESULTS="$D/results.txt"
 : >"$RESULTS"
@@ -133,7 +136,7 @@ e=$(now_ms)
 } >>"$RESULTS"
 
 # --- The same work on the Mac, in a separate copy of the project.
-{
+[[ -n "$VARIANT" ]] || {
   echo "== host (same work, no VM)"
   H="$D/hostrepo"
   git clone --quiet --no-hardlinks "$PWD" "$H"
