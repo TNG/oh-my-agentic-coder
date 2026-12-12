@@ -10,69 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/microvm/memnet"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/mux"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/protocol"
 )
-
-// memNet is an in-memory network: Listen registers an address, Dial
-// connects to it with a pipe.
-type memNet struct {
-	mu        sync.Mutex
-	listeners map[string]*memListener
-}
-
-func newMemNet() *memNet { return &memNet{listeners: map[string]*memListener{}} }
-
-type memListener struct {
-	addr  string
-	conns chan net.Conn
-	done  chan struct{}
-	once  sync.Once
-}
-
-func (l *memListener) Accept() (net.Conn, error) {
-	select {
-	case c := <-l.conns:
-		return c, nil
-	case <-l.done:
-		return nil, net.ErrClosed
-	}
-}
-func (l *memListener) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
-func (l *memListener) Addr() net.Addr { return memAddr(l.addr) }
-
-type memAddr string
-
-func (a memAddr) Network() string { return "mem" }
-func (a memAddr) String() string  { return string(a) }
-
-func (n *memNet) Listen(network, addr string) (net.Listener, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	key := network + " " + addr
-	if _, taken := n.listeners[key]; taken {
-		return nil, fmt.Errorf("%s in use", key)
-	}
-	l := &memListener{addr: addr, conns: make(chan net.Conn), done: make(chan struct{})}
-	n.listeners[key] = l
-	return l, nil
-}
-
-func (n *memNet) Dial(network, addr string) (net.Conn, error) {
-	n.mu.Lock()
-	l := n.listeners[network+" "+addr]
-	n.mu.Unlock()
-	if l == nil {
-		return nil, errors.New("connection refused")
-	}
-	a, b := net.Pipe()
-	select {
-	case l.conns <- b:
-		return a, nil
-	case <-l.done:
-		return nil, errors.New("connection refused")
-	}
-}
 
 // fakePlatform records calls; its harness writes "hello <argv1>" to the
 // terminal and exits with the code given as the last argument.
@@ -139,7 +80,7 @@ func (f *fakeProcess) Wait() (int, error) {
 
 type testRig struct {
 	host *mux.Session
-	net  *memNet
+	net  *memnet.Net
 	plat *fakePlatform
 	done chan struct{}
 	code int
@@ -149,7 +90,7 @@ type testRig struct {
 func startAgent(t *testing.T, plat *fakePlatform) *testRig {
 	t.Helper()
 	a, b := net.Pipe()
-	r := &testRig{host: mux.Server(a), net: newMemNet(), plat: plat, done: make(chan struct{})}
+	r := &testRig{host: mux.Server(a), net: memnet.New(), plat: plat, done: make(chan struct{})}
 	agent := &Agent{
 		Session:       mux.Client(b),
 		Platform:      plat,
