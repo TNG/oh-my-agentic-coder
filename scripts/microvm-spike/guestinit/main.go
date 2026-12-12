@@ -15,10 +15,13 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/TNG/oh-my-agentic-coder/scripts/microvm-spike/internal/bench"
 )
 
 const (
 	fsPort      = 1024 // guest -> host: omac file server
+	echoPort    = 1025 // guest -> host: echo server for round-trip timing
 	pingPort    = 2000 // host -> guest: reachability of a guest listener
 	unknownPort = 9999 // guest -> host: nothing configured
 )
@@ -56,7 +59,16 @@ func main() {
 		fileChecks("/mnt/ws")
 		perf("9p", "/mnt/ws/perf")
 	}
+	if tag := cmdlineValue("omac.virtiofs", ""); tag != "" {
+		_ = os.MkdirAll("/mnt/vfs", 0o755)
+		if err := unix.Mount(tag, "/mnt/vfs", "virtiofs", 0, ""); err != nil {
+			report("virtiofs-mount", "FAIL %v", err)
+		} else {
+			perf("virtiofs", "/mnt/vfs/perf")
+		}
+	}
 	perf("tmpfs", "/tmp/perf")
+	report("vsock-echo", "%s", echoRoundTrip())
 	report("vsock-unknown-port", "%s", dialUnknown())
 
 	select {
@@ -196,48 +208,44 @@ func fileChecks(root string) {
 	}
 }
 
-// perf times small-file and large-file work in dir.
+// perf runs the shared benchmark in dir, once sequentially and once
+// with 8 workers.
 func perf(label, dir string) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		report("perf-"+label, "FAIL %v", err)
-		return
-	}
-	const files = 1000
-	small := make([]byte, 1024)
-	start := time.Now()
-	for i := 0; i < files; i++ {
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%04d", i)), small, 0o644); err != nil {
-			report("perf-"+label, "FAIL write %v", err)
+	for _, workers := range []int{1, 8} {
+		line, err := bench.Run(dir, workers)
+		if err != nil {
+			report("perf-"+label, "FAIL %v", err)
 			return
 		}
+		report("perf-"+label, "%s", line)
 	}
-	created := time.Since(start)
-	start = time.Now()
-	for i := 0; i < files; i++ {
-		var st unix.Stat_t
-		_ = unix.Stat(filepath.Join(dir, fmt.Sprintf("f%04d", i)), &st)
-	}
-	statted := time.Since(start)
-	start = time.Now()
-	for i := 0; i < files; i++ {
-		_, _ = os.ReadFile(filepath.Join(dir, fmt.Sprintf("f%04d", i)))
-	}
-	read := time.Since(start)
+}
 
-	big := make([]byte, 64<<20)
-	start = time.Now()
-	bigErr := os.WriteFile(filepath.Join(dir, "big"), big, 0o644)
-	wrote := time.Since(start)
-	start = time.Now()
-	_, _ = os.ReadFile(filepath.Join(dir, "big"))
-	readBig := time.Since(start)
-	if bigErr != nil {
-		report("perf-"+label, "FAIL big write %v", bigErr)
+// echoRoundTrip measures the vsock transport alone: 1000 round trips of
+// 64 bytes to an echo server on the host.
+func echoRoundTrip() string {
+	fd, err := vsockDial(echoPort)
+	if err != nil {
+		return "FAIL " + errnoName(err)
 	}
-	report("perf-"+label, "create %d small: %v, stat: %v, read: %v; 64 MiB write: %v, read: %v",
-		files, created.Round(time.Millisecond), statted.Round(time.Millisecond), read.Round(time.Millisecond),
-		wrote.Round(time.Millisecond), readBig.Round(time.Millisecond))
-	_ = os.RemoveAll(dir)
+	defer unix.Close(fd)
+	const rounds = 1000
+	msg := make([]byte, 64)
+	buf := make([]byte, 64)
+	start := time.Now()
+	for i := 0; i < rounds; i++ {
+		if _, err := unix.Write(fd, msg); err != nil {
+			return "FAIL write " + errnoName(err)
+		}
+		for got := 0; got < len(buf); {
+			n, err := unix.Read(fd, buf[got:])
+			if err != nil || n <= 0 {
+				return fmt.Sprintf("FAIL read %v", err)
+			}
+			got += n
+		}
+	}
+	return fmt.Sprintf("%d round trips of 64 bytes: %v per round trip", rounds, time.Since(start)/rounds)
 }
 
 func dialUnknown() string {

@@ -68,7 +68,10 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   fills the recipes and guest-only paths (design D7)
 - [ ] 1.10 Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
   return to the proposal
-- [ ] 1.11 File-access latency: compare the 1.3 numbers with host-native
+- [ ] 1.11 *(script ready: `run.sh` now measures each layer; the file
+  server alone, in memory without VM or Seatbelt, takes 0.08 ms per create,
+  0.025 ms per stat and 0.06 ms per read, about a tenth of the in-guest
+  time)* File-access latency: compare the 1.3 numbers with host-native
   access and with a virtio-fs share of the same folder (benchmark only, not
   for the product), then try more connections per export and larger
   attribute caching for read-only exports

@@ -25,6 +25,7 @@ fi
 D="$(mktemp -d /tmp/omac-spike.XXXXXX)"
 echo "spike: working in $D"
 cleanup() {
+  [[ -n "${ECHO_PID:-}" ]] && kill "$ECHO_PID" 2>/dev/null || true
   [[ -n "${FS_PID:-}" ]] && kill "$FS_PID" 2>/dev/null || true
   [[ -n "${VM_PID:-}" ]] && kill "$VM_PID" 2>/dev/null || true
 }
@@ -42,6 +43,7 @@ echo "spike: kernel $KERNEL"
 # --- Build host and guest programs.
 export GOFLAGS=-buildvcs=false
 go build -o "$D/omac" ./cmd/omac
+go build -o "$D/hostbench" ./scripts/microvm-spike/hostbench
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$D/guestinit" ./scripts/microvm-spike/guestinit
 go run ./scripts/microvm-spike/mkinitramfs -init "$D/guestinit" -o "$D/initramfs.cpio"
 
@@ -55,6 +57,29 @@ ln -s "$HOME/.ssh" "$W/keys"
 
 RESULTS="$D/results.txt"
 : >"$RESULTS"
+
+# --- Baselines without a VM (task 1.11): the host disk, and omac's file
+# server reached by a 9P client on the host.
+{
+  echo "== baselines without a VM"
+  "$D/hostbench" fs "$D/hostnative" 2>&1
+  "$D/omac" --workdir "$W" sandbox fs-listen --socket "$D/fs9p.sock" --export "ws=$W:rw" \
+    2>"$D/fs-listen-host9p.log" &
+  FS_PID=$!
+  for _ in $(seq 50); do [[ -S "$D/fs9p.sock" ]] && break; sleep 0.1; done
+  "$D/hostbench" 9p "$D/fs9p.sock" ws 2>&1 || cat "$D/fs-listen-host9p.log"
+  kill "$FS_PID" 2>/dev/null || true
+  wait "$FS_PID" 2>/dev/null || true
+  FS_PID=""
+} >>"$RESULTS"
+
+# Echo server for the guest's vsock round-trip measurement (port 1025).
+"$D/hostbench" echo "$D/echo.sock" 2>/dev/null &
+ECHO_PID=$!
+
+# Extra vfkit arguments and kernel command line for one boot_vm call.
+VM_EXTRA=()
+CMDLINE_EXTRA=""
 
 # boot_vm <label> <cache-mode> [wrapper...]
 boot_vm() {
@@ -70,10 +95,12 @@ boot_vm() {
 
   local start; start=$(date +%s)
   ${@+"$@"} vfkit --cpus 2 --memory 2048 \
-    --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 omac.cache=$cache\"" \
+    --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 omac.cache=$cache$CMDLINE_EXTRA\"" \
     --device "virtio-serial,logFilePath=$log" \
     --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
+    --device "virtio-vsock,port=1025,socketURL=$D/echo.sock" \
     --device "virtio-vsock,port=2000,socketURL=$D/ping.sock,connect" \
+    ${VM_EXTRA[@]+"${VM_EXTRA[@]}"} \
     >"$D/vfkit-$label.log" 2>&1 &
   VM_PID=$!
 
@@ -120,6 +147,14 @@ cat >"$SB" <<EOF
 (deny file-write* (subpath "$HOME"))
 EOF
 boot_vm "vfkit-under-seatbelt" mmap sandbox-exec -f "$SB"
+
+# Task 1.11: Apple's virtio-fs share of the same folder, as a speed
+# reference only. It cannot hide .env, so the product does not use it.
+VM_EXTRA=(--device "virtio-fs,sharedDir=$W,mountTag=bench")
+CMDLINE_EXTRA=" omac.virtiofs=bench"
+boot_vm "virtiofs-reference" loose
+VM_EXTRA=()
+CMDLINE_EXTRA=""
 
 # Task 1.6: APFS clone of a 2 GiB disk image.
 {

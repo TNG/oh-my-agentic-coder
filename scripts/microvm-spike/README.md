@@ -45,7 +45,24 @@ The script:
    performance against tmpfs, dials a vsock port the host did not configure,
    and answers the host's ping. Then it powers off.
 7. Repeats with `cache=loose`, then once with vfkit itself under a Seatbelt
-   profile (no network, no reads under `$HOME`), then times an APFS clone.
+   profile (no network, no reads under `$HOME`), then once with an extra
+   virtio-fs share of the project as a speed reference, then times an APFS
+   clone.
+
+To find out where file access spends its time (task 1.11), the same
+workload (`internal/bench/`) runs in several places:
+
+| Line | Measures |
+|---|---|
+| `host-native` | the Mac's disk, no VM |
+| `host-9p (no VM)` | omac's file server under Seatbelt, reached by a 9P client on the Mac |
+| `SPIKE vsock-echo` | one guest-to-host round trip over vsock, no file server |
+| `SPIKE perf-9p` | the full path: guest kernel, vsock, file server |
+| `SPIKE perf-virtiofs` | Apple's own file sharing (reference only: it cannot hide `.env`) |
+| `SPIKE perf-tmpfs` | the guest's memory |
+
+Each runs once with one worker and once with eight, to show whether
+parallel work scales over one 9P connection.
 
 It ends with a block between `paste everything below` and `end`. Paste
 that block back into the conversation.
