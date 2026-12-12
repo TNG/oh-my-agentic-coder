@@ -208,6 +208,28 @@ sidecar:
         description: "Sends a message"
 ```
 
+A `description` can name a query parameter with a `{name}` token, e.g.
+`"Creates page {title} in space {space}"`. `name` may use letters, digits
+and `_`. omac fills each token in with that parameter's decoded value from
+the actual request before showing the dialog, so it reads as a sentence
+about this specific call instead of a generic template.
+
+A `{name}` is left as the literal token — never substituted, never
+masked — whenever omac cannot be sure which value the sidecar will
+actually use: the parameter is absent, present only as a bare key with no
+`=`, repeats (including once bare and once with a value), or a different
+key uses it under array notation (`name[]`, `name[0]`, the convention
+several sidecar frameworks fold into one value under `name`). Only once
+none of that applies does omac check whether the name reads as
+credential-like; if it does, `***` is substituted instead of the value —
+the same masking the `Query:` line itself gets, so a secret is never shown
+in one line and masked in the other.
+
+Because this makes part of `Declared:` agent-supplied (the request's own
+query, not your static text), treat a description with placeholders the
+same way you treat the query itself: a reasonable sentence, not a promise
+that every word in it came from you.
+
 **What asks**
 
 - **Unlisted routes ask.** With the block present, a request that matches no entry asks the user, the same as `approval: required`. omac does not read your code: a route you add and forget to declare asks, it is not open.
@@ -227,7 +249,7 @@ sidecar:
 
 **What the user sees and answers**
 
-- The dialog shows what omac itself saw (method, cleaned path, query, and whether the request opens a WebSocket) and your `description`, one sentence. Credential-like query values are masked, and characters outside printable ASCII in the method, path and query are shown percent-encoded (`ä` as `%C3%A4`), so the agent cannot add a line that looks like omac's. Line breaks in `description` show as spaces. The request body is not shown.
+- The dialog shows what omac itself saw (method, cleaned path, query, and whether the request opens a WebSocket) and your `description`, one sentence. Credential-like query values are masked. Query keys and values are URL-decoded for readability (`%C3%A4` as `ä`), except a decoded `&`, `=` or `%` is re-escaped so it cannot be mistaken for another `key=value` pair once shown in the `Query:` line's own `key=value&key=value` layout — this re-escaping does not apply to `description` or a value substituted into it, since that line is prose with no such structure to forge; `+` in the query becomes a space, matching how an HTML form submits one. The method and path are not query, so their non-ASCII characters still show percent-encoded; so does a decoded query value's non-ASCII script, which can include characters that visually resemble Latin letters — decoding trades that residual risk for the dialog being readable at all, the same tradeoff the `Declared:` line already carried before this existed. Every value — the decoded query, `description`, and the values substituted into its `{name}` tokens — has its line breaks and other control/format characters flattened to spaces, so the agent cannot add a line that looks like omac's. The request body is not shown.
 - The user can answer once, for the session, or always. "For the session" and "always" cover everything the matched entry covers, and the dialog names the entry when it is wider than the request. For an unlisted route, and for an entry on `ANY` or a `**` path, they cover only that exact method and path: allowing `GET /messages/123` does not allow `GET /messages/124`. Declare `GET /messages/{id}` if one answer should cover them all.
 - Only "always" is stored, on the host. It belongs to one project directory and to the entry's `match` text: rewording an entry, or using the skill in another project, asks again. In `omac serve`, a skill registered user-global is one route shared by all projects, so its "always" answers cover all projects too; the dialog does not name the project. The user lists and removes "always" answers with `omac approvals list` and `omac approvals revoke <id>`.
 - "For the session" and "deny everything from this skill" are kept in memory until `omac start` or `omac serve` stops; for `omac serve` that can be days. A plain "Deny" applies to that one request, so the next call asks again.
