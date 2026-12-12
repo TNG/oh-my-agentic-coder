@@ -185,9 +185,14 @@ func TestProtectedPathSetReportsNamesInFoldersHiddenByNameRule(t *testing.T) {
 	set := NewProtectedPathSet(prof)
 	set.AddLaunchScan(scan)
 
+	reportedMidSession := filepath.Join(workdir, "nested-grant", ".env")
+	set.Add(reportedMidSession, sandboxdeny.RuleMidSession)
+
 	for _, path := range []string{
 		filepath.Join(workdir, "deep", "er", ".env"),
 		filepath.Join(workdir, ".env", "inside"),
+		filepath.Join(workdir, "line\nbreak", ".env"),
+		reportedMidSession,
 	} {
 		if rule, ok := set.IsProtected(path); !ok || rule != sandboxdeny.RuleProtectedName {
 			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, sandboxdeny.RuleProtectedName)
@@ -200,6 +205,29 @@ func TestProtectedPathSetReportsNamesInFoldersHiddenByNameRule(t *testing.T) {
 		if rule, ok := set.IsProtected(path); ok {
 			t.Errorf("IsProtected(%q) = %q, true; want not protected", path, rule)
 		}
+	}
+}
+
+// A --deny flag with a path reaches the scan but not the profile the set
+// is built from.
+func TestProtectedPathSetTagsPathDenyFromLaunchScanAsProfile(t *testing.T) {
+	workdir := t.TempDir()
+	writeNamedFiles(t, workdir, "full/secret.txt")
+	pathDeny := filepath.Join(workdir, "full", "secret.txt")
+	policy := &sandboxprofile.Profile{Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite}}
+	withFlag := &sandboxprofile.Profile{
+		Workdir:    policy.Workdir,
+		Filesystem: sandboxprofile.Filesystem{Deny: []string{pathDeny}},
+	}
+	scan, err := ScanProtected(withFlag, workdir, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := NewProtectedPathSet(policy)
+	set.AddLaunchScan(scan)
+
+	if rule, ok := set.IsProtected(pathDeny); !ok || rule != "profile" {
+		t.Errorf("IsProtected(%q) = %q, %v; want %q, true", pathDeny, rule, ok, "profile")
 	}
 }
 

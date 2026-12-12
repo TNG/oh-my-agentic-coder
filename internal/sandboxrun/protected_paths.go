@@ -59,9 +59,8 @@ func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
 			set.rules = append(set.rules, "baseline")
 		}
 	}
-	// User path-form denies. Shared
-	// with ResolveGrants via pathFormDenies so both agree on which paths
-	// count as explicitly denied.
+	// User path-form denies. Shared with ResolveGrants via pathFormDenies
+	// so both agree on which paths count as explicitly denied.
 	for _, exp := range pathFormDenies(p.Filesystem.Deny, nil) {
 		set.entries = append(set.entries, exp)
 		set.rules = append(set.rules, "profile")
@@ -97,7 +96,8 @@ func (s *ProtectedPathSet) AddLaunchScan(scan *ProtectedScan) {
 				continue
 			}
 			for _, expr := range exprs {
-				if re, err := regexp.Compile(expr); err == nil {
+				// (?s): the sandbox's "." also matches a newline in a name.
+				if re, err := regexp.Compile("(?s)" + expr); err == nil {
 					nameRules = append(nameRules, re)
 				}
 			}
@@ -107,9 +107,20 @@ func (s *ProtectedPathSet) AddLaunchScan(scan *ProtectedScan) {
 	defer s.dynMu.Unlock()
 	for _, match := range scan.Matches {
 		s.dynEntries = append(s.dynEntries, filepath.Clean(match))
-		s.dynRules = append(s.dynRules, sandboxdeny.RuleProtectedName)
+		s.dynRules = append(s.dynRules, launchMatchRule(match, scan.globs))
 	}
 	s.nameRules = append(s.nameRules, nameRules...)
+}
+
+// launchMatchRule tells a file found by its name from a filesystem.deny
+// entry with a path, which the scan lists among its matches as well.
+func launchMatchRule(match string, globs []string) string {
+	for _, g := range globs {
+		if ok, _ := filepath.Match(g, filepath.Base(match)); ok {
+			return sandboxdeny.RuleProtectedName
+		}
+	}
+	return "profile"
 }
 
 // Add records a protected-pattern path discovered while the session runs
@@ -143,16 +154,18 @@ func (s *ProtectedPathSet) IsProtected(absPath string) (rule string, ok bool) {
 	}
 	s.dynMu.Lock()
 	defer s.dynMu.Unlock()
+	// A name rule also hides files created during the session, so it
+	// outranks a mid-session report for the same path.
+	for _, re := range s.nameRules {
+		if re.MatchString(absPath) {
+			return sandboxdeny.RuleProtectedName, true
+		}
+	}
 	// The latest report about a path wins: a file reported mid-session is
 	// readable, whatever the launch scan found at that path.
 	for i, entry := range slices.Backward(s.dynEntries) {
 		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
 			return s.dynRules[i], true
-		}
-	}
-	for _, re := range s.nameRules {
-		if re.MatchString(absPath) {
-			return sandboxdeny.RuleProtectedName, true
 		}
 	}
 	return "", false
