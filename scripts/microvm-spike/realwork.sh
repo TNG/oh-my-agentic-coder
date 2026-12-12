@@ -16,9 +16,11 @@ CACHE="${CACHE:-mmap}"
 # vzboot (patched): runs the VM in-process with the descriptor fix from
 # build-vzboot.sh. vfkit: carries the double-close bug (churn.sh).
 RUNNER="${RUNNER:-vzboot}"
-# PROXY_MUX=1: all proxy connections as streams in one vsock connection
-# (vzboot only) instead of one vsock connection each.
-PROXY_MUX="${PROXY_MUX:-}"
+# PROXY_MUX=1 (default): all proxy connections as streams in one vsock
+# connection (vzboot only). PROXY_MUX=0: one vsock connection each, which
+# makes Apple's Virtualization service crash under npm (README).
+PROXY_MUX="${PROXY_MUX:-1}"
+[[ "$RUNNER" == vfkit ]] && PROXY_MUX=0
 mkdir -p "$SPIKE_CACHE"
 # Apple's hypervisor does not support SME in guests; on chips that have it
 # (M4 and later), a guest kernel using SME gets the VM stopped with
@@ -82,14 +84,14 @@ for _ in $(seq 50); do [[ -S "$D/fs.sock" && -S "$D/proxy.sock" ]] && break; sle
 # virtualization error").
 ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
 PROXY_DESC="one vsock connection per proxy connection"
-[[ -n "$PROXY_MUX" ]] && PROXY_DESC="all proxy connections in one vsock connection"
+[[ "$PROXY_MUX" == 1 ]] && PROXY_DESC="all proxy connections in one vsock connection"
 echo "== runner: $RUNNER, proxy: $PROXY_DESC, open-file limit: $(ulimit -n)" >>"$RESULTS"
 
 echo "realwork: booting the guest (several minutes: npm and Docker downloads)"
 LOG="$D/console.log"
 s=$(now_ms)
 CMDLINE="console=hvc0 $GUEST_CMDLINE omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)"
-[[ -n "$PROXY_MUX" ]] && CMDLINE="$CMDLINE omac.proxymux=1"
+[[ "$PROXY_MUX" == 1 ]] && CMDLINE="$CMDLINE omac.proxymux=1"
 if [[ "$RUNNER" == vzboot ]]; then
   "$D/vzboot-patched" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "$CMDLINE" \
     -console "$LOG" -disk "$D/root.img" -fd-socket "$D/fs.sock" -proxy-socket "$D/proxy.sock" \

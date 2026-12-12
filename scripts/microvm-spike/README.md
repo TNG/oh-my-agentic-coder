@@ -182,13 +182,17 @@ each in a fresh VM, and prints the crash summary after each crash:
 Second round: `fsync-files` survives; `npm-tmpfs` (npm's network, no
 disk) crashes, so the disk is not involved.
 
-`PROXY_MUX=1` sends all proxy connections as streams in one long-lived
-vsock connection (`mux/`) instead of one vsock connection each, as the 9P
-connection does, which has never crashed:
+Third round, with all proxy connections as streams in one long-lived
+vsock connection (`mux/`), as 9P does: `npm-tmpfs` and `npm-default` both
+finish. That is now the default in `realwork.sh`; `PROXY_MUX=0` brings
+back one vsock connection per proxy connection, which reproduces the
+crash:
 
 ```bash
-PROXY_MUX=1 VARIANTS="npm-tmpfs npm-default" scripts/microvm-spike/bisect.sh
+PROXY_MUX=0 VARIANTS=npm-tmpfs scripts/microvm-spike/bisect.sh
 ```
+
+`apple-feedback.md` is the draft bug report for Apple.
 
 First round: `node-cpu`, `curl-parallel` and `curl-to-disk` survive;
 `npm-1socket` and `npm-default` crash, always at the same address in the

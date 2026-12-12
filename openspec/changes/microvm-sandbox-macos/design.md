@@ -142,15 +142,12 @@ architecture.
   data root. Only one running VM may attach a given cache disk; a second
   session with the same scope gets an error naming the other session, or a
   fresh temporary disk if `microvm.cache_conflict: temporary`.
-- **VM stops under real load:** in the spike, Virtualization.framework
-  stopped the VM ("hypervisor virtualization error") during `npm ci`, with
-  vfkit and with an in-process runner. Ruled out so far: SME, the open-file
-  limit, a descriptor double close in `Code-Hex/vz`, many short vsock
-  connections, heavy vsock or disk load. The crash report shows a Swift
-  runtime check in Apple's `com.apple.Virtualization.VirtualMachine`
-  service failing in a dispatch source handler. Open until the spike finds
-  the trigger; it blocks the runtime and needs an Apple feedback report
-  once reproduced.
+- **VM stops under real load:** see D5. With one vsock connection per
+  proxy connection, `npm ci` made Apple's Virtualization service crash
+  (Swift runtime check in a dispatch source handler); with all proxy
+  connections in one multiplexed vsock connection it finishes. Ruled out on
+  the way: SME, the open-file limit, a descriptor double close in
+  `Code-Hex/vz`, disk load and fsync. To be reported to Apple.
 - **Shutdown:** the guest agent reports the harness exit code over the
   control channel and powers off; the runner force-stops after 10 s. On
   SIGINT/SIGTERM the runner asks the guest to stop the harness, then stops the
@@ -238,6 +235,22 @@ Example: the agent runs
 `curl -H "X-Omac-Facade-Token: $OMAC_FACADE_TOKEN" $OMAC_BASE/...`; the
 request goes to guest `127.0.0.1:<facade>`, over vsock, and the host runner
 connects it to the facade, which checks the token and approvals as usual.
+
+**One long-lived vsock connection per service.** The guest opens each
+service's vsock connection once, at start, and carries every individual
+connection (each proxied HTTPS connection, each facade request, each
+forwarded port connection) as a stream inside it. It never opens one vsock
+connection per request. In the spike, `npm ci` with one vsock connection
+per proxy connection made Apple's `com.apple.Virtualization.VirtualMachine`
+service crash on an internal Swift check every time (macOS 26.5.2, M5
+Pro); the same work over one multiplexed connection finished, as 9P over
+its single connection always did. The multiplexer frames are a stream ID,
+a type (open, data, close) and a length; streams need flow control in the
+product, unlike the spike's `scripts/microvm-spike/mux`, so one slow reader
+cannot hold up the others. The trigger inside Apple's service is not known
+exactly: synthetic patterns (2000 short connections, 128 parallel streams,
+host or guest closing first, slow readers, idle connections) do not
+reproduce it; the cut-down npm runs do.
 
 ### D6: Network
 

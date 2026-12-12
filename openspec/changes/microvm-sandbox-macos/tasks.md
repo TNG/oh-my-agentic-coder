@@ -92,9 +92,11 @@ address in the service (`atos` finds no names: the binary is stripped).
 npm's disk pattern (4000 small files, each flushed with fsync and
 renamed) survives; `npm ci` entirely in memory crashes, so the trigger is
 npm's network traffic, which reaches the host as one vsock connection per
-proxy connection (161 within 2 s before the crash). Next: `PROXY_MUX=1`
-carries all proxy connections as streams in one long-lived vsock
-connection, like 9P. virtio-rng fixed the slow first TLS connection (2.1 s instead
+proxy connection (161 within 2 s before the crash). With `PROXY_MUX=1`
+(all proxy connections as streams in one long-lived vsock connection) both
+npm runs finish: 298 downloads, `npm ci` 7.0 s in memory and 8.8 s onto
+the VM's disk, no crash. Design D5 now requires one multiplexed vsock
+connection per service; `realwork.sh` uses it by default. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
@@ -109,6 +111,9 @@ of 14.9 s). Results up to the crash
   codewhale): Linux install source and command, where it stores its login on
   Linux, and whether it starts with `HOME` set to a macOS-style path. This
   fills the recipes and guest-only paths (design D7)
+- [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
+  Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
+  `.ips` crash reports
 - [ ] 1.10 Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
   return to the proposal
 - [ ] 1.11 File-access latency. First full measurement (M-series Mac,
