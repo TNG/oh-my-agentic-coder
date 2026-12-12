@@ -71,9 +71,12 @@ and patched `vzboot` both survive 2000 short connections, and the patched
 one still stops during `npm ci` (runner at most 13 files). The split run
 crashed in the network-only step (`npm ci` onto the VM's disk through the
 proxy; no 9P), and launchd logged that Apple's
-`com.apple.Virtualization.VirtualMachine` service process crashed. Next:
-its crash report, and `MODE=load churn.sh`, which streams data over vsock
-with 1 to 128 parallel connections. virtio-rng fixed the slow first TLS connection (2.1 s instead
+`com.apple.Virtualization.VirtualMachine` service process crashed. `MODE=load
+churn.sh` (2 vCPUs, 1 GiB, no disk) streamed 256 MiB each way over 1 to
+128 parallel vsock connections at 600 to 830 MiB/s without a crash under
+`vzboot`, so vsock load alone is not the trigger. Next: the crash report,
+and `MODE=disk` / `MODE=mix` at realwork's size (4 vCPUs, 4 GiB) with a
+scratch disk, since `npm ci` writes to the VM's disk while it downloads. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;

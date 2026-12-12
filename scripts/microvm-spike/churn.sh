@@ -39,8 +39,13 @@ scripts/microvm-spike/build-vzboot.sh "$D" >/dev/null
 "$D/hostbench" echo "$D/echo.sock" 2>/dev/null &
 ECHO_PID=$!
 # MODE=churn (default): many short connections. MODE=load: data streamed
-# both ways with growing parallelism.
+# both ways with growing parallelism. MODE=disk: parallel writes and reads
+# on a scratch disk. MODE=mix: disk and load at the same time.
+# CPUS and MEMORY default to realwork.sh's VM size.
 MODE="${MODE:-churn}"
+CPUS="${CPUS:-4}"
+MEMORY="${MEMORY:-4096}"
+truncate -s 8g "$D/scratch.img"
 CMDLINE="console=hvc0 $GUEST_CMDLINE omac.mode=$MODE"
 RESULTS="$D/results.txt"
 : >"$RESULTS"
@@ -49,30 +54,39 @@ report() {
   local label="$1" log="$2" runner_log="$3"
   {
     echo "== $label"
-    grep 'SPIKE vsock-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
+    grep 'SPIKE vsock-\|SPIKE disk-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
+    grep -q 'SPIKE done' "$log" 2>/dev/null || echo "VM stopped before the guest finished"
     grep -iE 'error|panic' "$runner_log" 2>/dev/null | grep -v 'level=info' | sed 's/^/runner: /' | head -5 || true
   } >>"$RESULTS"
 }
 
-echo "churn: vfkit"
-timeout_s=120
-vfkit --cpus 2 --memory 1024 \
-  --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"$CMDLINE\"" \
-  --device "virtio-serial,logFilePath=$D/console-vfkit.log" \
-  --device virtio-rng \
-  --device "virtio-vsock,port=1025,socketURL=$D/echo.sock" \
-  >"$D/runner-vfkit.log" 2>&1 &
-pid=$!
-for _ in $(seq "$timeout_s"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
-report vfkit "$D/console-vfkit.log" "$D/runner-vfkit.log"
-
-for variant in stock patched; do
-  echo "churn: vzboot-$variant"
-  "$D/vzboot-$variant" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "$CMDLINE" \
-    -console "$D/console-$variant.log" -ping=false -memory 1024 -timeout "${timeout_s}s" \
-    >"$D/runner-$variant.log" 2>&1 || true
-  report "vzboot-$variant" "$D/console-$variant.log" "$D/runner-$variant.log"
+# RUNNERS selects which runners to use, for example RUNNERS=vzboot-patched.
+RUNNERS="${RUNNERS:-vfkit vzboot-stock vzboot-patched}"
+timeout_s=180
+for runner in $RUNNERS; do
+  echo "churn: $runner"
+  case "$runner" in
+    vfkit)
+      vfkit --cpus "$CPUS" --memory "$MEMORY" \
+        --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"$CMDLINE\"" \
+        --device "virtio-serial,logFilePath=$D/console-vfkit.log" \
+        --device virtio-rng \
+        --device "virtio-blk,path=$D/scratch.img" \
+        --device "virtio-vsock,port=1025,socketURL=$D/echo.sock" \
+        >"$D/runner-vfkit.log" 2>&1 &
+      pid=$!
+      for _ in $(seq "$timeout_s"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+      kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
+      ;;
+    vzboot-stock|vzboot-patched)
+      "$D/$runner" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "$CMDLINE" \
+        -console "$D/console-$runner.log" -ping=false -cpus "$CPUS" -memory "$MEMORY" \
+        -disk "$D/scratch.img" -timeout "${timeout_s}s" \
+        >"$D/runner-$runner.log" 2>&1 || true
+      ;;
+    *) die "unknown runner $runner" ;;
+  esac
+  report "$runner" "$D/console-$runner.log" "$D/runner-$runner.log"
 done
 
 echo
