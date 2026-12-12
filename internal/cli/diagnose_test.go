@@ -362,3 +362,100 @@ func TestPreRedirectPathIgnoresNonNotExistError(t *testing.T) {
 		t.Fatalf("preRedirectPath(%q, %q) = %q, true; want false for a stat error that is not NotExist", current, legacy, got)
 	}
 }
+
+// A profile omac cannot load must not silence diagnose: it reports the
+// profile problem first and still shows what the audit trail alone tells.
+func TestDiagnoseReportsUnloadableProfileAndKeepsGoing(t *testing.T) {
+	isolateHome(t)
+	writeProfileFixture(t, `{"meta":{"name":"default"},"mcp":{}}`)
+	writeAuditFixture(t,
+		`{"ts":"2026-07-18T10:00:00Z","run_id":"r1","type":"session.start"}`,
+		`{"ts":"2026-07-18T10:00:01Z","run_id":"r1","type":"net.decision","host":"registry.npmjs.org","port":443,"allow":false,"source":"dns"}`,
+		`{"ts":"2026-07-18T10:00:02Z","run_id":"r1","type":"session.stop","exit_code":1}`,
+	)
+
+	env, out, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose([]string{"-v"}, env)
+	drain()
+
+	// Like `omac doctor`, diagnose reports the profile problem without
+	// failing, so a script can still read the report.
+	if code != ExitOK {
+		t.Fatalf("code=%d, want ExitOK", code)
+	}
+	s := out.String()
+	for _, want := range []string{
+		"last run exited 1",
+		"unknown network mode (profile not loaded)",
+		"1/1 connection(s) blocked",
+		"registry.npmjs.org",
+		"The sandbox profile could not be loaded",
+		`unknown field "mcp"`,
+		"Some hosts failed DNS resolution",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output lacks %q:\n%s", want, s)
+		}
+	}
+	// Without a policy, a "not in any allow rule" verdict would be a guess.
+	if strings.Contains(s, "not in any allow rule") || strings.Contains(s, "Effective network policy") {
+		t.Errorf("policy-based findings shown although no policy was loaded:\n%s", s)
+	}
+}
+
+func TestDiagnoseJSONCarriesProfileError(t *testing.T) {
+	isolateHome(t)
+	writeProfileFixture(t, `{"mcp":{}}`)
+	writeAuditFixture(t,
+		`{"ts":"2026-07-18T10:00:00Z","run_id":"r1","type":"session.start"}`,
+		`{"ts":"2026-07-18T10:00:01Z","run_id":"r1","type":"net.decision","host":"a.example","port":443,"allow":false,"source":"allowlist"}`,
+	)
+	env, out, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose([]string{"--json"}, env)
+	drain()
+
+	if code != ExitOK {
+		t.Fatalf("code=%d, want ExitOK", code)
+	}
+	var got struct {
+		ProfileError string           `json:"profile_error"`
+		Policy       *json.RawMessage `json:"policy"`
+		Report       struct {
+			Blocked []struct {
+				Host string `json:"host"`
+			} `json:"blocked"`
+		} `json:"report"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(got.ProfileError, `unknown field "mcp"`) {
+		t.Errorf("profile_error=%q, want the parse error", got.ProfileError)
+	}
+	if got.Policy != nil {
+		t.Errorf("policy=%s, want it omitted when the profile did not load", *got.Policy)
+	}
+	if len(got.Report.Blocked) != 1 || got.Report.Blocked[0].Host != "a.example" {
+		t.Errorf("blocked=%+v, want a.example from the audit trail", got.Report.Blocked)
+	}
+}
+
+// --probe answers a question about the policy, so without one it can only
+// report why the profile did not load.
+func TestDiagnoseProbeFailsOnUnloadableProfile(t *testing.T) {
+	isolateHome(t)
+	writeProfileFixture(t, `{"mcp":{}}`)
+	env, _, errOut, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose([]string{"--probe", "example.com"}, env)
+	drain()
+
+	if code != ExitConfigInvalid {
+		t.Fatalf("code=%d, want ExitConfigInvalid", code)
+	}
+	if !strings.Contains(errOut.String(), `unknown field "mcp"`) {
+		t.Fatalf("stderr lacks the parse error:\n%s", errOut.String())
+	}
+}

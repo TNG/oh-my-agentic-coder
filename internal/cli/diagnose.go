@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
@@ -50,17 +51,15 @@ func runDiagnose(args []string, env *Env) int {
 		return ExitMisuse
 	}
 
-	profile, profPath, err := sandboxprofile.Resolve(*profileRef, sandboxprofile.WithAnyPath())
-	if err != nil {
-		fmt.Fprintln(env.Stderr, "omac diagnose:", err)
-		return ExitConfigInvalid
-	}
+	profile, profPath, profileErr := sandboxprofile.Resolve(*profileRef, sandboxprofile.WithAnyPath())
 
 	if *probe != "" {
+		if profileErr != nil {
+			fmt.Fprintln(env.Stderr, "omac diagnose --probe: needs the sandbox profile to check a host:", profileErr)
+			return ExitConfigInvalid
+		}
 		return runDiagnoseProbe(env, profile, profPath, *probe, *asJSON)
 	}
-
-	pol := policyFromProfile(profile)
 
 	// Resolve the audit log path exactly as the writer does (single
 	// source of truth: audit.EffectivePath), then read it back.
@@ -100,7 +99,6 @@ func runDiagnose(args []string, env *Env) int {
 		runID = audit.LastRunID(events)
 	}
 	decisions := decisionsFromEvents(events, runID)
-	report := diagnose.Build(pol, decisions, netproxy.MatchDomainList)
 
 	logPath, _ := sandboxrun.DiagLogPath()
 	legacyLog, _ := sandboxrun.LegacyDiagLogPath()
@@ -116,9 +114,7 @@ func runDiagnose(args []string, env *Env) int {
 		Version:        env.Version,
 		OS:             osinfo.Detect().String(),
 		Workdir:        env.Workdir,
-		ProfileName:    profile.Meta.Name,
 		ProfilePath:    profPath,
-		Policy:         pol,
 		RunScope:       *runSel,
 		RunID:          runID,
 		ExitCode:       exitCode,
@@ -126,7 +122,16 @@ func runDiagnose(args []string, env *Env) int {
 		SandboxLog:     logPath,
 		SandboxLogNote: sandboxLogNote,
 		AuditNote:      auditNote,
-		Report:         report,
+	}
+	if profileErr != nil {
+		view.ProfileError = profileErr.Error()
+		view.Report = diagnose.BuildWithoutPolicy(decisions)
+		view.Report.Hints = slices.Insert(view.Report.Hints, 0, profileLoadHint(profileErr))
+	} else {
+		pol := policyFromProfile(profile)
+		view.Policy = &pol
+		view.ProfileName = profile.Meta.Name
+		view.Report = diagnose.Build(pol, decisions, netproxy.MatchDomainList)
 	}
 
 	if *asJSON {
@@ -134,6 +139,19 @@ func runDiagnose(args []string, env *Env) int {
 	}
 	writeDiagnoseText(env, view, *verbose)
 	return ExitOK
+}
+
+// profileLoadHint reports a sandbox profile that does not load. `omac start`
+// loads it the same way, so the next run fails on it too.
+func profileLoadHint(err error) diagnose.Hint {
+	return diagnose.Hint{
+		Kind:  diagnose.KindProblem,
+		Title: "The sandbox profile could not be loaded, so `omac start` will refuse it as well",
+		Detail: []string{
+			err.Error(),
+			"Until it loads, diagnose skips the checks that compare traffic with the network policy; the rest of this report comes from the audit trail alone.",
+		},
+	}
 }
 
 // preRedirectPath reports the pre-redirect location of omac's logs when
@@ -175,22 +193,24 @@ func runExitCode(events []audit.Event, runID string) *int {
 
 // diagnoseView is the full result payload (text + JSON share it). Profile
 // state is carried as the diagnose.Policy plus its name/path — no separate
-// display struct.
+// display struct. Policy is nil when the profile did not load; ProfileError
+// then says why.
 type diagnoseView struct {
-	Version        string          `json:"version"`
-	OS             string          `json:"os"`
-	Workdir        string          `json:"workdir"`
-	ProfileName    string          `json:"profile_name"`
-	ProfilePath    string          `json:"profile_path"`
-	Policy         diagnose.Policy `json:"policy"`
-	RunScope       string          `json:"run_scope"`
-	RunID          string          `json:"run_id,omitempty"`
-	ExitCode       *int            `json:"exit_code,omitempty"`
-	AuditLog       string          `json:"audit_log,omitempty"`
-	SandboxLog     string          `json:"sandbox_log,omitempty"`
-	SandboxLogNote string          `json:"sandbox_log_note,omitempty"`
-	AuditNote      string          `json:"audit_note,omitempty"`
-	Report         diagnose.Report `json:"report"`
+	Version        string           `json:"version"`
+	OS             string           `json:"os"`
+	Workdir        string           `json:"workdir"`
+	ProfileName    string           `json:"profile_name"`
+	ProfilePath    string           `json:"profile_path"`
+	ProfileError   string           `json:"profile_error,omitempty"`
+	Policy         *diagnose.Policy `json:"policy,omitempty"`
+	RunScope       string           `json:"run_scope"`
+	RunID          string           `json:"run_id,omitempty"`
+	ExitCode       *int             `json:"exit_code,omitempty"`
+	AuditLog       string           `json:"audit_log,omitempty"`
+	SandboxLog     string           `json:"sandbox_log,omitempty"`
+	SandboxLogNote string           `json:"sandbox_log_note,omitempty"`
+	AuditNote      string           `json:"audit_note,omitempty"`
+	Report         diagnose.Report  `json:"report"`
 }
 
 // policyFromProfile adapts the sandbox profile into the diagnose Policy
@@ -277,7 +297,11 @@ func writeDiagnoseText(env *Env, v diagnoseView, verbose bool) {
 	if v.ExitCode != nil && v.RunScope != "all" {
 		status += fmt.Sprintf(" exited %d", *v.ExitCode)
 	}
-	status += fmt.Sprintf(" · %s mode · %d/%d connection(s) blocked", v.Policy.Mode, v.Report.Denied, v.Report.Total)
+	mode := "unknown network mode (profile not loaded)"
+	if v.Policy != nil {
+		mode = v.Policy.Mode + " mode"
+	}
+	status += fmt.Sprintf(" · %s · %d/%d connection(s) blocked", mode, v.Report.Denied, v.Report.Total)
 	fmt.Fprintln(w, status)
 	fmt.Fprintln(w)
 
@@ -338,8 +362,8 @@ func writeDiagnoseText(env *Env, v diagnoseView, verbose bool) {
 		fmt.Fprintln(w)
 	}
 
-	if verbose {
-		writeEffectiveConfig(w, v.ProfileName, v.ProfilePath, v.Policy)
+	if verbose && v.Policy != nil {
+		writeEffectiveConfig(w, v.ProfileName, v.ProfilePath, *v.Policy)
 	}
 
 	// Footer: where to dig further.

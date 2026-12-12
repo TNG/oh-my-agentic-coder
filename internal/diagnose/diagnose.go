@@ -100,6 +100,22 @@ type Report struct {
 
 // Build analyzes decisions against the policy and returns a full Report.
 func Build(p Policy, decisions []Decision, match DomainMatcher) Report {
+	r := summarize(decisions)
+	r.Hints = Analyze(p, decisions, match)
+	return r
+}
+
+// BuildWithoutPolicy analyzes decisions when the effective policy is
+// unknown, for example because the sandbox profile does not parse. It keeps
+// the findings that need no policy: the blocked hosts and the hints derived
+// from each denial's source.
+func BuildWithoutPolicy(decisions []Decision) Report {
+	r := summarize(decisions)
+	r.Hints = sourceHints(decisions)
+	return r
+}
+
+func summarize(decisions []Decision) Report {
 	denied := 0
 	for _, d := range decisions {
 		if !d.Allowed {
@@ -110,7 +126,6 @@ func Build(p Policy, decisions []Decision, match DomainMatcher) Report {
 		Total:   len(decisions),
 		Denied:  denied,
 		Blocked: Blocked(decisions),
-		Hints:   Analyze(p, decisions, match),
 	}
 }
 

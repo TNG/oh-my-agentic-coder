@@ -260,3 +260,19 @@ func TestBuildCountsDenied(t *testing.T) {
 		t.Fatalf("Build counts wrong: total=%d denied=%d", r.Total, r.Denied)
 	}
 }
+
+// Without a policy only the policy-independent findings remain: an
+// allow-rule verdict would be a guess.
+func TestBuildWithoutPolicyKeepsOnlyPolicyFreeFindings(t *testing.T) {
+	r := BuildWithoutPolicy([]Decision{
+		dec("a.example", false, "allowlist"),
+		dec("b.example", false, "dns"),
+		dec("c.example", true, "allowlist"),
+	})
+	if r.Total != 3 || r.Denied != 2 || len(r.Blocked) != 2 {
+		t.Fatalf("counts wrong: total=%d denied=%d blocked=%v", r.Total, r.Denied, r.Blocked)
+	}
+	if len(r.Hints) != 1 || findHint(r.Hints, "DNS") == nil {
+		t.Fatalf("want only the DNS hint, got:\n%s", hintTitles(r.Hints))
+	}
+}
