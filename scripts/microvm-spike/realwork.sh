@@ -13,6 +13,9 @@ set -euo pipefail
 SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
 CACHE="${CACHE:-mmap}"
+# vzboot (patched): runs the VM in-process with the descriptor fix from
+# build-vzboot.sh. vfkit: carries the double-close bug (churn.sh).
+RUNNER="${RUNNER:-vzboot}"
 mkdir -p "$SPIKE_CACHE"
 # Apple's hypervisor does not support SME in guests; on chips that have it
 # (M4 and later), a guest kernel using SME gets the VM stopped with
@@ -44,6 +47,7 @@ go build -o "$D/omac" ./cmd/omac
 go build -o "$D/hostbench" ./scripts/microvm-spike/hostbench
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$D/guestinit" ./scripts/microvm-spike/guestinit
 go run ./scripts/microvm-spike/mkinitramfs -init "$D/guestinit" -o "$D/initramfs.cpio"
+[[ "$RUNNER" == vzboot ]] && scripts/microvm-spike/build-vzboot.sh "$D" >/dev/null
 
 W="$D/work"
 mkdir -p "$W"
@@ -57,7 +61,9 @@ RESULTS="$D/results.txt"
 s=$(now_ms); cp -c "$SPIKE_CACHE/rootfs.img" "$D/root.img"; e=$(now_ms)
 echo "== root disk clone: $((e - s)) ms ($(du -h "$SPIKE_CACHE/rootfs.img" | cut -f1) used of $(ls -lh "$SPIKE_CACHE/rootfs.img" | awk '{print $5}'))" >>"$RESULTS"
 
-"$D/omac" --workdir "$W" sandbox fs-listen --socket "$D/fs.sock" --export "ws=$W:rw" 2>"$D/fs-listen.log" &
+FS_FLAGS=()
+[[ "$RUNNER" == vzboot ]] && FS_FLAGS=(--receive-fds)
+"$D/omac" --workdir "$W" sandbox fs-listen ${FS_FLAGS[@]+"${FS_FLAGS[@]}"} --socket "$D/fs.sock" --export "ws=$W:rw" 2>"$D/fs-listen.log" &
 FS_PID=$!
 "$D/hostbench" proxy "$D/proxy.sock" "$D/proxy.log" 2>"$D/proxy-err.log" &
 PROXY_PID=$!
@@ -69,19 +75,27 @@ for _ in $(seq 50); do [[ -S "$D/fs.sock" && -S "$D/proxy.sock" ]] && break; sle
 # runs out and Virtualization.framework stops the VM ("hypervisor
 # virtualization error").
 ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
-echo "== open-file limit for vfkit: $(ulimit -n)" >>"$RESULTS"
+echo "== runner: $RUNNER, open-file limit: $(ulimit -n)" >>"$RESULTS"
 
 echo "realwork: booting the guest (several minutes: npm and Docker downloads)"
 LOG="$D/console.log"
 s=$(now_ms)
-vfkit --cpus 4 --memory 4096 \
-  --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 $GUEST_CMDLINE omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)\"" \
-  --device "virtio-serial,logFilePath=$LOG" \
-  --device virtio-rng \
-  --device "virtio-blk,path=$D/root.img" \
-  --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
-  --device "virtio-vsock,port=1030,socketURL=$D/proxy.sock" \
-  >"$D/vfkit.log" 2>&1 &
+CMDLINE="console=hvc0 $GUEST_CMDLINE omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)"
+if [[ "$RUNNER" == vzboot ]]; then
+  "$D/vzboot-patched" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "$CMDLINE" \
+    -console "$LOG" -disk "$D/root.img" -fd-socket "$D/fs.sock" -proxy-socket "$D/proxy.sock" \
+    -ping=false -cpus 4 -memory 4096 -timeout 25m \
+    >"$D/vfkit.log" 2>&1 &
+else
+  vfkit --cpus 4 --memory 4096 \
+    --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"$CMDLINE\"" \
+    --device "virtio-serial,logFilePath=$LOG" \
+    --device virtio-rng \
+    --device "virtio-blk,path=$D/root.img" \
+    --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
+    --device "virtio-vsock,port=1030,socketURL=$D/proxy.sock" \
+    >"$D/vfkit.log" 2>&1 &
+fi
 VM_PID=$!
 # Record the most files vfkit has open at once.
 (
@@ -100,9 +114,9 @@ VM_PID=""
 e=$(now_ms)
 
 {
-  echo "== guest (cache=$CACHE), wall time $(( (e - s) / 1000 )) s, vfkit open files at most $(cat "$D/vfkit-max-files" 2>/dev/null || echo '?')"
+  echo "== guest (cache=$CACHE), wall time $(( (e - s) / 1000 )) s, runner open files at most $(cat "$D/vfkit-max-files" 2>/dev/null || echo '?')"
   grep 'SPIKE ' "$LOG" || { echo "no SPIKE lines; console:"; tail -40 "$LOG"; }
-  grep -iE 'error|panic' "$D/vfkit.log" | sed 's/^/vfkit: /' || true
+  grep -iE 'error|panic|stopped' "$D/vfkit.log" | sed 's/^/runner: /' || true
   grep -v 'SPIKE ' "$LOG" | grep -iE 'panic|oops|crng init|Out of memory' | sed 's/^/kernel: /' || true
   echo "== proxy: destinations"
   awk '{ if ($1 == "CONNECT") print $1, $2; else print $1, $2, $3 }' "$D/proxy.log" | sed 's/:$//' | sort | uniq -c | sort -rn | head -20

@@ -30,41 +30,73 @@ import (
 )
 
 const (
-	fsPort   = 1024
-	echoPort = 1025
-	pingPort = 2000
+	fsPort    = 1024
+	echoPort  = 1025
+	proxyPort = 1030
+	pingPort  = 2000
 )
 
+type options struct {
+	kernel, initrd, cmdline, console string
+	cpus                             uint
+	memoryMiB                        uint64
+	disk                             string // optional root disk image
+	fdSocket                         string // optional: omac fs-listen --receive-fds
+	proxySocket                      string // optional: host proxy for vsock port 1030
+	ping                             bool
+	timeout                          time.Duration
+}
+
 func main() {
-	kernel := flag.String("kernel", "", "uncompressed arm64 kernel")
-	initrd := flag.String("initrd", "", "initramfs")
-	cmdline := flag.String("cmdline", "console=hvc0", "kernel command line")
-	console := flag.String("console", "", "file for the guest console")
-	cpus := flag.Uint("cpus", 2, "vCPUs")
-	memory := flag.Uint64("memory", 2048, "memory in MiB")
-	fdSocket := flag.String("fd-socket", "", "omac fs-listen --receive-fds socket")
-	timeout := flag.Duration("timeout", 2*time.Minute, "stop the VM after this long")
+	var o options
+	flag.StringVar(&o.kernel, "kernel", "", "uncompressed arm64 kernel")
+	flag.StringVar(&o.initrd, "initrd", "", "initramfs")
+	flag.StringVar(&o.cmdline, "cmdline", "console=hvc0", "kernel command line")
+	flag.StringVar(&o.console, "console", "", "file for the guest console")
+	flag.UintVar(&o.cpus, "cpus", 2, "vCPUs")
+	flag.Uint64Var(&o.memoryMiB, "memory", 2048, "memory in MiB")
+	flag.StringVar(&o.disk, "disk", "", "root disk image (virtio-blk)")
+	flag.StringVar(&o.fdSocket, "fd-socket", "", "omac fs-listen --receive-fds socket")
+	flag.StringVar(&o.proxySocket, "proxy-socket", "", "host proxy socket for the guest's proxy port")
+	flag.BoolVar(&o.ping, "ping", true, "connect to the guest's ping listener")
+	flag.DurationVar(&o.timeout, "timeout", 2*time.Minute, "stop the VM after this long")
 	flag.Parse()
-	if *kernel == "" || *initrd == "" || *console == "" || *fdSocket == "" {
-		fmt.Fprintln(os.Stderr, "usage: vzboot -kernel K -initrd I -console LOG -fd-socket S [-cmdline ...]")
+	if o.kernel == "" || o.initrd == "" || o.console == "" {
+		fmt.Fprintln(os.Stderr, "usage: vzboot -kernel K -initrd I -console LOG [-fd-socket S] [-disk D] [-proxy-socket P] [-cmdline ...]")
 		os.Exit(2)
 	}
-	if err := run(*kernel, *initrd, *cmdline, *console, *cpus, *memory, *fdSocket, *timeout); err != nil {
+	if err := run(o); err != nil {
 		fmt.Fprintln(os.Stderr, "vzboot:", err)
 		os.Exit(1)
 	}
 }
 
-func run(kernel, initrd, cmdline, console string, cpus uint, memoryMiB uint64, fdSocket string, timeout time.Duration) error {
-	boot, err := vz.NewLinuxBootLoader(kernel, vz.WithCommandLine(cmdline), vz.WithInitrd(initrd))
+func run(o options) error {
+	boot, err := vz.NewLinuxBootLoader(o.kernel, vz.WithCommandLine(o.cmdline), vz.WithInitrd(o.initrd))
 	if err != nil {
 		return err
 	}
-	cfg, err := vz.NewVirtualMachineConfiguration(boot, cpus, memoryMiB<<20)
+	cfg, err := vz.NewVirtualMachineConfiguration(boot, o.cpus, o.memoryMiB<<20)
 	if err != nil {
 		return err
 	}
-	att, err := vz.NewFileSerialPortAttachment(console, false)
+	entropy, err := vz.NewVirtioEntropyDeviceConfiguration()
+	if err != nil {
+		return err
+	}
+	cfg.SetEntropyDevicesVirtualMachineConfiguration([]*vz.VirtioEntropyDeviceConfiguration{entropy})
+	if o.disk != "" {
+		diskAtt, err := vz.NewDiskImageStorageDeviceAttachment(o.disk, false)
+		if err != nil {
+			return err
+		}
+		blk, err := vz.NewVirtioBlockDeviceConfiguration(diskAtt)
+		if err != nil {
+			return err
+		}
+		cfg.SetStorageDevicesVirtualMachineConfiguration([]vz.StorageDeviceConfiguration{blk})
+	}
+	att, err := vz.NewFileSerialPortAttachment(o.console, false)
 	if err != nil {
 		return err
 	}
@@ -86,36 +118,56 @@ func run(kernel, initrd, cmdline, console string, cpus uint, memoryMiB uint64, f
 		return err
 	}
 
-	ctl, err := net.Dial("unix", fdSocket)
-	if err != nil {
-		return fmt.Errorf("fs-listen: %w", err)
-	}
-	defer ctl.Close()
-	ctlFD, err := connFD(ctl)
-	if err != nil {
-		return err
-	}
-
 	if err := vm.Start(); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
 	dev := vm.SocketDevices()[0]
 
-	fsLn, err := dev.Listen(fsPort)
-	if err != nil {
-		return err
-	}
-	go acceptLoop(fsLn, func(c *vz.VirtioSocketConnection) {
-		defer c.Close()
-		fd, err := connFD(c)
+	if o.fdSocket != "" {
+		ctl, err := net.Dial("unix", o.fdSocket)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "vzboot: fs connection:", err)
-			return
+			return fmt.Errorf("fs-listen: %w", err)
 		}
-		if err := unix.Sendmsg(ctlFD, []byte{0}, unix.UnixRights(fd), nil, 0); err != nil {
-			fmt.Fprintln(os.Stderr, "vzboot: pass fs connection:", err)
+		defer ctl.Close()
+		ctlFD, err := connFD(ctl)
+		if err != nil {
+			return err
 		}
-	})
+		fsLn, err := dev.Listen(fsPort)
+		if err != nil {
+			return err
+		}
+		go acceptLoop(fsLn, func(c *vz.VirtioSocketConnection) {
+			defer c.Close()
+			fd, err := connFD(c)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "vzboot: fs connection:", err)
+				return
+			}
+			if err := unix.Sendmsg(ctlFD, []byte{0}, unix.UnixRights(fd), nil, 0); err != nil {
+				fmt.Fprintln(os.Stderr, "vzboot: pass fs connection:", err)
+			}
+		})
+	}
+	if o.proxySocket != "" {
+		proxyLn, err := dev.Listen(proxyPort)
+		if err != nil {
+			return err
+		}
+		go acceptLoop(proxyLn, func(c *vz.VirtioSocketConnection) {
+			defer c.Close()
+			up, err := net.Dial("unix", o.proxySocket)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "vzboot: proxy:", err)
+				return
+			}
+			defer up.Close()
+			done := make(chan struct{}, 2)
+			go func() { io.Copy(up, c); done <- struct{}{} }()
+			go func() { io.Copy(c, up); done <- struct{}{} }()
+			<-done
+		})
+	}
 	echoLn, err := dev.Listen(echoPort)
 	if err != nil {
 		return err
@@ -124,9 +176,11 @@ func run(kernel, initrd, cmdline, console string, cpus uint, memoryMiB uint64, f
 		defer c.Close()
 		io.Copy(c, c)
 	})
-	go ping(dev, timeout)
+	if o.ping {
+		go ping(dev, o.timeout)
+	}
 
-	deadline := time.After(timeout)
+	deadline := time.After(o.timeout)
 	for {
 		select {
 		case state := <-vm.StateChangedNotify():
@@ -136,7 +190,7 @@ func run(kernel, initrd, cmdline, console string, cpus uint, memoryMiB uint64, f
 			}
 		case <-deadline:
 			_ = vm.Stop()
-			return fmt.Errorf("guest did not stop within %v", timeout)
+			return fmt.Errorf("guest did not stop within %v", o.timeout)
 		}
 	}
 }

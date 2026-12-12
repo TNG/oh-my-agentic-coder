@@ -141,3 +141,25 @@ What a good result looks like:
 | `SPIKE ssh-via-proxy` | `ok reached github.com:22` |
 | `SPIKE container-via-proxy` | `ok` |
 | proxy destinations | only hosts the work needed |
+
+## The vsock connection crash
+
+Under many short vsock connections (npm through the proxy) the VM stopped
+with "hypervisor virtualization error". The suspected cause is in
+`github.com/Code-Hex/vz/v3`, the library vfkit is built on: it closes the
+descriptor of every guest connection, and Apple's connection object, which
+owns that descriptor, closes it again later. The second close hits a
+number that may already belong to something else.
+
+```bash
+scripts/microvm-spike/churn.sh
+```
+
+boots the same guest with vfkit, with `vzboot` built against the library as
+released, and with `vzboot` built against a copy where one line hands over
+a `dup` of the descriptor (`build-vzboot.sh`). The guest opens and closes
+2000 connections to an echo port, 16 at a time. If only the patched build
+finishes, the double close is the cause.
+
+`realwork.sh` uses the patched `vzboot` by default; `RUNNER=vfkit` selects
+vfkit.

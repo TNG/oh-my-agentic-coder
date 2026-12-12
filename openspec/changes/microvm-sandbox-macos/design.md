@@ -142,13 +142,15 @@ architecture.
   data root. Only one running VM may attach a given cache disk; a second
   session with the same scope gets an error naming the other session, or a
   fresh temporary disk if `microvm.cache_conflict: temporary`.
-- **Open files:** the process that runs the VM holds descriptors for every
-  open guest connection, and Virtualization.framework stops the whole VM
-  ("hypervisor virtualization error") when that process runs out. macOS
-  starts processes with a limit of 256, which `npm ci` alone exceeded in
-  the spike. The runner raises its limit at start and caps concurrent
-  connections per vsock service, refusing new ones instead of losing the
-  VM.
+- **Connection descriptors:** `github.com/Code-Hex/vz/v3`, which vfkit is
+  built on, closes the descriptor of every guest vsock connection although
+  the `VZVirtioSocketConnection` object owns it and closes it again. Under
+  connection churn (`npm ci` through the proxy) the second close hits a
+  reused number, and Virtualization.framework stops the VM ("hypervisor
+  virtualization error"). Whichever runner D1 picks must not carry this
+  bug: an upstream fix in the library and vfkit, or our own binding.
+  *(Hypothesis from the spike; `scripts/microvm-spike/churn.sh` tests it
+  with a one-line patch.)*
 - **Shutdown:** the guest agent reports the harness exit code over the
   control channel and powers off; the runner force-stops after 10 s. On
   SIGINT/SIGTERM the runner asks the guest to stop the harness, then stops the
