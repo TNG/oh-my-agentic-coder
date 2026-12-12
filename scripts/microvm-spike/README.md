@@ -57,7 +57,7 @@ that block back into the conversation.
 | `SPIKE interfaces` | `lo` only |
 | `SPIKE 9p-mount` | `ok` |
 | `SPIKE read-plain` | `ok "package main\n"` |
-| `SPIKE read-.env`, `read-.ENV`, `read-sub/.env`, `create-x.key` | `ok denied` |
+| `SPIKE read-.env`, `read-.ENV`, `read-sub/.env`, `create-.envrc`, `create-sub/.env.local` | `ok denied` |
 | `SPIKE symlink-follow` | `ok not reachable` |
 | `SPIKE write-owner` | your host uid (for example 501) |
 | `SPIKE vsock-unknown-port` | `ok refused` or `ok connected but closed at once` |

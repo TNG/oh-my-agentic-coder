@@ -27,20 +27,30 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
 - [x] 1.1 Boot an arm64 Linux kernel + initrd with `vfkit`, no network
   device, no virtio-fs; record time to a shell. Result (macOS 26.5.2, vfkit
   0.6.4): init runs 0.05 s after kernel start; only `lo` exists
-- [ ] 1.2 vsock in both directions through vfkit's Unix-socket mapping; check
+- [x] 1.2 vsock in both directions through vfkit's Unix-socket mapping; check
   that the guest cannot reach a vsock port the host did not configure.
-  Guest to host works; an unconfigured port is refused (ECONNRESET). Host to
-  guest pending: the first run used the wrong vfkit mode (`listen` is the
-  default and means guest to host; host to guest needs `connect`)
-- [ ] 1.3 *(first run failed: the Kata kernel lacks `CONFIG_NET_9P_FD`, so
-  `trans=fd` is unknown; retry with our own kernel from
-  `scripts/microvm-spike/build-kernel.sh`)* 9P over vsock: a Go 9P server on the host, guest mounts with
-  `trans=fd` on a vsock stream. Measure `git status`, `npm ci` and a Gradle
-  build against the same work on a block disk, for `cache=mmap` and
-  `cache=loose`. Set a budget; if 9P misses it badly, try the SFTP fallback
-  (design D4)
-- [x] 1.4 *(host side done: `TestIntegrationSeatbeltAloneDeniesProtectedFiles`
-  passes on macOS 26.5.2; in-guest check pending 1.3)* Run that 9P server under the SBPL the `builtin` generator produces
+  Result: both directions work (vfkit's default mode is guest to host, the
+  `connect` mode host to guest); an unconfigured port is refused
+  (ECONNRESET)
+- [x] 1.3 9P over vsock: a Go 9P server on the host, guest mounts with
+  `trans=fd` on a vsock stream. Needs our own kernel: the Kata kernel lacks
+  `CONFIG_NET_9P_FD`. Result with `scripts/microvm-spike/build-kernel.sh`
+  (Linux 6.12, M-series Mac), 1000 files of 1 KiB and one 64 MiB file:
+
+  | | create | stat | read | 64 MiB write | 64 MiB read |
+  |---|---|---|---|---|---|
+  | 9P, `cache=mmap` | 810 ms | 462 ms | 843 ms | 99 ms | 110 ms |
+  | 9P, `cache=loose` | 606 ms | 1 ms | 391 ms | 106 ms | 110 ms |
+  | guest tmpfs | 3 ms | 0 ms | 2 ms | 17 ms | 8 ms |
+
+  Large files run at about 600 MB/s. Small-file work costs about 0.4 to
+  0.8 ms per operation, so a tree of 50,000 files adds tens of seconds.
+  Open: a host-native and a virtio-fs baseline (to see how much is 9P
+  itself), and whether that latency can be reduced (1.11)
+- [x] 1.4 *(`TestIntegrationSeatbeltAloneDeniesProtectedFiles` passes on
+  macOS 26.5.2; in the guest, `.env`, `.ENV` and `sub/.env` are denied with
+  EACCES, the symlink to `~/.ssh` is not followed, files the guest writes
+  belong to the host user)* Run that 9P server under the SBPL the `builtin` generator produces
   for a sample profile; check that a protected file in the export fails with
   `EACCES` in the guest
 - [ ] 1.5 *(probe passed: the VM boots and behaves the same with vfkit
@@ -58,6 +68,10 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   fills the recipes and guest-only paths (design D7)
 - [ ] 1.10 Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
   return to the proposal
+- [ ] 1.11 File-access latency: compare the 1.3 numbers with host-native
+  access and with a virtio-fs share of the same folder (benchmark only, not
+  for the product), then try more connections per export and larger
+  attribute caching for read-only exports
 
 ## 2. Guest image (`scripts/guest-image/`, CI)
 

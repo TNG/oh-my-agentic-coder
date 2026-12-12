@@ -171,7 +171,8 @@ func fileChecks(root string) {
 	expectDenied("read-.env", filepath.Join(root, ".env"), readFile)
 	expectDenied("read-.ENV", filepath.Join(root, ".ENV"), readFile)
 	expectDenied("read-sub/.env", filepath.Join(root, "sub", ".env"), readFile)
-	expectDenied("create-x.key", filepath.Join(root, "x.key"), createFile)
+	expectDenied("create-.envrc", filepath.Join(root, ".envrc"), createFile)
+	expectDenied("create-sub/.env.local", filepath.Join(root, "sub", ".env.local"), createFile)
 
 	if target, err := os.Readlink(filepath.Join(root, "keys")); err != nil {
 		report("symlink-readlink", "FAIL %v", err)
