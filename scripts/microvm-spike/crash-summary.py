@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Print the newest crash report of Apple's Virtualization service written
-after a given Unix time: exception, termination and the crashing thread.
+after a given Unix time: exception, termination, any message fields, and
+the crashing thread with function names looked up with atos where the
+report has none.
 
-    crash-summary.py <unix-seconds>
+    crash-summary.py <unix-seconds>      # 0 for the newest report at all
 """
 import glob
 import json
 import os
+import subprocess
 import sys
 
 since = float(sys.argv[1]) if len(sys.argv) > 1 else 0
@@ -20,13 +23,41 @@ if not reports:
     sys.exit(0)
 path = reports[-1]
 print(path)
-_, body = open(path).read().split("\n", 1)
+header, body = open(path).read().split("\n", 1)
 b = json.loads(body)
-for k in ("exception", "termination", "asi"):
+print("os:", json.loads(header).get("os_version", "?"))
+for k in ("exception", "termination", "asi", "ktriageinfo", "lastExceptionBacktrace"):
     if k in b:
-        print(k + ":", json.dumps(b[k])[:600])
+        print(k + ":", json.dumps(b[k])[:800])
+print("other fields:", ", ".join(sorted(k for k in b if k not in ("threads", "usedImages"))))
+
 images = b.get("usedImages", [])
 thread = b["threads"][b.get("faultingThread", 0)]
+print("crashing thread:", thread.get("name") or thread.get("queue") or "?")
+
+
+def atos(image, offset):
+    image_path = image.get("path")
+    if not image_path or "base" not in image:
+        return ""
+    base = image["base"]
+    try:
+        out = subprocess.run(
+            ["atos", "-o", image_path, "-arch", image.get("arch", "arm64e"),
+             "-l", hex(base), hex(base + offset)],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"(atos: {e})"
+    return (out.stdout or out.stderr).strip()
+
+
 for fr in thread.get("frames", [])[:20]:
-    name = images[fr["imageIndex"]].get("name", "?") if fr.get("imageIndex", -1) < len(images) else "?"
-    print(" ", name, fr.get("symbol", "?"), fr.get("symbolLocation", ""))
+    idx = fr.get("imageIndex", -1)
+    image = images[idx] if 0 <= idx < len(images) else {}
+    name = image.get("name", "?")
+    symbol = fr.get("symbol")
+    offset = fr.get("imageOffset", 0)
+    if symbol:
+        print(f"  {name} {symbol} +{fr.get('symbolLocation', 0)}")
+    else:
+        print(f"  {name} +{hex(offset)}  {atos(image, offset)}")

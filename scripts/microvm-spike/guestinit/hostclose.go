@@ -17,6 +17,7 @@ const (
 	hostCloseAfterRead  = 1026 // host reads 4 KiB, then closes; the guest keeps writing
 	hostCloseAfterWrite = 1027 // host writes 64 KiB, then closes; the guest reads late
 	hostHalfClose       = 1028 // host writes 64 KiB, shuts down its sending side, reads to EOF
+	hostStreams         = 1029 // host writes until the guest goes away
 )
 
 // hostClose opens many connections to each port. Errors in the guest are
@@ -31,6 +32,8 @@ func hostClose() {
 		{"host-closes-while-guest-writes", hostCloseAfterRead, guestKeepsWriting},
 		{"host-closes-before-guest-reads", hostCloseAfterWrite, guestReadsLate},
 		{"host-half-closes", hostHalfClose, guestReadsThenWrites},
+		{"guest-closes-while-host-writes", hostStreams, guestReadsALittle},
+		{"small-messages", echoPort, guestChatters},
 	}
 	for _, sc := range scenarios {
 		report(sc.name, "start")
@@ -66,6 +69,65 @@ func hostClose() {
 		}
 		report(sc.name, "%s", msg)
 	}
+	idleConnections()
+}
+
+// idleConnections keeps 32 connections open and idle for 5 s, then uses
+// and closes them, like an HTTP client's keep-alive pool.
+func idleConnections() {
+	report("idle-connections", "start")
+	var fds []int
+	for i := 0; i < 32; i++ {
+		fd, err := vsockDial(echoPort)
+		if err != nil {
+			report("idle-connections", "FAIL dial %s", errnoName(err))
+			return
+		}
+		fds = append(fds, fd)
+	}
+	time.Sleep(5 * time.Second)
+	failed := 0
+	for _, fd := range fds {
+		if err := echoRound(fd, 512); err != nil {
+			failed++
+		}
+		unix.Close(fd)
+	}
+	report("idle-connections", "survived 32 connections idle for 5 s, %d failed afterwards", failed)
+}
+
+func guestReadsALittle(fd int) error {
+	_, err := unix.Read(fd, make([]byte, 4096))
+	return err
+}
+
+// guestChatters exchanges 200 small messages of varying size, like a TLS
+// handshake followed by small requests.
+func guestChatters(fd int) error {
+	for i := 0; i < 200; i++ {
+		if err := echoRound(fd, 1+(i*37)%1500); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func echoRound(fd, size int) error {
+	msg := make([]byte, size)
+	if _, err := unix.Write(fd, msg); err != nil {
+		return err
+	}
+	for got := 0; got < size; {
+		n, err := unix.Read(fd, msg[got:])
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("closed after %d of %d bytes", got, size)
+		}
+		got += n
+	}
+	return nil
 }
 
 func guestKeepsWriting(fd int) error {

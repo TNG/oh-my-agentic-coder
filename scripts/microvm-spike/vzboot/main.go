@@ -37,6 +37,7 @@ const (
 	closeAfterReadPort  = 1026
 	closeAfterWritePort = 1027
 	halfClosePort       = 1028
+	streamPort          = 1029
 	pingPort            = 2000
 )
 
@@ -213,6 +214,15 @@ func serveHostClose(dev *vz.VirtioSocketDevice) error {
 		closeAfterWritePort: func(c *vz.VirtioSocketConnection) {
 			c.Write(make([]byte, 64<<10))
 			c.Close()
+		},
+		streamPort: func(c *vz.VirtioSocketConnection) {
+			defer c.Close()
+			buf := make([]byte, 64<<10)
+			for {
+				if _, err := c.Write(buf); err != nil {
+					return
+				}
+			}
 		},
 		halfClosePort: func(c *vz.VirtioSocketConnection) {
 			defer c.Close()

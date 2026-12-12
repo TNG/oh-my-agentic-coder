@@ -56,7 +56,7 @@ report() {
   local label="$1" log="$2" runner_log="$3"
   {
     echo "== $label"
-    grep 'SPIKE vsock-\|SPIKE disk-\|SPIKE host-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
+    grep 'SPIKE vsock-\|SPIKE disk-\|SPIKE host-\|SPIKE guest-\|SPIKE small-\|SPIKE idle-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
     if ! grep -q 'SPIKE done' "$log" 2>/dev/null; then
       echo "VM stopped before the guest finished"
       python3 scripts/microvm-spike/crash-summary.py "$STARTED"
