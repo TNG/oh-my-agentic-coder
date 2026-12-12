@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+// Runtimes for --runtime.
+const (
+	RuntimeBuiltin = "builtin"
+	RuntimeMicroVM = "microvm"
+)
+
 // Flags captures the `omac sandbox run` command-line overrides. All
 // list-valued flags are repeatable and merge additively into the
 // loaded profile; --block-net and --workdir-access replace.
@@ -31,6 +37,7 @@ type Flags struct {
 	AuditRunID    string   // --audit-run-id <id>: inherit parent's run_id ("" = mint fresh)
 	AuditMode     string   // --audit-mode <start|serve>: inherit parent's mode ("" = start)
 	SandboxLog    string   // --sandbox-log <path>: write runtime diagnostics here ("" = resolve from the state dir)
+	Runtime       string   // --runtime <builtin|microvm>: where the inner command runs ("" = builtin)
 	InnerArgv     []string // everything after --
 
 	// Internal: the parent process passes its scan decision down. Not
@@ -233,6 +240,15 @@ func ParseFlags(args []string) (*Flags, error) {
 				return nil, err
 			}
 			f.SandboxLog = v
+		case "--runtime":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			if v != RuntimeBuiltin && v != RuntimeMicroVM {
+				return nil, fmt.Errorf("--runtime: %q is not %s or %s", v, RuntimeBuiltin, RuntimeMicroVM)
+			}
+			f.Runtime = v
 		case "--deny-scan-limit":
 			v, err := val(a)
 			if err != nil {

@@ -697,11 +697,23 @@ func TestParseFlagsErrors(t *testing.T) {
 		{"--read", "/x"},       // no -- separator
 		{"--read", "/x", "--"}, // no command after --
 		{"--read"},             // missing value
+		{"--runtime", "vm", "--", "x"},
 	}
 	for _, c := range cases {
 		if _, err := ParseFlags(c); err == nil {
 			t.Errorf("ParseFlags(%v) should fail", c)
 		}
+	}
+}
+
+func TestParseFlagsRuntime(t *testing.T) {
+	f, err := ParseFlags([]string{"--runtime", "microvm", "--", "true"})
+	if err != nil || f.Runtime != RuntimeMicroVM {
+		t.Fatalf("got %+v, %v", f, err)
+	}
+	f, err = ParseFlags([]string{"--", "true"})
+	if err != nil || f.Runtime != "" {
+		t.Fatalf("default runtime: %+v, %v", f, err)
 	}
 }
 

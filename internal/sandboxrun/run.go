@@ -133,6 +133,12 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
+	microVM := opts.Flags.Runtime == sandboxprofile.RuntimeMicroVM
+	if microVM {
+		if err := checkMicroVMProfile(merged, grants, opts.Flags.Learn); err != nil {
+			return fail("%v", err)
+		}
+	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile
 	grants.DenialDirName = den.MarkerDirName
@@ -279,6 +285,20 @@ func Run(opts Options) int {
 		return fail("prepare denial markers: %v", err)
 	}
 	defer markerCleanup()
+
+	if microVM {
+		diag.AnnouncePath()
+		env, err := filterServeAuthEnv(os.Environ(), merged.Environment, injected, opts.Flags.ProfileRef)
+		if err != nil {
+			fmt.Fprintln(stderr, "omac serve:", err)
+			return 1
+		}
+		code, err := runMicroVM(opts, merged, grants, env, proxy, logf, stderr)
+		if err != nil {
+			return fail("%v", err)
+		}
+		return code
+	}
 
 	if warn := unresolvedInnerCommandWarning(opts.Flags.InnerArgv); warn != "" {
 		fmt.Fprintln(stderr, warn)

@@ -179,9 +179,9 @@ func addToGroup(path, group, user string) error {
 // guest has no network device, so Docker sets up no NAT; containers reach
 // the proxy at the bridge address.
 func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
-	dockerd := filepath.Join(p.root, "usr/bin/dockerd")
-	if _, err := os.Stat(dockerd); err != nil {
-		return fmt.Errorf("docker is not installed in the guest image")
+	if _, err := os.Stat(filepath.Join(p.root, "usr/bin/dockerd")); err != nil {
+		fmt.Fprintln(os.Stderr, "omac guest: no Docker in the guest image; skipping it")
+		return nil
 	}
 	daemon := map[string]any{"iptables": false, "ip6tables": false}
 	client := map[string]any{}

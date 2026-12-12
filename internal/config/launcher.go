@@ -259,6 +259,24 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 					// Empty: filled by the selected harness at launch.
 					InnerCmd: nil,
 				},
+				// microvm runs the harness in a Linux microVM instead of
+				// under Seatbelt (macOS only, experimental). Same command
+				// shape as builtin, so every flag the launcher adds for
+				// omac's own sandbox applies to it as well.
+				"microvm": {
+					Command: []string{
+						"{{self}}", "sandbox", "run",
+						"--runtime", "microvm",
+						"--profile", "default",
+						"--allow-file", "{{socket}}",
+						"--read", "{{socket_dir}}",
+						"{{tmpdir_flags}}",
+						"--open-port", "{{tcp_port}}",
+						"--",
+						"{{inner_cmd}}", "{{inner_args}}",
+					},
+					InnerCmd: nil,
+				},
 				// Retained for transition: select with
 				// `omac start --sandbox-profile nono` or via config.
 				"nono": {
