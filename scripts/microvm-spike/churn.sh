@@ -38,7 +38,10 @@ scripts/microvm-spike/build-vzboot.sh "$D" >/dev/null
 
 "$D/hostbench" echo "$D/echo.sock" 2>/dev/null &
 ECHO_PID=$!
-CMDLINE="console=hvc0 $GUEST_CMDLINE omac.mode=churn"
+# MODE=churn (default): many short connections. MODE=load: data streamed
+# both ways with growing parallelism.
+MODE="${MODE:-churn}"
+CMDLINE="console=hvc0 $GUEST_CMDLINE omac.mode=$MODE"
 RESULTS="$D/results.txt"
 : >"$RESULTS"
 
@@ -46,7 +49,7 @@ report() {
   local label="$1" log="$2" runner_log="$3"
   {
     echo "== $label"
-    grep 'SPIKE vsock-churn\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
+    grep 'SPIKE vsock-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
     grep -iE 'error|panic' "$runner_log" 2>/dev/null | grep -v 'level=info' | sed 's/^/runner: /' | head -5 || true
   } >>"$RESULTS"
 }

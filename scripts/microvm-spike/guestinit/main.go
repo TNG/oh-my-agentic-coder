@@ -52,6 +52,12 @@ func main() {
 	if err := loopbackUp(); err != nil {
 		report("loopback", "FAIL %v", err)
 	}
+	if cmdlineValue("omac.mode", "") == "load" {
+		load()
+		report("done", "ok")
+		_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
+		return
+	}
 	if cmdlineValue("omac.mode", "") == "churn" {
 		churn()
 		report("done", "ok")

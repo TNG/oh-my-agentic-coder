@@ -68,9 +68,12 @@ dial right before the stop). A third run with a limit of 65,536 crashed the same
 at most 16 files, so the limit was not the cause. A double close of
 vsock connection descriptors in `Code-Hex/vz` is ruled out too: unpatched
 and patched `vzboot` both survive 2000 short connections, and the patched
-one still stops during `npm ci` (runner at most 13 files). Next run marks
-each step and splits npm into network-only and 9P-only steps, and collects
-Apple's Virtualization log after a stop. virtio-rng fixed the slow first TLS connection (2.1 s instead
+one still stops during `npm ci` (runner at most 13 files). The split run
+crashed in the network-only step (`npm ci` onto the VM's disk through the
+proxy; no 9P), and launchd logged that Apple's
+`com.apple.Virtualization.VirtualMachine` service process crashed. Next:
+its crash report, and `MODE=load churn.sh`, which streams data over vsock
+with 1 to 128 parallel connections. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
