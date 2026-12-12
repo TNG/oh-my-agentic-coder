@@ -82,10 +82,11 @@ i.e. on an event of a descriptor such as a vsock connection's socket.
 Every passing test had the guest close connections first; through the
 proxy the host side often closes first. `MODE=hostclose
 churn.sh`: the VM survives the host closing first in three ways (after
-reading, after writing, half-close). Next: function names for the
-crashing frames with `atos` (`crash-summary.py`), and three more
-connection patterns: the guest closing while the host still writes, small
-messages back and forth, and connections kept idle for 5 s. virtio-rng fixed the slow first TLS connection (2.1 s instead
+reading, after writing, half-close). It also survives the guest
+closing while the host still writes, small messages back and forth, and
+connections kept idle for 5 s. Next: function names for the crashing
+frames with `atos` (`crash-summary.py 0`), and slow readers on either side
+(flow control), as when npm unpacks while it downloads. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;

@@ -18,6 +18,7 @@ const (
 	hostCloseAfterWrite = 1027 // host writes 64 KiB, then closes; the guest reads late
 	hostHalfClose       = 1028 // host writes 64 KiB, shuts down its sending side, reads to EOF
 	hostStreams         = 1029 // host writes until the guest goes away
+	hostReadsSlowly     = 1031 // host reads 4 KiB at a time with pauses
 )
 
 // hostClose opens many connections to each port. Errors in the guest are
@@ -34,6 +35,8 @@ func hostClose() {
 		{"host-half-closes", hostHalfClose, guestReadsThenWrites},
 		{"guest-closes-while-host-writes", hostStreams, guestReadsALittle},
 		{"small-messages", echoPort, guestChatters},
+		{"guest-reads-slowly", hostStreams, guestReadsSlowly},
+		{"host-reads-slowly", hostReadsSlowly, guestWritesMuch},
 	}
 	for _, sc := range scenarios {
 		report(sc.name, "start")
@@ -94,6 +97,37 @@ func idleConnections() {
 		unix.Close(fd)
 	}
 	report("idle-connections", "survived 32 connections idle for 5 s, %d failed afterwards", failed)
+}
+
+// guestReadsSlowly reads 4 MiB in 4 KiB pieces with pauses, so the host
+// keeps running into a full buffer and has to wait (vsock flow control),
+// as when npm unpacks while it downloads.
+func guestReadsSlowly(fd int) error {
+	buf := make([]byte, 4096)
+	for got := 0; got < 4<<20; {
+		n, err := unix.Read(fd, buf)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("closed after %d bytes", got)
+		}
+		got += n
+		if (got/4096)%16 == 0 {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	return nil
+}
+
+func guestWritesMuch(fd int) error {
+	buf := make([]byte, 64<<10)
+	for sent := 0; sent < 4<<20; sent += len(buf) {
+		if _, err := unix.Write(fd, buf); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func guestReadsALittle(fd int) error {
