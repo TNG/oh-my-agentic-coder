@@ -52,7 +52,7 @@ func main() {
 	if err := loopbackUp(); err != nil {
 		report("loopback", "FAIL %v", err)
 	}
-	if mode, ok := map[string]func(){"load": load, "disk": diskLoad, "mix": mixLoad}[cmdlineValue("omac.mode", "")]; ok {
+	if mode, ok := map[string]func(){"load": load, "disk": diskLoad, "mix": mixLoad, "hostclose": hostClose}[cmdlineValue("omac.mode", "")]; ok {
 		mode()
 		report("done", "ok")
 		_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)

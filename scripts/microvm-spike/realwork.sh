@@ -119,6 +119,7 @@ e=$(now_ms)
   grep -iE 'error|panic|stopped' "$D/vfkit.log" | sed 's/^/runner: /' || true
   grep -v 'SPIKE ' "$LOG" | grep -iE 'panic|oops|crng init|Out of memory' | sed 's/^/kernel: /' || true
   if ! grep -q 'SPIKE realwork-done' "$LOG"; then
+    python3 scripts/microvm-spike/crash-summary.py "$(( s / 1000 ))"
     # Apple's virtualization service logs why it stopped the VM.
     echo "== macOS log, Virtualization (last 5 minutes)"
     log show --last 5m --style compact \

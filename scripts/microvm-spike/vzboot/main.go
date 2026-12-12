@@ -33,7 +33,11 @@ const (
 	fsPort    = 1024
 	echoPort  = 1025
 	proxyPort = 1030
-	pingPort  = 2000
+	// Ports where the host ends connections first (guest mode hostclose).
+	closeAfterReadPort  = 1026
+	closeAfterWritePort = 1027
+	halfClosePort       = 1028
+	pingPort            = 2000
 )
 
 type options struct {
@@ -176,6 +180,9 @@ func run(o options) error {
 		defer c.Close()
 		io.Copy(c, c)
 	})
+	if err := serveHostClose(dev); err != nil {
+		return err
+	}
 	if o.ping {
 		go ping(dev, o.timeout)
 	}
@@ -193,6 +200,37 @@ func run(o options) error {
 			return fmt.Errorf("guest did not stop within %v", o.timeout)
 		}
 	}
+}
+
+// serveHostClose serves the ports where the host side ends each connection
+// first, in the three ways the guest's hostclose mode tests.
+func serveHostClose(dev *vz.VirtioSocketDevice) error {
+	handlers := map[uint32]func(*vz.VirtioSocketConnection){
+		closeAfterReadPort: func(c *vz.VirtioSocketConnection) {
+			io.ReadFull(c, make([]byte, 4096))
+			c.Close()
+		},
+		closeAfterWritePort: func(c *vz.VirtioSocketConnection) {
+			c.Write(make([]byte, 64<<10))
+			c.Close()
+		},
+		halfClosePort: func(c *vz.VirtioSocketConnection) {
+			defer c.Close()
+			c.Write(make([]byte, 64<<10))
+			if cw, ok := rawConn(c).(interface{ CloseWrite() error }); ok {
+				cw.CloseWrite()
+			}
+			io.Copy(io.Discard, c)
+		},
+	}
+	for port, h := range handlers {
+		ln, err := dev.Listen(port)
+		if err != nil {
+			return err
+		}
+		go acceptLoop(ln, h)
+	}
+	return nil
 }
 
 func acceptLoop(ln *vz.VirtioSocketListener, handle func(*vz.VirtioSocketConnection)) {
@@ -223,16 +261,21 @@ func ping(dev *vz.VirtioSocketDevice, timeout time.Duration) {
 	fmt.Println("vzboot: ping reply: <none>")
 }
 
-// connFD returns the socket descriptor behind conn. The vz package does
-// not expose it for guest connections, so this reads the unexported
-// rawConn field. Spike only; a product binding would expose the
-// descriptor directly.
-func connFD(conn net.Conn) (int, error) {
-	if vc, ok := conn.(*vz.VirtioSocketConnection); ok {
-		f := reflect.ValueOf(vc).Elem().FieldByName("rawConn")
-		conn = reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface().(net.Conn)
+// rawConn returns the net.Conn behind a vsock connection. The vz package
+// keeps it unexported, so this reads the field through reflection. Spike
+// only; a product binding would expose it directly.
+func rawConn(conn net.Conn) net.Conn {
+	vc, ok := conn.(*vz.VirtioSocketConnection)
+	if !ok {
+		return conn
 	}
-	sc, ok := conn.(syscall.Conn)
+	f := reflect.ValueOf(vc).Elem().FieldByName("rawConn")
+	return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface().(net.Conn)
+}
+
+// connFD returns the socket descriptor behind conn.
+func connFD(conn net.Conn) (int, error) {
+	sc, ok := rawConn(conn).(syscall.Conn)
 	if !ok {
 		return -1, fmt.Errorf("%T has no descriptor", conn)
 	}

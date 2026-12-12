@@ -41,6 +41,7 @@ ECHO_PID=$!
 # MODE=churn (default): many short connections. MODE=load: data streamed
 # both ways with growing parallelism. MODE=disk: parallel writes and reads
 # on a scratch disk. MODE=mix: disk and load at the same time.
+# MODE=hostclose: the host side ends connections first (vzboot only).
 # CPUS and MEMORY default to realwork.sh's VM size.
 MODE="${MODE:-churn}"
 CPUS="${CPUS:-4}"
@@ -49,13 +50,17 @@ truncate -s 8g "$D/scratch.img"
 CMDLINE="console=hvc0 $GUEST_CMDLINE omac.mode=$MODE"
 RESULTS="$D/results.txt"
 : >"$RESULTS"
+STARTED=$(date +%s)
 
 report() {
   local label="$1" log="$2" runner_log="$3"
   {
     echo "== $label"
-    grep 'SPIKE vsock-\|SPIKE disk-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
-    grep -q 'SPIKE done' "$log" 2>/dev/null || echo "VM stopped before the guest finished"
+    grep 'SPIKE vsock-\|SPIKE disk-\|SPIKE host-\|SPIKE done' "$log" 2>/dev/null || echo "no result lines"
+    if ! grep -q 'SPIKE done' "$log" 2>/dev/null; then
+      echo "VM stopped before the guest finished"
+      python3 scripts/microvm-spike/crash-summary.py "$STARTED"
+    fi
     grep -iE 'error|panic' "$runner_log" 2>/dev/null | grep -v 'level=info' | sed 's/^/runner: /' | head -5 || true
   } >>"$RESULTS"
 }

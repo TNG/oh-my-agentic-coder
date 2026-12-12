@@ -74,9 +74,14 @@ proxy; no 9P), and launchd logged that Apple's
 `com.apple.Virtualization.VirtualMachine` service process crashed. `MODE=load
 churn.sh` (2 vCPUs, 1 GiB, no disk) streamed 256 MiB each way over 1 to
 128 parallel vsock connections at 600 to 830 MiB/s without a crash under
-`vzboot`, so vsock load alone is not the trigger. Next: the crash report,
-and `MODE=disk` / `MODE=mix` at realwork's size (4 vCPUs, 4 GiB) with a
-scratch disk, since `npm ci` writes to the VM's disk while it downloads. virtio-rng fixed the slow first TLS connection (2.1 s instead
+`vzboot`, so vsock load alone is not the trigger. Disk load (16 writers,
+about 4 GB/s) and disk plus vsock load together do not crash it either.
+The crash report: `EXC_BREAKPOINT` (a Swift runtime check failing on
+purpose) in the service's code, called from a dispatch source handler,
+i.e. on an event of a descriptor such as a vsock connection's socket.
+Every passing test had the guest close connections first; through the
+proxy the host side often closes first. Next: `MODE=hostclose
+churn.sh`, where the host ends connections first in three ways. virtio-rng fixed the slow first TLS connection (2.1 s instead
 of 14.9 s). Results up to the crash
   for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
   the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
