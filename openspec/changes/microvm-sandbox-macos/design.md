@@ -145,9 +145,12 @@ architecture.
 - **VM stops under real load:** in the spike, Virtualization.framework
   stopped the VM ("hypervisor virtualization error") during `npm ci`, with
   vfkit and with an in-process runner. Ruled out so far: SME, the open-file
-  limit, and a descriptor double close in `Code-Hex/vz`. 2000 short vsock
-  connections alone do not trigger it. Open until the spike finds the
-  trigger; it blocks the runtime.
+  limit, a descriptor double close in `Code-Hex/vz`, many short vsock
+  connections, heavy vsock or disk load. The crash report shows a Swift
+  runtime check in Apple's `com.apple.Virtualization.VirtualMachine`
+  service failing in a dispatch source handler. Open until the spike finds
+  the trigger; it blocks the runtime and needs an Apple feedback report
+  once reproduced.
 - **Shutdown:** the guest agent reports the harness exit code over the
   control channel and powers off; the runner force-stops after 10 s. On
   SIGINT/SIGTERM the runner asks the guest to stop the harness, then stops the
