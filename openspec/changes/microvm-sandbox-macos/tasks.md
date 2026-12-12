@@ -244,7 +244,7 @@ of 14.9 s). Results up to the crash
 
 ## 2. Guest image (`scripts/guest-image/`, CI)
 
-- [ ] 2.1 Reproducible build script: kernel with 9P and vsock, initrd, root
+- [x] 2.1 *(build.sh: kernel, initramfs with omac as /init, Debian root disk; package versions not pinned yet)* Reproducible build script: kernel with 9P and vsock, initrd, root
   filesystem with Docker Engine, OpenSSH client, git, curl, Node.js LTS, sudo,
   CA certificates
 - [ ] 2.2 CI job builds arm64 and x86-64, publishes release assets, prints
@@ -270,37 +270,37 @@ of 14.9 s). Results up to the crash
 
 ## 4. Guest agent (`omac guest`, Linux build)
 
-- [ ] 4.1 Init helper: mounts each export at its host path, cache disk at
+- [x] 4.1 *(exports mounted at host paths; the user takes the host user name, uid and gid; no cache disk yet)* Init helper: mounts each export at its host path, cache disk at
   `/var/cache/omac`, creates user `agent` with host uid/gid, `sudo`, `docker`
   group
-- [ ] 4.2 Control channel (JSON lines): env and argv in, exit code out, resize
+- [x] 4.2 *(a "control" stream with JSON messages on the multiplexed session connection)* Control channel (JSON lines): env and argv in, exit code out, resize
   and stop in
-- [ ] 4.3 Relays to vsock for proxy, facade (TCP and Unix socket),
+- [x] 4.3 *(all but the serve port; services are named streams on one connection)* Relays to vsock for proxy, facade (TCP and Unix socket),
   `open_port`; listeners for `listen_port` and the serve port; proxy listener
   on the Docker bridge gateway
 - [ ] 4.4 `omac guest connect <host> <port>` and the SSH client config with
   `ProxyCommand`
-- [ ] 4.5 Docker daemon and client proxy config
+- [x] 4.5 Docker daemon and client proxy config
 - [ ] 4.6 Harness install from its recipe onto the cache disk, version pinned
   to the host version; guest-only login paths bind-mounted from the cache disk
-- [ ] 4.7 PTY for the harness, power-off after exit
+- [x] 4.7 PTY for the harness, power-off after exit
 
 ## 5. Host runner (`internal/microvm`, wired into `omac sandbox run`)
 
-- [ ] 5.1 `Hypervisor` interface and `vfkit` implementation; the VM config
+- [x] 5.1 *(vfkit only, no interface yet; `host.Run`)* `Hypervisor` interface and `vfkit` implementation; the VM config
   builder has no way to add a network device or virtio-fs
-- [ ] 5.2 Launcher profile `microvm` (`internal/config/launcher.go`) and the
+- [x] 5.2 *(profile done; settings are environment variables (OMAC_MICROVM_*) instead of a config block for now)* Launcher profile `microvm` (`internal/config/launcher.go`) and the
   global-only `microvm:` config block with defaults and validation
-- [ ] 5.3 Grant → export mapping; launcher plumbing grants (facade socket, PTY
+- [x] 5.3 *(folders only; single-file and write-only grants are refused or skipped with a notice)* Grant → export mapping; launcher plumbing grants (facade socket, PTY
   folder, session temp) replaced as in design D4; error for `env-only`
-- [ ] 5.4 Per-service vsock endpoints with fixed host targets; refuse and audit
+- [x] 5.4 *(refusals are logged, not yet audit events)* Per-service vsock endpoints with fixed host targets; refuse and audit
   unknown ports
 - [ ] 5.5 Proxy: in microVM sessions accept `CONNECT host:N` for `N` in
   `allow_tcp_connect`, keep hard denies, audit each tunnel
-- [ ] 5.6 Root disk clone, cache disk create/attach/lock, cleanup on every
+- [x] 5.6 *(clone and cleanup only; no cache disk, PID file or stale-VM cleanup yet)* Root disk clone, cache disk create/attach/lock, cleanup on every
   exit path, PID file and stale-VM cleanup
 - [ ] 5.7 Generated Seatbelt profile for `vfkit` (from spike 1.5)
-- [ ] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
+- [x] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
 - [ ] 5.9 Serve mode: harness port forward; OpenCode Desktop entry unchanged
 - [ ] 5.10 Sandbox briefing variant and `sandbox/denied` answers for this
   runtime
@@ -315,7 +315,7 @@ of 14.9 s). Results up to the crash
 
 ## 7. Diagnostics
 
-- [ ] 7.1 `omac doctor` checks from design D11
+- [x] 7.1 *(image complete, initramfs not older than omac, vfkit installed)* `omac doctor` checks from design D11
 - [ ] 7.2 `omac setup --microvm`: download the image and install the
   harnesses ahead of the first session
 
@@ -334,9 +334,9 @@ of 14.9 s). Results up to the crash
 - [ ] 8.5 Unit, proxy: `CONNECT host:22` allowed only when 22 is in
   `allow_tcp_connect` and only for microVM sessions; metadata hosts denied
 - [ ] 8.6 Unit: image hash verification and cache disk conflict handling
-- [ ] 8.7 Guard: a test that fails if the VM config ever contains a network
+- [x] 8.7 Guard: a test that fails if the VM config ever contains a network
   device or a virtio-fs share
-- [ ] 8.8 Integration, macOS: boot, `id`, `sudo true`,
+- [ ] 8.8 *(scripts/guest-image/e2e.sh covers this by hand on a Mac; not run yet)* Integration, macOS: boot, `id`, `sudo true`,
   `docker run hello-world` through a test proxy, exit code propagation, root
   disk removed afterwards
 - [ ] 8.9 Integration: as root in the guest, `ip link` shows only `lo`; UDP to
@@ -352,11 +352,11 @@ of 14.9 s). Results up to the crash
 
 ## 9. Docs
 
-- [ ] 9.1 `docs/configuration.md`: `microvm` runtime and `microvm:` block
+- [x] 9.1 *(in docs/advanced/microvm.md, linked from configuration.md; no config block yet)* `docs/configuration.md`: `microvm` runtime and `microvm:` block
 - [ ] 9.2 `docs/security.md`: threat model and comparison table from the
   design, the file server's two layers, `allow_tcp_connect` tunnels, the D9
   result
-- [ ] 9.3 `docs/troubleshooting.md`: missing `vfkit`, cache disk in use, slow
+- [x] 9.3 *(image missing, kernel panic, unsupported profile settings)* `docs/troubleshooting.md`: missing `vfkit`, cache disk in use, slow
   file access, logging in to a harness inside the VM, SSH keys need
   `override_deny`
 - [ ] 9.4 ADR index and README documentation list link ADR 0003
