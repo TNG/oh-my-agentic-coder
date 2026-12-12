@@ -196,11 +196,29 @@ else
 fi
 timed docker-pull docker pull -q alpine:3.20
 timed docker-run docker run --rm alpine:3.20 echo hello
-out=$(docker run --rm -e https_proxy=http://172.17.0.1:3128 alpine:3.20 wget -qO- https://example.com 2>&1 | head -c 2000)
+# Containers reach the proxy at the bridge address. Docker's client
+# configuration hands the proxy settings to every container, as the
+# product would. BusyBox wget sends only http:// through a proxy.
+mkdir -p /root/.docker
+cat >/root/.docker/config.json <<JSON
+{"proxies": {"default": {
+  "httpProxy": "http://172.17.0.1:3128",
+  "httpsProxy": "http://172.17.0.1:3128",
+  "noProxy": "localhost,127.0.0.1"
+}}}
+JSON
+r container-proxy-env "$(docker run --rm alpine:3.20 sh -c 'echo "$HTTPS_PROXY"' 2>&1)"
+out=$(docker run --rm alpine:3.20 wget -qO- http://example.com 2>&1 | head -c 2000)
 if grep -q "Example Domain" <<<"$out"; then
   r container-via-proxy "ok"
 else
   r container-via-proxy "FAIL $(head -c 120 <<<"$out")"
+fi
+out=$(docker run --rm alpine:3.20 sh -c 'unset HTTP_PROXY http_proxy; wget -qO- -T 5 http://93.184.215.14' 2>&1 | head -c 200)
+if grep -q "Example Domain" <<<"$out"; then
+  r container-direct "FAIL reachable without proxy"
+else
+  r container-direct "ok unreachable ($(head -c 80 <<<"$out"))"
 fi
 r container-bind-9p "$(docker run --rm -v /work/repo:/src:ro alpine:3.20 sh -c 'ls /src | wc -l' 2>&1) entries"
 

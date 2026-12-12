@@ -58,7 +58,7 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   the kernel cache; the minimal allow list is still open)* Run `vfkit` under `sandbox-exec` with no user-file access; record
   the mach services and paths Virtualization.framework needs (design D9)
 - [x] 1.6 APFS clone of a 2 GB image: time and disk usage. Result: 7 ms
-- [ ] 1.7 *(first `realwork.sh` run, M5 Pro, `cache=mmap`: the VM was
+- [x] 1.7 *(first `realwork.sh` run, M5 Pro, `cache=mmap`: the VM was
   stopped by the hypervisor during `npm ci` ("hypervisor virtualization
   error"); likely SME, which Apple's hypervisor does not support in guests;
   `arm64.nosme` did not help; the second run points to vfkit running out of
@@ -126,6 +126,13 @@ of 14.9 s). Results up to the crash
   the first HTTPS request 14.9 s, because the kernel's random generator
   needed 15 s to start without an entropy device)* `dockerd` in the guest pulling through the proxy over vsock; a
   container reaching the proxy via the bridge gateway
+  Third run (kernel config v2): `dockerd` starts in 1.5 s (overlay2),
+  `docker pull alpine` through the proxy 3.1 s (Docker Hub hosts only),
+  `docker run` 0.5 s, a container mounting the shared folder works. The
+  container proxy check used BusyBox wget, which does not proxy https://;
+  next run checks http:// through the proxy, the proxy settings Docker's
+  client configuration hands to containers, and that a container cannot
+  get out directly
 - [x] 1.8 `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
   vsock to `github.com:22`. Result (`realwork.sh`, `nc -X connect` as
   ProxyCommand): connection established, GitHub answers "Permission denied
