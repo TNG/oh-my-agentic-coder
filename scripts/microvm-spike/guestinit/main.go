@@ -186,6 +186,13 @@ func fileChecks(root string) {
 	expectDenied("create-.envrc", filepath.Join(root, ".envrc"), createFile)
 	expectDenied("create-sub/.env.local", filepath.Join(root, "sub", ".env.local"), createFile)
 
+	// Listing a folder that holds a denied file must still work: Go's
+	// os.ReadDir fails as a whole if it has to stat an entry and cannot.
+	if ents, err := os.ReadDir(root); err != nil {
+		report("list-with-denied-entry", "FAIL %v", err)
+	} else {
+		report("list-with-denied-entry", "ok %d entries", len(ents))
+	}
 	if target, err := os.Readlink(filepath.Join(root, "keys")); err != nil {
 		report("symlink-readlink", "FAIL %v", err)
 	} else {

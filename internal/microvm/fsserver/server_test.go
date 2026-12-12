@@ -269,8 +269,13 @@ func TestReaddirListsDeniedNamesWithoutOpeningThem(t *testing.T) {
 			t.Errorf("listing lacks %q: %v", want, ents)
 		}
 	}
-	if d := ents.Find("sub"); d != nil && d.Type != p9.TypeDir {
-		t.Errorf("sub has type %v, want a folder", d.Type)
+	// The guest kernel hands Type to getdents unchanged, so it must be a
+	// Linux DT_* value. Denied entries get it from the listing, without a
+	// lookup; otherwise a guest program would stat them and fail.
+	for name, want := range map[string]uint8{"sub": dtDir, "main.go": dtReg, "keys": dtLnk, ".env": dtReg, "creds.key": dtDir} {
+		if d := ents.Find(name); d == nil || uint8(d.Type) != want {
+			t.Errorf("%s: got %+v, want d_type %d", name, d, want)
+		}
 	}
 }
 

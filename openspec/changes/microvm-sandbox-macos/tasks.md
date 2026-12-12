@@ -68,13 +68,36 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   fills the recipes and guest-only paths (design D7)
 - [ ] 1.10 Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
   return to the proposal
-- [ ] 1.11 *(script ready: `run.sh` now measures each layer; the file
-  server alone, in memory without VM or Seatbelt, takes 0.08 ms per create,
-  0.025 ms per stat and 0.06 ms per read, about a tenth of the in-guest
-  time)* File-access latency: compare the 1.3 numbers with host-native
-  access and with a virtio-fs share of the same folder (benchmark only, not
-  for the product), then try more connections per export and larger
-  attribute caching for read-only exports
+- [ ] 1.11 File-access latency. First full measurement (M-series Mac,
+  macOS 26.5.2), per file with one worker:
+
+  | | Mac disk | virtio-fs (reference) | 9P `loose` | 9P `mmap` |
+  |---|---|---|---|---|
+  | create | 0.04 ms | 0.25 ms | 0.61 ms | 0.82 ms |
+  | stat | 0.002 ms | 0.03 ms | 0.001 ms | 0.49 ms |
+  | read | 0.01 ms | 0.13 ms | 0.41 ms | 0.93 ms |
+  | list 1000 entries | 0.4 ms | 1.1 ms | 7 ms | 286 ms |
+
+  - One vsock round trip (guest, VZ, vfkit's relay, Unix socket) costs
+    55 µs. The confined file server adds about 30 µs per request (host-side
+    9P client: 0.12 ms per create, 0.06 ms per stat, 0.09 ms per read).
+    A guest file operation takes several 9P requests, so it costs a few
+    hundred microseconds.
+  - Eight workers on one connection: reads 7 times faster, creates in one
+    folder only 2 times (virtio-fs: 1.7 times). One connection per export
+    is enough.
+  - 9P with `cache=loose` is 2.4 to 3 times slower than virtio-fs for
+    create and read, and faster for stat and listing.
+  - The slow listing with `cache=mmap` was a server bug: Rreaddir carried
+    QID types instead of Linux `d_type` values, so the guest had to stat
+    every entry, and Go's `os.ReadDir` failed on a folder holding a denied
+    file. Fixed; the guest now checks that listing such a folder works.
+
+  Next: rerun after the fix; then decide the cache mode per export
+  (`loose` for read-only exports; `mmap` for read-write ones, where the
+  user edits the same files on the host), and whether removing vfkit's
+  relay hop with in-process Virtualization.framework bindings (design D1)
+  is worth the code signing
 
 ## 2. Guest image (`scripts/guest-image/`, CI)
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"sort"
@@ -44,8 +45,8 @@ type node struct {
 	dirFD    int // -1 unless a folder
 
 	mu      sync.Mutex
-	file    *os.File // set by Open/Create for non-folders
-	listing []string // Readdir snapshot, taken at offset 0
+	file    *os.File   // set by Open/Create for non-folders
+	listing []dirEntry // Readdir snapshot, taken at offset 0
 }
 
 var _ p9.File = (*node)(nil)
@@ -365,9 +366,58 @@ func (n *node) UnlinkAt(name string, flags uint32) error {
 	return errno(unix.Unlinkat(n.dirFD, name, f))
 }
 
-// Readdir lists names. Entries the policy denies are listed too, as
-// Seatbelt lists them, but they are not stat'ed; their QID is derived
-// from the name.
+type dirEntry struct {
+	name  string
+	dtype uint8 // Linux DT_* value
+}
+
+// Linux d_type values. The guest kernel passes the Rreaddir type field
+// straight to getdents, so it must be one of these, not a QID type.
+const (
+	dtUnknown = 0
+	dtFIFO    = 1
+	dtChr     = 2
+	dtDir     = 4
+	dtBlk     = 6
+	dtReg     = 8
+	dtLnk     = 10
+	dtSock    = 12
+)
+
+func dtypeOf(m fs.FileMode) uint8 {
+	switch {
+	case m.IsRegular():
+		return dtReg
+	case m&fs.ModeDir != 0:
+		return dtDir
+	case m&fs.ModeSymlink != 0:
+		return dtLnk
+	case m&fs.ModeNamedPipe != 0:
+		return dtFIFO
+	case m&fs.ModeSocket != 0:
+		return dtSock
+	case m&fs.ModeCharDevice != 0:
+		return dtChr
+	case m&fs.ModeDevice != 0:
+		return dtBlk
+	}
+	return dtUnknown
+}
+
+func qidTypeOf(dtype uint8) p9.QIDType {
+	switch dtype {
+	case dtDir:
+		return p9.TypeDir
+	case dtLnk:
+		return p9.TypeSymlink
+	}
+	return p9.TypeRegular
+}
+
+// Readdir lists entries with their types taken from the host's folder
+// listing, so the guest needs no lookup per entry. Entries the policy
+// denies are listed too, as Seatbelt lists them, but never looked up;
+// their QID path is derived from the name.
 func (n *node) Readdir(offset uint64, count uint32) (p9.Dirents, error) {
 	if n.dirFD < 0 {
 		return nil, linux.ENOTDIR
@@ -375,45 +425,49 @@ func (n *node) Readdir(offset uint64, count uint32) (p9.Dirents, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if offset == 0 || n.listing == nil {
-		names, err := n.readNames()
+		entries, err := n.readEntries()
 		if err != nil {
 			return nil, err
 		}
-		n.listing = names
+		n.listing = entries
 	}
 	var out p9.Dirents
 	for i := offset; i < uint64(len(n.listing)) && uint32(len(out)) < count; i++ {
-		name := n.listing[i]
-		qid := syntheticQID(name)
-		if !n.ex.policy.denied(n.ex.root, n.childRel(name)) {
-			if q, err := n.childQID(name); err == nil {
+		e := n.listing[i]
+		qid := syntheticQID(e.name, e.dtype)
+		if !n.ex.policy.denied(n.ex.root, n.childRel(e.name)) {
+			if q, err := n.childQID(e.name); err == nil {
 				qid = q
 			}
 		}
-		out = append(out, p9.Dirent{QID: qid, Offset: i + 1, Type: qid.Type, Name: name})
+		out = append(out, p9.Dirent{QID: qid, Offset: i + 1, Type: p9.QIDType(e.dtype), Name: e.name})
 	}
 	return out, nil
 }
 
-func (n *node) readNames() ([]string, error) {
+func (n *node) readEntries() ([]dirEntry, error) {
 	fd, err := unix.Openat(n.dirFD, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, errno(err)
 	}
 	f := os.NewFile(uintptr(fd), ".")
 	defer f.Close()
-	names, err := f.Readdirnames(-1)
+	ents, err := f.ReadDir(-1)
 	if err != nil {
 		return nil, errno(err)
 	}
-	sort.Strings(names)
-	return names, nil
+	out := make([]dirEntry, 0, len(ents))
+	for _, e := range ents {
+		out = append(out, dirEntry{name: e.Name(), dtype: dtypeOf(e.Type())})
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].name < out[b].name })
+	return out, nil
 }
 
-func syntheticQID(name string) p9.QID {
+func syntheticQID(name string, dtype uint8) p9.QID {
 	h := fnv.New64a()
 	h.Write([]byte(name))
-	return p9.QID{Type: p9.TypeRegular, Path: h.Sum64()}
+	return p9.QID{Type: qidTypeOf(dtype), Path: h.Sum64()}
 }
 
 func (n *node) Readlink() (string, error) {
