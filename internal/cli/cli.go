@@ -150,14 +150,16 @@ func commands() map[string]Command {
 		"setup":      {Name: "setup", Short: "Provision omac's built-in skills into installed harnesses' skills dirs.", Run: runSetup},
 		"plugin":     {Name: "plugin", Short: "Install client-side harness bridge plugins (e.g. opencode-desktop).", Run: runPlugin},
 		"sandbox":    {Name: "sandbox", Short: "Built-in kernel sandbox (run|stage2).", Run: runSandbox},
-		"doctor":     {Name: "doctor", Short: "Run sanity checks.", Run: runDoctor},
-		"diagnose":   {Name: "diagnose", Short: "Explain why a run failed: blocked connections + config clashes.", Run: runDiagnose},
-		"update":     {Name: "update", Short: "Check GitHub for a newer release and install it.", Run: runUpdate},
-		"manifest":   {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest},
-		"approvals":  {Name: "approvals", Short: "List and revoke stored sidecar endpoint approvals.", Run: runApprovals},
-		"cache":      {Name: "cache", Short: "Manage the tool cache (clear [--all]).", Run: runCache},
-		"desktop":    {Name: "desktop", Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).", Run: runDesktop},
-		"version":    {Name: "version", Short: "Print version.", Run: runVersion},
+		// Hidden: the microVM guest's PID 1 and agent.
+		"guest":     {Name: "guest", Short: "MicroVM guest side (init|agent).", Run: runGuest},
+		"doctor":    {Name: "doctor", Short: "Run sanity checks.", Run: runDoctor},
+		"diagnose":  {Name: "diagnose", Short: "Explain why a run failed: blocked connections + config clashes.", Run: runDiagnose},
+		"update":    {Name: "update", Short: "Check GitHub for a newer release and install it.", Run: runUpdate},
+		"manifest":  {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest},
+		"approvals": {Name: "approvals", Short: "List and revoke stored sidecar endpoint approvals.", Run: runApprovals},
+		"cache":     {Name: "cache", Short: "Manage the tool cache (clear [--all]).", Run: runCache},
+		"desktop":   {Name: "desktop", Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).", Run: runDesktop},
+		"version":   {Name: "version", Short: "Print version.", Run: runVersion},
 	}
 }
 

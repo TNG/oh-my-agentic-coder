@@ -101,7 +101,9 @@ func (p *fakePlatform) Mount(m protocol.Mount, cache string) error {
 func (p *fakePlatform) PrepareUser(u protocol.User) error {
 	return p.record(fmt.Sprintf("user %s %d", u.Name, u.UID))
 }
-func (p *fakePlatform) StartDocker(port int) error { return p.record(fmt.Sprintf("docker %d", port)) }
+func (p *fakePlatform) StartDocker(proxyURL string, u protocol.User) error {
+	return p.record("docker " + proxyURL)
+}
 
 func (p *fakePlatform) Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error) {
 	if err := p.record("start " + s.Argv[0]); err != nil {

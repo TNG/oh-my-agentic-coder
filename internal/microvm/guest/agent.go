@@ -23,7 +23,7 @@ type Platform interface {
 	SetHostname(name string) error
 	Mount(m protocol.Mount, cache string) error
 	PrepareUser(u protocol.User) error
-	StartDocker(proxyPort int) error
+	StartDocker(proxyURL string, u protocol.User) error
 	Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error)
 }
 
@@ -248,7 +248,7 @@ func (a *Agent) apply(cfg protocol.Config) error {
 		}
 	}
 	if cfg.Docker {
-		if err := a.Platform.StartDocker(cfg.ProxyPort); err != nil {
+		if err := a.Platform.StartDocker(cfg.ProxyURL, cfg.User); err != nil {
 			return fmt.Errorf("start docker: %w", err)
 		}
 	}

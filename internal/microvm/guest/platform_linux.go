@@ -1,0 +1,433 @@
+//go:build linux
+
+package guest
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/microvm/protocol"
+)
+
+// linuxPlatform works on the root file system mounted at root; the harness
+// is chrooted there.
+type linuxPlatform struct {
+	root string
+}
+
+func (p *linuxPlatform) SetClock(s int64) error {
+	tv := unix.NsecToTimeval(time.Unix(s, 0).UnixNano())
+	return unix.Settimeofday(&tv)
+}
+
+func (p *linuxPlatform) SetHostname(name string) error {
+	return unix.Sethostname([]byte(name))
+}
+
+// Mount connects to the host's file server, names the export, and hands
+// the connection to the kernel's 9P client.
+func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
+	fd, err := vsockDial(protocol.FilesPort)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if _, err := unix.Write(fd, []byte(m.Export+"\n")); err != nil {
+		return err
+	}
+	target := filepath.Join(p.root, m.Path)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return err
+	}
+	if cache == "" {
+		cache = "mmap"
+	}
+	var flags uintptr
+	if m.ReadOnly {
+		flags |= unix.MS_RDONLY
+	}
+	data := fmt.Sprintf("trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=524288,cache=%s", fd, fd, cache)
+	return unix.Mount(m.Export, target, "9p", flags, data)
+}
+
+func vsockDial(port uint32) (int, error) {
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	if err := unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_HOST, Port: port}); err != nil {
+		unix.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// PrepareUser adds the host user's account to the guest, with
+// passwordless sudo and membership in the docker group, and creates its
+// home folder.
+func (p *linuxPlatform) PrepareUser(u protocol.User) error {
+	if u.UID == 0 {
+		return nil
+	}
+	name := u.Name
+	passwd := filepath.Join(p.root, "etc/passwd")
+	if owner, ok := lookupColon(passwd, 2, strconv.Itoa(u.UID)); ok {
+		name = owner
+	} else {
+		if _, taken := lookupColon(passwd, 0, name); taken || name == "" {
+			name = "agent"
+		}
+		line := fmt.Sprintf("%s:x:%d:%d::%s:/bin/bash\n", name, u.UID, u.GID, u.Home)
+		if err := appendFile(passwd, line); err != nil {
+			return err
+		}
+	}
+	group := filepath.Join(p.root, "etc/group")
+	if _, ok := lookupColon(group, 2, strconv.Itoa(u.GID)); !ok {
+		if err := appendFile(group, fmt.Sprintf("%s:x:%d:\n", name, u.GID)); err != nil {
+			return err
+		}
+	}
+	if err := addToGroup(group, "docker", name); err != nil {
+		return err
+	}
+	sudoers := filepath.Join(p.root, "etc/sudoers.d")
+	if err := os.MkdirAll(sudoers, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(sudoers, "omac"), []byte(name+" ALL=(ALL) NOPASSWD:ALL\n"), 0o440); err != nil {
+		return err
+	}
+	home := filepath.Join(p.root, u.Home)
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return err
+	}
+	return os.Lchown(home, u.UID, u.GID)
+}
+
+// lookupColon finds the line of a colon-separated file whose field col is
+// value, and returns its first field.
+func lookupColon(path string, col int, value string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Split(sc.Text(), ":")
+		if len(fields) > col && fields[col] == value {
+			return fields[0], true
+		}
+	}
+	return "", false
+}
+
+func appendFile(path, line string) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.WriteString(line)
+	return err
+}
+
+func addToGroup(path, group, user string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(data), "\n")
+	changed := false
+	for i, line := range lines {
+		fields := strings.Split(line, ":")
+		if len(fields) != 4 || fields[0] != group {
+			continue
+		}
+		members := strings.FieldsFunc(fields[3], func(r rune) bool { return r == ',' })
+		for _, m := range members {
+			if m == user {
+				return nil
+			}
+		}
+		fields[3] = strings.Join(append(members, user), ",")
+		lines[i] = strings.Join(fields, ":")
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644)
+}
+
+// StartDocker configures Docker for the proxy and starts the daemon. The
+// guest has no network device, so Docker sets up no NAT; containers reach
+// the proxy at the bridge address.
+func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
+	dockerd := filepath.Join(p.root, "usr/bin/dockerd")
+	if _, err := os.Stat(dockerd); err != nil {
+		return fmt.Errorf("docker is not installed in the guest image")
+	}
+	daemon := map[string]any{"iptables": false, "ip6tables": false}
+	client := map[string]any{}
+	if proxyURL != "" {
+		daemon["proxies"] = map[string]string{
+			"http-proxy": proxyURL, "https-proxy": proxyURL, "no-proxy": "localhost,127.0.0.1",
+		}
+		forContainers := bridgeURL(proxyURL)
+		client["proxies"] = map[string]any{"default": map[string]string{
+			"httpProxy": forContainers, "httpsProxy": forContainers, "noProxy": "localhost,127.0.0.1",
+		}}
+	}
+	if err := writeJSON(filepath.Join(p.root, "etc/docker/daemon.json"), daemon, 0, 0); err != nil {
+		return err
+	}
+	if u.Home != "" {
+		if err := writeJSON(filepath.Join(p.root, u.Home, ".docker/config.json"), client, u.UID, u.GID); err != nil {
+			return err
+		}
+	}
+	logf, err := os.OpenFile(filepath.Join(p.root, "var/log/omac-dockerd.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command("/usr/bin/dockerd")
+	cmd.Path = "/usr/bin/dockerd"
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: p.root, Setsid: true}
+	if err := cmd.Start(); err != nil {
+		logf.Close()
+		return err
+	}
+	go func() { cmd.Wait(); logf.Close() }()
+	return nil
+}
+
+// bridgeURL is proxyURL with its host replaced by the Docker bridge
+// address, where containers reach the guest's proxy listener.
+func bridgeURL(proxyURL string) string {
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		return proxyURL
+	}
+	u.Host = "172.17.0.1:" + u.Port()
+	return u.String()
+}
+
+func writeJSON(path string, v any, uid, gid int) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	if uid != 0 {
+		_ = os.Lchown(filepath.Dir(path), uid, gid)
+		return os.Lchown(path, uid, gid)
+	}
+	return nil
+}
+
+// Start runs the harness chrooted into the root file system as u, on a
+// terminal connected to tty when s.TTY is set, otherwise with its output
+// on tty.
+func (p *linuxPlatform) Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error) {
+	if len(s.Argv) == 0 {
+		return nil, errors.New("empty command")
+	}
+	path, err := p.lookPath(s.Argv[0], s.Env)
+	if err != nil {
+		return nil, err
+	}
+	cmd := &exec.Cmd{Path: path, Args: s.Argv, Env: s.Env, Dir: s.Dir}
+	attr := &syscall.SysProcAttr{Chroot: p.root, Setsid: true}
+	if u.UID != 0 {
+		groups := []uint32{}
+		if gid, ok := groupID(filepath.Join(p.root, "etc/group"), "docker"); ok {
+			groups = append(groups, uint32(gid))
+		}
+		attr.Credential = &syscall.Credential{Uid: uint32(u.UID), Gid: uint32(u.GID), Groups: groups}
+	}
+	cmd.SysProcAttr = attr
+
+	proc := &linuxProcess{cmd: cmd, copied: make(chan struct{})}
+	if s.TTY {
+		master, slave, err := openPTY()
+		if err != nil {
+			return nil, err
+		}
+		if s.Rows > 0 && s.Cols > 0 {
+			_ = unix.IoctlSetWinsize(int(master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: s.Rows, Col: s.Cols})
+		}
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+		attr.Setctty = true
+		attr.Ctty = 0
+		if err := cmd.Start(); err != nil {
+			master.Close()
+			slave.Close()
+			return nil, err
+		}
+		slave.Close()
+		proc.master = master
+		go func() { io.Copy(master, tty) }()
+		go func() {
+			io.Copy(tty, master) // ends with EIO once the terminal's last user exits
+			close(proc.copied)
+		}()
+		return proc, nil
+	}
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out := &lockedWriter{w: tty}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	go func() { io.Copy(stdin, tty); stdin.Close() }()
+	close(proc.copied)
+	return proc, nil
+}
+
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// lookPath finds name in the harness's PATH inside the root file system.
+func (p *linuxPlatform) lookPath(name string, env []string) (string, error) {
+	if strings.Contains(name, "/") {
+		return name, nil
+	}
+	pathVar := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			pathVar = v
+		}
+	}
+	for _, dir := range filepath.SplitList(pathVar) {
+		candidate := filepath.Join(dir, name)
+		if fi, err := os.Stat(filepath.Join(p.root, candidate)); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("%s is not installed in the guest (searched %s)", name, pathVar)
+}
+
+func groupID(path, name string) (int, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Split(sc.Text(), ":")
+		if len(fields) >= 3 && fields[0] == name {
+			id, err := strconv.Atoi(fields[2])
+			return id, err == nil
+		}
+	}
+	return 0, false
+}
+
+// openPTY opens a new pseudo-terminal from the devpts instance at /dev/pts.
+func openPTY() (master, slave *os.File, err error) {
+	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fd := int(m.Fd())
+	if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
+		m.Close()
+		return nil, nil, fmt.Errorf("unlock pty: %w", err)
+	}
+	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil {
+		m.Close()
+		return nil, nil, fmt.Errorf("pty number: %w", err)
+	}
+	s, err := os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		m.Close()
+		return nil, nil, err
+	}
+	return m, s, nil
+}
+
+type linuxProcess struct {
+	cmd    *exec.Cmd
+	master *os.File
+	copied chan struct{}
+}
+
+func (p *linuxProcess) Resize(rows, cols uint16) error {
+	if p.master == nil {
+		return nil
+	}
+	return unix.IoctlSetWinsize(int(p.master.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Row: rows, Col: cols})
+}
+
+var signals = map[string]syscall.Signal{
+	"INT": syscall.SIGINT, "TERM": syscall.SIGTERM, "HUP": syscall.SIGHUP, "KILL": syscall.SIGKILL,
+}
+
+// Signal sends the signal to the harness's process group.
+func (p *linuxProcess) Signal(name string) error {
+	sig, ok := signals[name]
+	if !ok {
+		return fmt.Errorf("unknown signal %q", name)
+	}
+	return syscall.Kill(-p.cmd.Process.Pid, sig)
+}
+
+func (p *linuxProcess) Wait() (int, error) {
+	err := p.cmd.Wait()
+	select {
+	case <-p.copied:
+	case <-time.After(2 * time.Second):
+	}
+	if p.master != nil {
+		p.master.Close()
+	}
+	if err == nil {
+		return 0, nil
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return 1, err
+	}
+	if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal()), nil
+	}
+	return exit.ExitCode(), nil
+}

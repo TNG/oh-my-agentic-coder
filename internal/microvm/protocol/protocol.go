@@ -103,6 +103,9 @@ type Config struct {
 	// address (containers reach it at the Docker bridge address); 0 means
 	// no proxy.
 	ProxyPort int `json:"proxy_port,omitempty"`
+	// ProxyURL is the proxy as the harness's environment names it, with
+	// the session token, for programs the guest itself configures (Docker).
+	ProxyURL string `json:"proxy_url,omitempty"`
 	// FacadePort and FacadeSocket are where the guest listens for the
 	// facade, at the same port and path as on the host.
 	FacadePort   int    `json:"facade_port,omitempty"`
