@@ -1,6 +1,6 @@
 //go:build darwin
 
-package microvm
+package microvm_test
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 
 	"github.com/hugelgupf/p9/p9"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/microvm"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/fsserver"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
@@ -56,7 +57,7 @@ func TestIntegrationSeatbeltAloneDeniesProtectedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := json.Marshal(FileServerConfig{
+	cfg, err := json.Marshal(microvm.FileServerConfig{
 		Exports: []fsserver.Export{{Name: "ws", HostPath: wd, Access: fsserver.ReadWrite}},
 	})
 	if err != nil {
@@ -71,7 +72,7 @@ func TestIntegrationSeatbeltAloneDeniesProtectedFiles(t *testing.T) {
 	guest := os.NewFile(uintptr(fds[0]), "guest")
 	host := os.NewFile(uintptr(fds[1]), "host")
 	var stderr bytes.Buffer
-	cmd := ChildCommand(argv, wd, host, &stderr)
+	cmd := microvm.ChildCommand(argv, wd, host, &stderr)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -124,16 +125,4 @@ func TestIntegrationSeatbeltAloneDeniesProtectedFiles(t *testing.T) {
 	}
 }
 
-func read(root p9.File, names ...string) (string, error) {
-	_, f, err := root.Walk(names)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	if _, _, err := f.Open(p9.ReadOnly); err != nil {
-		return "", err
-	}
-	buf := make([]byte, 4096)
-	n, err := f.ReadAt(buf, 0)
-	return string(buf[:n]), err
-}
+var read = microvm.ReadFileForTest
