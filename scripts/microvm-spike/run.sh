@@ -10,6 +10,8 @@ set -euo pipefail
 CACHE_MODES="${CACHE_MODES:-mmap loose}"
 SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
 mkdir -p "$SPIKE_CACHE"
+# See realwork.sh: no SME in guests under Apple's hypervisor.
+GUEST_CMDLINE="${GUEST_CMDLINE:-arm64.nosme}"
 
 die() { echo "spike: $*" >&2; exit 1; }
 
@@ -99,8 +101,9 @@ boot_vm() {
 
   local start; start=$(date +%s)
   ${@+"$@"} vfkit --cpus 2 --memory 2048 \
-    --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 omac.cache=$cache$CMDLINE_EXTRA\"" \
+    --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 $GUEST_CMDLINE omac.cache=$cache$CMDLINE_EXTRA\"" \
     --device "virtio-serial,logFilePath=$log" \
+    --device virtio-rng \
     --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
     --device "virtio-vsock,port=1025,socketURL=$D/echo.sock" \
     --device "virtio-vsock,port=2000,socketURL=$D/ping.sock,connect" \
@@ -164,7 +167,7 @@ boot_vz() {
   FS_PID=$!
   for _ in $(seq 50); do [[ -S "$D/fds.sock" ]] && break; sleep 0.1; done
   local start; start=$(date +%s)
-  "$D/vzboot" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "console=hvc0 omac.cache=$cache" \
+  "$D/vzboot" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "console=hvc0 $GUEST_CMDLINE omac.cache=$cache" \
     -console "$log" -fd-socket "$D/fds.sock" >"$D/vzboot-$label.log" 2>&1 || true
   local took=$(( $(date +%s) - start ))
   kill "$FS_PID" 2>/dev/null || true

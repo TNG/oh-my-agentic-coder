@@ -14,6 +14,10 @@ SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
 KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
 CACHE="${CACHE:-mmap}"
 mkdir -p "$SPIKE_CACHE"
+# Apple's hypervisor does not support SME in guests; on chips that have it
+# (M4 and later), a guest kernel using SME gets the VM stopped with
+# "hypervisor virtualization error".
+GUEST_CMDLINE="${GUEST_CMDLINE:-arm64.nosme}"
 
 die() { echo "realwork: $*" >&2; exit 1; }
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time*1000'; }
@@ -64,8 +68,9 @@ echo "realwork: booting the guest (several minutes: npm and Docker downloads)"
 LOG="$D/console.log"
 s=$(now_ms)
 vfkit --cpus 4 --memory 4096 \
-  --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)\"" \
+  --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 $GUEST_CMDLINE omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)\"" \
   --device "virtio-serial,logFilePath=$LOG" \
+  --device virtio-rng \
   --device "virtio-blk,path=$D/root.img" \
   --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
   --device "virtio-vsock,port=1030,socketURL=$D/proxy.sock" \
@@ -80,7 +85,9 @@ e=$(now_ms)
 
 {
   echo "== guest (cache=$CACHE), wall time $(( (e - s) / 1000 )) s"
-  grep 'SPIKE ' "$LOG" || { echo "no SPIKE lines; vfkit log:"; tail -20 "$D/vfkit.log"; echo "console:"; tail -40 "$LOG"; }
+  grep 'SPIKE ' "$LOG" || { echo "no SPIKE lines; console:"; tail -40 "$LOG"; }
+  grep -iE 'error|panic' "$D/vfkit.log" | sed 's/^/vfkit: /' || true
+  grep -v 'SPIKE ' "$LOG" | grep -iE 'panic|oops|crng init|Out of memory' | sed 's/^/kernel: /' || true
   echo "== proxy: destinations"
   awk '{ if ($1 == "CONNECT") print $1, $2; else print $1, $2, $3 }' "$D/proxy.log" | sed 's/:$//' | sort | uniq -c | sort -rn | head -20
   echo "== fs-listen log"

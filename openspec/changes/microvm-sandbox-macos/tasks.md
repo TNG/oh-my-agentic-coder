@@ -58,7 +58,15 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   the kernel cache; the minimal allow list is still open)* Run `vfkit` under `sandbox-exec` with no user-file access; record
   the mach services and paths Virtualization.framework needs (design D9)
 - [x] 1.6 APFS clone of a 2 GB image: time and disk usage. Result: 7 ms
-- [ ] 1.7 *(script ready: `realwork.sh`)* `dockerd` in the guest pulling through the proxy over vsock; a
+- [ ] 1.7 *(first `realwork.sh` run, M5 Pro, `cache=mmap`: the VM was
+  stopped by the hypervisor during `npm ci` ("hypervisor virtualization
+  error"); likely SME, which Apple's hypervisor does not support in guests;
+  retry with `arm64.nosme` and a virtio-rng device. Results up to the crash
+  for the 834-file repository: `git status` 2.4 s cold and 1.0 s warm on
+  the shared folder, 54 ms on the Mac, 40 ms and 1 ms on the VM's disk;
+  copying the repository from the shared folder to the VM's disk 5.4 s;
+  the first HTTPS request 14.9 s, because the kernel's random generator
+  needed 15 s to start without an entropy device)* `dockerd` in the guest pulling through the proxy over vsock; a
   container reaching the proxy via the bridge gateway
 - [ ] 1.8 *(script ready: `realwork.sh`, with `nc -X connect` as the
   ProxyCommand)* `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
