@@ -14,6 +14,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/prefs"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
@@ -682,5 +683,28 @@ func TestStartProtectedWatchNotesAfterContinue(t *testing.T) {
 	}
 	if got := reportText(w); *calls != 0 || strings.Contains(got, "needed") {
 		t.Errorf("report without a question = %q (ask calls %d), want no note", got, *calls)
+	}
+}
+
+func TestStartProtectedWatchReportsLaunchMatchesAsDenied(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	dotenv := filepath.Join(workdir, ".env")
+	if err := os.WriteFile(dotenv, []byte("SECRET=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &sandboxprofile.Profile{}
+	p.Workdir.Access = sandboxprofile.AccessReadWrite
+	checker := sandboxrun.NewProtectedPathSet(p)
+	argv := []string{"/omac", "sandbox", "run", "--", "true"}
+
+	w, _, err := startProtectedWatch(&Env{}, audit.Nop(), checker, sandboxPlan{Native: true, Policy: p}, argv, workdir, sandboxrun.WatchTuning{})
+	if err != nil || w == nil {
+		t.Fatalf("watch did not start: %v", err)
+	}
+	defer reportText(w)
+
+	if rule, ok := checker.IsProtected(dotenv); !ok || rule != sandboxdeny.RuleProtectedName {
+		t.Errorf("IsProtected(%q) = %q, %v; want %q, true", dotenv, rule, ok, sandboxdeny.RuleProtectedName)
 	}
 }

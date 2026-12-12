@@ -43,6 +43,7 @@ type ProtectedScan struct {
 	roots       []string
 	protected   []string
 	params      denyScanParams
+	globs       []string // the protected names the scan looked for
 }
 
 // ScanProtected scans the folders the sandbox will grant for protected files
@@ -68,6 +69,7 @@ func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask S
 		roots:       roots,
 		protected:   protected,
 		params:      denyScanParamsFor(p),
+		globs:       globs,
 	}
 	matches := map[string]bool{}
 	for {

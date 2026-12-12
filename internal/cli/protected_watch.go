@@ -101,9 +101,10 @@ var scanAskFor = func(env *Env, profilePath string) sandboxrun.ScanAsk {
 // is stored in the user-global prefs; the file stays protected at launch
 // and only the repeated warning is skipped.
 //
-// Every path is tagged into the facade's protected set so
-// GET /sandbox/denied answers honestly, and audit-logged even when the
-// user ignores its warning.
+// The launch scan's matches and every path created later are tagged into
+// the facade's protected set so GET /sandbox/denied answers honestly. A
+// path created later is audit-logged even when the user ignores its
+// warning.
 //
 // argv is the expanded sandbox argv: its flags are parsed and merged
 // onto the policy profile exactly like the sandbox child does, so the
@@ -129,6 +130,7 @@ func startProtectedWatch(env *Env, a audit.Auditor, checker *sandboxrun.Protecte
 	if err != nil {
 		return nil, nil, err
 	}
+	checker.AddLaunchScan(scan)
 	decision := scan.SandboxFlags()
 	for i := 0; i+1 < len(decision); i += 2 {
 		argv = injectSandboxFlag(argv, decision[i], decision[i+1])

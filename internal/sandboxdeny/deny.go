@@ -50,6 +50,11 @@ type Text struct {
 // file is readable until the session is restarted.
 const RuleMidSession = "mid-session"
 
+// RuleProtectedName tags a file or folder the sandbox hides because of
+// its name: a built-in name such as .env, or a filesystem.deny entry
+// without a path.
+const RuleProtectedName = "protected-name"
+
 // Default returns the compiled-in denial text. Neutral wording: never
 // classifies the protected resource as a "secret" or "credential" —
 // only states it is intentionally restricted.
