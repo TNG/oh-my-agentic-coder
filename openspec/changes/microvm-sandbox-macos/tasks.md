@@ -97,9 +97,32 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   (`loose` for read-only exports; `mmap` for read-write ones, where the
   user edits the same files on the host), and whether removing vfkit's
   relay hop with in-process Virtualization.framework bindings (design D1)
-  is worth the code signing. *(Chosen next: `vzboot` boots the guest
-  in-process and passes file-server connections as descriptors; runs
-  `vz-direct-*` in `run.sh`.)*
+  is worth the code signing.
+
+  Second measurement, after the `d_type` fix and with `vzboot` (guest run
+  in-process through Virtualization.framework, file-server connections
+  passed as descriptors, no relay), per file with one worker:
+
+  | | vfkit, `mmap` | in-process, `mmap` | vfkit, `loose` | in-process, `loose` | virtio-fs |
+  |---|---|---|---|---|---|
+  | vsock round trip | 59 µs | 40 µs | 54 µs | 41 µs | |
+  | create | 0.81 ms | 0.65 ms | 0.61 ms | 0.55 ms | 0.28 ms |
+  | stat | 0.50 ms | 0.43 ms | 0.001 ms | 0.001 ms | 0.03 ms |
+  | read | 0.92 ms | 0.80 ms | 0.41 ms | 0.42 ms | 0.13 ms |
+  | list 1000 entries | 7.7 ms | 7.5 ms | 7.4 ms | 11.3 ms | 1.1 ms |
+
+  - The `d_type` fix works: listing with `mmap` went from 286 ms to 8 ms,
+    and listing a folder that holds `.env` succeeds.
+  - Running the VM in-process cuts the round trip by about a third and
+    small-file operations by 10 to 20 % with `mmap`, less with `loose`.
+    9P stays 2 to 3 times slower than virtio-fs for create and read. The
+    remaining cost is the number of 9P requests per guest operation times
+    about 40 µs transport plus about 30 µs in the confined server.
+  - Conclusion so far: the in-process VM is a real but modest gain, not
+    worth cgo and a code-signed omac on its own. Keep vfkit (design D1) and
+    record the in-process runner as a later optimization. The larger lever
+    is the request count per operation (next: count requests per guest
+    operation in the server)
 
 ## 2. Guest image (`scripts/guest-image/`, CI)
 
