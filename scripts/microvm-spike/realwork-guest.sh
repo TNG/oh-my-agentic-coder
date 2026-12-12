@@ -134,6 +134,23 @@ fi
 
 git config --global --add safe.directory '*'
 
+# --- Coherence: does the guest see changes made on the Mac? realwork.sh
+# watches for coherence-ready, then changes coherence.txt and creates
+# coherence-new.txt in the shared folder.
+step coherence
+printf 'written by the guest\n' >/work/repo/coherence.txt
+cat /work/repo/coherence.txt >/dev/null
+ls /work/repo >/dev/null
+r coherence-ready "waiting 5 s for the Mac to change the file"
+sleep 5
+r coherence-changed-file "guest reads: $(cat /work/repo/coherence.txt)"
+if [[ -f /work/repo/coherence-new.txt ]]; then
+  r coherence-new-file "visible"
+else
+  r coherence-new-file "not visible"
+fi
+rm -f /work/repo/coherence.txt /work/repo/coherence-new.txt
+
 # --- git on the shared project and on the VM disk
 step git
 cd /work/repo || { r git "FAIL no /work/repo"; exit 1; }

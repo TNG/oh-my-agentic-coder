@@ -84,6 +84,12 @@ echo "== runner: $RUNNER, proxy: $PROXY_DESC, open-file limit: $(ulimit -n)" >>"
 
 echo "realwork: booting the guest (several minutes: npm and Docker downloads)"
 LOG="$D/console.log"
+# Coherence check: once the guest has read coherence.txt, change it here.
+(
+  for _ in $(seq 1500); do grep -q 'SPIKE coherence-ready' "$LOG" 2>/dev/null && break; sleep 0.2; done
+  printf 'changed on the Mac\n' >"$W/repo/coherence.txt"
+  printf 'created on the Mac\n' >"$W/repo/coherence-new.txt"
+) &
 s=$(now_ms)
 CMDLINE="console=hvc0 $GUEST_CMDLINE omac.cache=$CACHE omac.mode=realwork omac.time=$(date +%s)"
 [[ "$PROXY_MUX" == 1 ]] && CMDLINE="$CMDLINE omac.proxymux=1"
