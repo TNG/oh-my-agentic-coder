@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -72,8 +71,7 @@ func TestIntegrationSeatbeltAloneDeniesProtectedFiles(t *testing.T) {
 	guest := os.NewFile(uintptr(fds[0]), "guest")
 	host := os.NewFile(uintptr(fds[1]), "host")
 	var stderr bytes.Buffer
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = host, host, &stderr
+	cmd := ChildCommand(argv, wd, host, &stderr)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

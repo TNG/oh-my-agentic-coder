@@ -132,7 +132,7 @@ func runSandboxFileListen(args []string, env *Env) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Fprintf(env.Stderr, "omac sandbox fs-listen: serving %d export(s) on %s\n", len(exports), *socket)
-	if err := microvm.ServeUnix(ctx, ln, argv, env.Stderr); err != nil {
+	if err := microvm.ServeUnix(ctx, ln, argv, roots[0], env.Stderr); err != nil {
 		return fail(err)
 	}
 	return ExitOK

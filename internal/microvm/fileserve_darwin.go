@@ -38,10 +38,22 @@ func ServeStdio(cfg FileServerConfig) error {
 	return s.ServeConn(stdio{os.Stdin, os.Stdout})
 }
 
+// ChildCommand prepares the confined file-server process for one guest
+// connection on conn. Its working folder is dir, which must be granted
+// by the child's Seatbelt profile: omac resolves its working folder at
+// startup and exits if it cannot.
+func ChildCommand(childArgv []string, dir string, conn *os.File, stderr io.Writer) *exec.Cmd {
+	cmd := exec.Command(childArgv[0], childArgv[1:]...)
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = conn, conn, stderr
+	return cmd
+}
+
 // ServeUnix accepts guest connections on ln and hands each one, as
-// stdin and stdout, to a new process started from childArgv. The child
-// is the confined file server; this process never touches the files.
-func ServeUnix(ctx context.Context, ln *net.UnixListener, childArgv []string, stderr io.Writer) error {
+// stdin and stdout, to a new process started from childArgv in dir. The
+// child is the confined file server; this process never touches the
+// files.
+func ServeUnix(ctx context.Context, ln *net.UnixListener, childArgv []string, dir string, stderr io.Writer) error {
 	go func() {
 		<-ctx.Done()
 		ln.Close()
@@ -54,21 +66,20 @@ func ServeUnix(ctx context.Context, ln *net.UnixListener, childArgv []string, st
 			}
 			return err
 		}
-		if err := startChild(conn, childArgv, stderr); err != nil {
+		if err := startChild(conn, childArgv, dir, stderr); err != nil {
 			fmt.Fprintln(stderr, "omac microvm: file server:", err)
 		}
 	}
 }
 
-func startChild(conn *net.UnixConn, childArgv []string, stderr io.Writer) error {
+func startChild(conn *net.UnixConn, childArgv []string, dir string, stderr io.Writer) error {
 	defer conn.Close()
 	f, err := conn.File()
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	cmd := exec.Command(childArgv[0], childArgv[1:]...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = f, f, stderr
+	cmd := ChildCommand(childArgv, dir, f, stderr)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
