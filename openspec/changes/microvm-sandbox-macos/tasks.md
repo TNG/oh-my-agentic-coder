@@ -1,0 +1,170 @@
+# Tasks: microvm-sandbox-macos
+
+Several pull requests. Section 0 gates everything; section 1 can start in
+parallel because it changes no code in the repo. Each later section is one
+reviewable PR behind the opt-in runtime, so `builtin` users see nothing until
+the docs PR.
+
+**Status (spike branch `feat/microvm-sandbox`):** issue and ADR 0003 drafted,
+file server built and unit-tested, VM spike script ready for a host run.
+Items marked *(spike)* exist as spike code that still needs review.
+
+## 0. Decision
+
+- [ ] 0.1 File the feature issue (problem, not solution: Docker, daemons,
+  root and Linux-only tooling are blocked under Seatbelt)
+- [x] 0.2 *(draft, status proposed)* Write ADR 0003 "MicroVM as a sandbox backend in omac's core",
+  amending ADR 0002 for this case and adopting its VM security requirements
+- [ ] 0.3 Architecture meeting accepts ADR 0003. If rejected, stop and rework
+  the proposal as a VM skill under ADR 0002
+- [ ] 0.4 Decide the guest base distribution (design, Open Questions)
+
+## 1. Spike (macOS, by hand, no repo code)
+
+`scripts/microvm-spike/run.sh` covers 1.1 to 1.6 in one host run (1.5 as a
+first probe only). 1.7 to 1.9 need a full root filesystem and come after.
+
+- [ ] 1.1 Boot an arm64 Linux kernel + initrd with `vfkit`, no network
+  device, no virtio-fs; record time to a shell
+- [ ] 1.2 vsock in both directions through vfkit's Unix-socket mapping; check
+  that the guest cannot reach a vsock port the host did not configure
+- [ ] 1.3 9P over vsock: a Go 9P server on the host, guest mounts with
+  `trans=fd` on a vsock stream. Measure `git status`, `npm ci` and a Gradle
+  build against the same work on a block disk, for `cache=mmap` and
+  `cache=loose`. Set a budget; if 9P misses it badly, try the SFTP fallback
+  (design D4)
+- [ ] 1.4 Run that 9P server under the SBPL the `builtin` generator produces
+  for a sample profile; check that a protected file in the export fails with
+  `EACCES` in the guest
+- [ ] 1.5 Run `vfkit` under `sandbox-exec` with no user-file access; record
+  the mach services and paths Virtualization.framework needs (design D9)
+- [ ] 1.6 APFS clone of a 2 GB image: time and disk usage
+- [ ] 1.7 `dockerd` in the guest pulling through the proxy over vsock; a
+  container reaching the proxy via the bridge gateway
+- [ ] 1.8 `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over
+  vsock to `github.com:22`
+- [ ] 1.9 For each harness (opencode, claude-code, codex, copilot, pi,
+  codewhale): Linux install source and command, where it stores its login on
+  Linux, and whether it starts with `HOME` set to a macOS-style path. This
+  fills the recipes and guest-only paths (design D7)
+- [ ] 1.10 Write results into the design; if 1.1, 1.2, 1.3 or 1.4 fail,
+  return to the proposal
+
+## 2. Guest image (`scripts/guest-image/`, CI)
+
+- [ ] 2.1 Reproducible build script: kernel with 9P and vsock, initrd, root
+  filesystem with Docker Engine, OpenSSH client, git, curl, Node.js LTS, sudo,
+  CA certificates
+- [ ] 2.2 CI job builds arm64 and x86-64, publishes release assets, prints
+  SHA-256
+- [ ] 2.3 Hashes compiled into omac per architecture; a test fails when the
+  embedded hash and the build manifest disagree
+- [ ] 2.4 Download, verify, cache under `~/.cache/omac/microvm/images/<sha>`;
+  mismatch is a hard error
+
+## 3. File server (`internal/microvm/fsserver`, `omac sandbox fs-server`)
+
+- [ ] 3.1 *(spike: folders, read-only and read-write; single-file and
+  write-only exports missing)* 9P2000.L server over a stream: one export per grant, with the
+  grant's access level, including single-file and write-only exports
+- [x] 3.2 *(spike)* Path resolution with fd-relative calls and `O_NOFOLLOW` /
+  `O_NOFOLLOW_ANY`; symlinks returned unresolved; `..` never leaves an export
+- [x] 3.3 *(spike)* Checks against resolved grants, protected paths, protected names,
+  `filesystem.deny` and `override_deny`, sharing the resolution code with
+  `builtin`; `EACCES` and an audit event on denial
+- [x] 3.4 *(spike)* Launch the server under the SBPL from the existing generator for the
+  same profile and flags; refuse to serve if applying it fails
+- [ ] 3.5 Fuzz target for the 9P message decoder
+
+## 4. Guest agent (`omac guest`, Linux build)
+
+- [ ] 4.1 Init helper: mounts each export at its host path, cache disk at
+  `/var/cache/omac`, creates user `agent` with host uid/gid, `sudo`, `docker`
+  group
+- [ ] 4.2 Control channel (JSON lines): env and argv in, exit code out, resize
+  and stop in
+- [ ] 4.3 Relays to vsock for proxy, facade (TCP and Unix socket),
+  `open_port`; listeners for `listen_port` and the serve port; proxy listener
+  on the Docker bridge gateway
+- [ ] 4.4 `omac guest connect <host> <port>` and the SSH client config with
+  `ProxyCommand`
+- [ ] 4.5 Docker daemon and client proxy config
+- [ ] 4.6 Harness install from its recipe onto the cache disk, version pinned
+  to the host version; guest-only login paths bind-mounted from the cache disk
+- [ ] 4.7 PTY for the harness, power-off after exit
+
+## 5. Host runner (`internal/microvm`, wired into `omac sandbox run`)
+
+- [ ] 5.1 `Hypervisor` interface and `vfkit` implementation; the VM config
+  builder has no way to add a network device or virtio-fs
+- [ ] 5.2 Launcher profile `microvm` (`internal/config/launcher.go`) and the
+  global-only `microvm:` config block with defaults and validation
+- [ ] 5.3 Grant → export mapping; launcher plumbing grants (facade socket, PTY
+  folder, session temp) replaced as in design D4; error for `env-only`
+- [ ] 5.4 Per-service vsock endpoints with fixed host targets; refuse and audit
+  unknown ports
+- [ ] 5.5 Proxy: in microVM sessions accept `CONNECT host:N` for `N` in
+  `allow_tcp_connect`, keep hard denies, audit each tunnel
+- [ ] 5.6 Root disk clone, cache disk create/attach/lock, cleanup on every
+  exit path, PID file and stale-VM cleanup
+- [ ] 5.7 Generated Seatbelt profile for `vfkit` (from spike 1.5)
+- [ ] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
+- [ ] 5.9 Serve mode: harness port forward; OpenCode Desktop entry unchanged
+- [ ] 5.10 Sandbox briefing variant and `sandbox/denied` answers for this
+  runtime
+- [ ] 5.11 Audit events `microvm.start`, `microvm.stop`,
+  `microvm.vsock_refused`
+
+## 6. Harnesses (`internal/config/harness.go`)
+
+- [ ] 6.1 Linux install recipe for all six harnesses (from spike 1.9)
+- [ ] 6.2 Guest-only login paths per harness
+- [ ] 6.3 Clear error for a harness whose recipe fails, naming it
+
+## 7. Diagnostics
+
+- [ ] 7.1 `omac doctor` checks from design D11
+- [ ] 7.2 `omac setup --microvm`: download the image and install the
+  harnesses ahead of the first session
+
+## 8. Tests
+
+- [ ] 8.1 Unit: grant → export mapping table, including single-file and
+  write-only grants, and the `env-only` error
+- [ ] 8.2 Unit, file server: `.env`, `*.key`, `~/.ssh`, `filesystem.deny`
+  names in nested folders are denied; `override_deny` lifts them; `..` and
+  symlink escapes fail; a symlink swapped in during a request does not escape
+- [ ] 8.3 Parity test: for a fixture tree and profile, the set of readable and
+  writable paths is the same under `builtin` and through the file server.
+  Guards against the two runtimes drifting apart
+- [ ] 8.4 Unit: vsock port table; no API takes a host address from the guest
+  except the proxy's `CONNECT`
+- [ ] 8.5 Unit, proxy: `CONNECT host:22` allowed only when 22 is in
+  `allow_tcp_connect` and only for microVM sessions; metadata hosts denied
+- [ ] 8.6 Unit: image hash verification and cache disk conflict handling
+- [ ] 8.7 Guard: a test that fails if the VM config ever contains a network
+  device or a virtio-fs share
+- [ ] 8.8 Integration, macOS: boot, `id`, `sudo true`,
+  `docker run hello-world` through a test proxy, exit code propagation, root
+  disk removed afterwards
+- [ ] 8.9 Integration: as root in the guest, `ip link` shows only `lo`; UDP to
+  `1.1.1.1:53` fails; an unlisted host port is unreachable; reading a
+  protected file in the workdir fails with `EACCES`
+- [ ] 8.10 Integration: `ssh` through the `ProxyCommand` to a test SSH server
+  on an `allow_tcp_connect` port works; on another port it fails
+- [ ] 8.11 E2E (model-free, like `TestOpenCodeShellCallDoesNotStall`):
+  `omac serve opencode` with `microvm`, `POST /api/shell` with `echo hi`, and
+  a facade call from inside the guest
+- [ ] 8.12 E2E smoke per harness: `omac start <harness>` with `microvm`
+  reaches the harness's ready state (version output or equivalent)
+
+## 9. Docs
+
+- [ ] 9.1 `docs/configuration.md`: `microvm` runtime and `microvm:` block
+- [ ] 9.2 `docs/security.md`: threat model and comparison table from the
+  design, the file server's two layers, `allow_tcp_connect` tunnels, the D9
+  result
+- [ ] 9.3 `docs/troubleshooting.md`: missing `vfkit`, cache disk in use, slow
+  file access, logging in to a harness inside the VM, SSH keys need
+  `override_deny`
+- [ ] 9.4 ADR index and README documentation list link ADR 0003

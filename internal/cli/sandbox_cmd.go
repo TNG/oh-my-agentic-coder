@@ -26,6 +26,12 @@ func runSandbox(args []string, env *Env) int {
 		err := sandboxrun.RunStage2(rest)
 		fmt.Fprintln(env.Stderr, "omac sandbox stage2:", err)
 		return ExitSandboxAbnormal
+	case "fs-server":
+		// Hidden, macOS: microVM file server child (spike).
+		return runSandboxFileServer(rest, env)
+	case "fs-listen":
+		// Hidden, macOS: serves exports on a Unix socket (spike).
+		return runSandboxFileListen(rest, env)
 	case "--help", "-h", "help":
 		printSandboxUsage(env)
 		return ExitOK

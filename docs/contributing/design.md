@@ -9,6 +9,7 @@ Larger decisions with the options that were considered are recorded as ADRs (arc
 
 - [ADR 0001: Optional consent per sidecar route](../adr/0001-optional-route-consent.md)
 - [ADR 0002: VM-based execution is kept as a sidecar feature, outside omac's core](../adr/0002-vm-execution-outside-core.md)
+- [ADR 0003: A microVM as a sandbox backend in omac's core](../adr/0003-microvm-sandbox-backend.md) (proposed)
 
 An ADR records one decision, and its title names that decision. Give each option the reason it was rejected, and make the record readable on its own: a future reader should not need the linked pull request or issue to know what was decided and why.
 

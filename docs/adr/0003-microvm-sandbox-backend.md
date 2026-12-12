@@ -1,0 +1,39 @@
+---
+title: "ADR 0003: A microVM as a sandbox backend in omac's core"
+description: Allow a built-in sandbox runtime that runs the harness inside a Linux microVM, as an exception to ADR 0002.
+---
+
+Status: proposed, not yet discussed in the architecture meeting. Design and spike: [`openspec/changes/microvm-sandbox-macos`](../../openspec/changes/microvm-sandbox-macos/proposal.md).
+
+## Context
+
+[ADR 0002](./0002-vm-execution-outside-core.md) keeps VM-based execution out of omac's core: no VM lifecycle, no `--vm` flag, no `omac vm` command. Its question was where *builds* run when the agent stays in the Seatbelt or bubblewrap sandbox and needs Docker, a daemon or another OS. Its answer was a skill.
+
+A different need has come up: running the agent itself in a VM. Inside a microVM (a small Linux VM that boots in a second or two) the agent can be root, run `dockerd`, open any port and install packages, because none of that touches the host. The VM boundary replaces Seatbelt as the isolation boundary. omac still decides what crosses it: which host files, which network hosts, which host ports, which skills.
+
+A skill cannot provide this. A skill is something the sandboxed agent calls; here the question is what the sandbox is.
+
+## Options
+
+**A. Do nothing.** Agents that need Docker or root keep using a VM skill per ADR 0002, one command at a time, with files copied back and forth.
+
+**B. A separate binary plugged in through the launcher template.** An `omac-microvm` binary is configured as a custom sandbox runtime. The core stays free of VM code, but the binary must re-implement or import the proxy, approval prompt, profile parsing and audit, and stay compatible with every flag the launcher passes.
+
+**C. A built-in runtime `microvm` (proposed).** Next to `builtin` and `nono`, selected the same way (`sandbox.default_profile`). It reuses the supervisor, profile, protected-path set, Seatbelt profile generator, proxy, prompt, facade and audit trail as they are.
+
+## Decision (proposed)
+
+Option C, as a narrow exception to ADR 0002:
+
+- The exception covers one thing: running the harness inside a VM as its sandbox. ADR 0002 still applies to running builds or commands on other machines. No `--vm` flag, no `omac vm` command, no target files.
+- The facade stays the only way for the agent to act outside its sandbox. The VM gets no network device; its only channel to the host is vsock, and the host decides what each vsock port connects to.
+- ADR 0002's security requirements for VM skills apply to this runtime: no host mounts beyond the profile's grants, no Docker socket or credentials from the host, network limits enforced outside the guest, one VM per session.
+- Host files reach the guest only through omac's own file server, which runs under the same Seatbelt profile the `builtin` runtime would apply. The runtime must never be weaker than `builtin` for host files.
+- macOS first. Linux hosts may follow with another hypervisor in a later decision.
+
+## Consequences
+
+- omac's core gains VM lifecycle code, a guest image to build and publish, a guest helper (a Linux build of omac) and a 9P file server. That is more code to maintain, which ADR 0002 wanted to avoid; the exception is limited to this runtime.
+- `vfkit` becomes an optional host dependency for users who select the runtime.
+- The default runtime stays `builtin`. Users who do not opt in see no change.
+- New trusted code that parses guest input: the 9P server. It runs confined by Seatbelt and must be fuzzed.

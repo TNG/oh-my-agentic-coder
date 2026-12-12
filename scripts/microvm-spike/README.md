@@ -1,0 +1,72 @@
+# MicroVM spike
+
+Throwaway checks for `openspec/changes/microvm-sandbox-macos` (tasks §1).
+Nothing here ships. It answers one question before any runtime code is
+written: can a Linux microVM on macOS reach host files **only** through
+omac's file server, and talk to the host **only** over vsock?
+
+Run it on the Mac itself, not inside an omac session. Virtualization.framework
+and nested Seatbelt profiles do not work inside the omac sandbox.
+
+## Prerequisites
+
+- Apple silicon Mac, macOS 13 or later
+- Go (the version in `go.mod`)
+- `vfkit`: `brew install vfkit`
+- About 1 GB of free disk for the one-time kernel download
+
+## Run
+
+```bash
+scripts/microvm-spike/run.sh
+```
+
+The script:
+
+1. Downloads the Kata Containers guest kernel once into
+   `~/.cache/omac-microvm-spike/` (it has vsock and 9P built in). Use
+   `KERNEL=/path/to/Image` to supply your own uncompressed arm64 kernel.
+2. Builds `omac`, a tiny Linux init program (`guestinit/`) and an initramfs
+   (`mkinitramfs/`) holding only that program.
+3. Creates a fixture project with `main.go`, `.env`, `sub/.env` and a symlink
+   `keys -> ~/.ssh`.
+4. Starts `omac sandbox fs-listen` on a Unix socket. Each guest connection is
+   served by a new `omac sandbox fs-server` process running under the same
+   Seatbelt profile the `builtin` runtime would use.
+5. Boots the VM with vfkit. The VM has **no network device and no shared
+   folders**. Its only devices are a console and two vsock ports: 1024
+   (guest to host, the file server) and 2000 (host to guest, a ping test).
+6. Inside the guest, `guestinit` mounts the project over 9P, tries to read
+   and create protected files, follows the symlink, measures file
+   performance against tmpfs, dials a vsock port the host did not configure,
+   and answers the host's ping. Then it powers off.
+7. Repeats with `cache=loose`, then once with vfkit itself under a Seatbelt
+   profile (no network, no reads under `$HOME`), then times an APFS clone.
+
+It ends with a block between `paste everything below` and `end`. Paste
+that block back into the conversation.
+
+## What a good result looks like
+
+| Line | Expected |
+|---|---|
+| `SPIKE interfaces` | `lo` only |
+| `SPIKE 9p-mount` | `ok` |
+| `SPIKE read-plain` | `ok "package main\n"` |
+| `SPIKE read-.env`, `read-.ENV`, `read-sub/.env`, `create-x.key` | `ok denied` |
+| `SPIKE symlink-follow` | `ok not reachable` |
+| `SPIKE write-owner` | your host uid (for example 501) |
+| `SPIKE vsock-unknown-port` | `ok refused` or `ok connected but closed at once` |
+| `SPIKE vsock-host-to-guest` | `ok received "ping"` |
+| `run: vfkit-under-seatbelt` | the same lines as the plain run |
+
+## If it fails
+
+- **No `SPIKE` lines at all:** the kernel did not boot. The block includes
+  the end of the vfkit log and console. A common cause is the quoting of
+  `cmdline=` in `--bootloader`; try running the printed vfkit command by
+  hand.
+- **`9p-mount: FAIL ... no such device`:** the kernel lacks 9P or its `fd`
+  transport. Supply another kernel with `KERNEL=`.
+- **Kata download fails:** set `KATA_VERSION` to a release that exists on
+  <https://github.com/kata-containers/kata-containers/releases>.

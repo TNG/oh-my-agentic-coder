@@ -58,7 +58,7 @@ func ApplyLandlockNet(connectPorts, bindPorts []int) error {
 			landlockNetABI, LandlockABI())
 	}
 	attr := unix.LandlockRulesetAttr{
-		Access_net: unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP,
+		Handled_access_net: unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP,
 	}
 	fdp, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET,
 		uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
