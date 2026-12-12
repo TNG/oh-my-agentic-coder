@@ -39,7 +39,7 @@ export GOFLAGS=-buildvcs=false
 go build -o "$D/omac" ./cmd/omac
 go build -o "$D/hostbench" ./scripts/microvm-spike/hostbench
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$D/guestinit" ./scripts/microvm-spike/guestinit
-go run ./scripts/microvm-spike/mkinitramfs -init "$D/guestinit" -o "$D/initramfs.cpio"
+go run ./scripts/guest-image/mkinitramfs -init "$D/guestinit" -o "$D/initramfs.cpio"
 # vzboot runs the VM in-process; it needs cgo and the virtualization
 # entitlement (an ad-hoc signature is enough on this Mac).
 (cd scripts/microvm-spike/vzboot && CGO_ENABLED=1 go build -o "$D/vzboot" .)

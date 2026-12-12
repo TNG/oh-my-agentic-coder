@@ -32,7 +32,7 @@ The script:
    transport, which 9P over vsock needs. Use `KERNEL=/path/to/Image` to supply
    your own uncompressed arm64 kernel.
 2. Builds `omac`, a tiny Linux init program (`guestinit/`) and an initramfs
-   (`mkinitramfs/`) holding only that program.
+   (`../guest-image/mkinitramfs/`) holding only that program.
 3. Creates a fixture project with `main.go`, `.env`, `sub/.env` and a symlink
    `keys -> ~/.ssh`.
 4. Starts `omac sandbox fs-listen` on a Unix socket. Each guest connection is
