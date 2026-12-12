@@ -422,12 +422,11 @@ is a Linux-only setting and is a launch error here, naming the field.
 
 ## Open Questions
 
-0. Dependency and build folders (`node_modules`, `.venv`, `target`,
+1. Guest base distribution: Debian slim (glibc, prebuilt toolchains work) or
+   Alpine (smaller, musl breaks some prebuilt binaries). Proposal: Debian
+   slim.
+2. Dependency and build folders (`node_modules`, `.venv`, `target`,
    `build`): keep them on the VM's disk (fast, but invisible to the user's
    editor on the Mac) or in the shared folder (visible, 6 to 100 times
    slower)? And which 9P cache mode for the `.git` folder, which `git
    status` reads in full each time?
-
-1. Guest base distribution: Debian slim (glibc, prebuilt toolchains work) or
-   Alpine (smaller, musl breaks some prebuilt binaries). Proposal: Debian
-   slim.
