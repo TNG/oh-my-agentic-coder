@@ -58,6 +58,36 @@ if [[ -d "$HOME/.config/opencode" ]]; then
   tar -C "$HOME/.config" -cf - --exclude node_modules --exclude '*.bak' --exclude service.json opencode \
     | tar -C "$STAGE" -xf -
 fi
+# Without plugins by default (KEEP_PLUGINS=1 keeps them): plugins may need
+# files only the Mac has. Providers that exist only through a plugin are
+# disabled, and a default model on one of them is dropped, so OpenCode
+# picks another (or MODEL=provider/model sets it).
+if [[ "${KEEP_PLUGINS:-}" != 1 && -f "$STAGE/opencode/opencode.json" ]]; then
+  rm -rf "$STAGE/opencode/plugins" "$STAGE/opencode/plugin"
+  MODEL="${MODEL:-}" python3 - "$STAGE/opencode/opencode.json" <<'PY'
+import json, os, sys
+path = sys.argv[1]
+cfg = json.load(open(path))
+cfg.pop("plugin", None)
+cfg.pop("plugins", None)
+providers = cfg.get("provider") or {}
+plugin_only = [name for name, p in providers.items()
+               if not (p.get("options") or {}).get("baseURL") and not p.get("npm")
+               and name not in ("anthropic", "openai", "openrouter")]
+for name in plugin_only:
+    providers.pop(name, None)
+disabled = cfg.setdefault("disabled_providers", [])
+disabled += [n for n in plugin_only if n not in disabled]
+for key in ("model", "small_model"):
+    if str(cfg.get(key, "")).split("/")[0] in plugin_only:
+        cfg.pop(key)
+if os.environ.get("MODEL"):
+    cfg["model"] = os.environ["MODEL"]
+json.dump(cfg, open(path, "w"), indent=2)
+print("opencode-spike: VM config without plugins; disabled", ", ".join(plugin_only) or "nothing",
+      "; model:", cfg.get("model", "OpenCode's default"))
+PY
+fi
 [[ -f "$HOME/.local/share/opencode/auth.json" ]] && cp "$HOME/.local/share/opencode/auth.json" "$STAGE/"
 PASSWORD="$(openssl rand -hex 16)"
 printf '%s' "$PASSWORD" >"$STAGE/password"

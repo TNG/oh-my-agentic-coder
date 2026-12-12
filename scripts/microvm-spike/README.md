@@ -226,6 +226,9 @@ OPENCODE_SERVER_PASSWORD=<password> opencode --server http://127.0.0.1:4596 <pro
 
 Your OpenCode configuration folder (without backups, `node_modules` and
 `service.json`, which omac's default profile denies) and `auth.json` are
-copied into the guest, so it uses your provider and model. The agent's
+copied into the guest. Plugins are left out, because they may need files
+only the Mac has; providers that only work through a plugin are disabled,
+and OpenCode picks another model (`MODEL=provider/model` sets one,
+`KEEP_PLUGINS=1` keeps the configuration as it is). The agent's
 tools run in the VM. Press Enter in the first terminal to stop it; the
 script then lists what the agent changed and where it connected to.
