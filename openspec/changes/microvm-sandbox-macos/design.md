@@ -122,6 +122,11 @@ architecture.
 - The kernel is built by omac, not taken from another project: 9P over vsock
   needs `CONFIG_NET_9P_FD`, which prebuilt VM kernels such as Kata's leave
   out (spike, tasks §1.3).
+- The kernel is a current stable release, not a series' first release:
+  the 9P client relies on the kernel's netfs layer, and 6.12.0 crashed
+  (stack overflow in netfs read retries) when a cached file had shrunk on
+  the host. Guests boot with `panic=-1`, so a kernel panic stops the VM
+  and the runner reports it.
 - The kernel configuration is explicit and has no loadable modules: the
   guest image ships none, so anything a stock configuration builds as a
   module is missing. The build checks every required option after
@@ -428,7 +433,11 @@ is a Linux-only setting and is a launch error here, naming the field.
 1. Guest base distribution: Debian slim (glibc, prebuilt toolchains work) or
    Alpine (smaller, musl breaks some prebuilt binaries). Proposal: Debian
    slim.
-2. Dependency and build folders (`node_modules`, `.venv`, `target`,
+2. Shared-folder caching: `mmap` sees host edits but makes `git status`
+   0.8 s warm; `loose` makes it 0.1 s but keeps stale sizes and contents
+   (spike). A middle ground (attribute caching with a short timeout, or
+   `loose` only for folders the host never writes) needs measuring.
+3. Dependency and build folders (`node_modules`, `.venv`, `target`,
    `build`): keep them on the VM's disk (fast, but invisible to the user's
    editor on the Mac) or in the shared folder (visible, 6 to 100 times
    slower)? And which 9P cache mode for the `.git` folder, which `git

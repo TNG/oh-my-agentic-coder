@@ -27,6 +27,17 @@ docker run --rm --platform linux/arm64 -v "$OUT:/out" -e KV="$KERNEL_VERSION" -e
 apt-get update -qq
 apt-get install -y -qq build-essential bc bison flex libssl-dev libelf-dev curl xz-utils python3 >/dev/null
 cd /tmp
+case "$KV" in
+  *.*.*) ;;
+  *)
+    # A series: take its newest release; 6.12.0 lacks the stable fixes,
+    # including netfs read fixes the 9P client relies on.
+    KV=$(curl -fsSL https://cdn.kernel.org/pub/linux/kernel/v6.x/ \
+      | grep -o "linux-$KV\.[0-9]*\.tar\.xz" | sed "s/^linux-//; s/\.tar\.xz$//" | sort -V | tail -1)
+    [ -n "$KV" ] || { echo "build-kernel: no release found" >&2; exit 1; }
+    ;;
+esac
+echo "build-kernel: Linux $KV"
 curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KV.tar.xz" | tar xJ
 cd "linux-$KV"
 make -s defconfig
@@ -50,6 +61,7 @@ done
 make -s -j"$(nproc)" Image
 cp arch/arm64/boot/Image "/out/$NAME"
 cp .config "/out/$NAME.config"
+echo "$KV" >"/out/$NAME.version"
 '
 cp "$OUT/$KERNEL_NAME" "$KERNEL"
-echo "build-kernel: wrote $KERNEL"
+echo "build-kernel: wrote $KERNEL (Linux $(cat "$OUT/$KERNEL_NAME.version"))"

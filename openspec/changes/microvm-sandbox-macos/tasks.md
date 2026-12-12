@@ -151,8 +151,13 @@ of 14.9 s). Results up to the crash
   Linux's 9P client lists xattrs often with `cache=loose`, so folder
   nodes got closed under the guest. Fixed by answering EOPNOTSUPP to
   `ListXattrs` (test: `TestFolderUsableAfterXattrRequests`); upstream
-  issue draft in `scripts/microvm-spike/p9-issue.md`. Open: whether
-  `loose` notices edits made on the Mac
+  issue draft in `scripts/microvm-spike/p9-issue.md`.
+  Coherence check with `loose`: after the Mac shortened a file the guest
+  had read, the guest kept the old size, and reading it made Linux 6.12.0's
+  netfs read retry recurse until the kernel stack overflowed (panic). So
+  `loose` does not notice edits made on the Mac and is unsafe for folders
+  the user edits there. The spike kernel now builds the newest 6.12
+  release and guests stop on panic (`panic=-1`) instead of hanging
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports
