@@ -46,6 +46,10 @@ go build -o "$D/omac" ./cmd/omac
 go build -o "$D/hostbench" ./scripts/microvm-spike/hostbench
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o "$D/guestinit" ./scripts/microvm-spike/guestinit
 go run ./scripts/microvm-spike/mkinitramfs -init "$D/guestinit" -o "$D/initramfs.cpio"
+# vzboot runs the VM in-process; it needs cgo and the virtualization
+# entitlement (an ad-hoc signature is enough on this Mac).
+(cd scripts/microvm-spike/vzboot && CGO_ENABLED=1 go build -o "$D/vzboot" .)
+codesign --entitlements scripts/microvm-spike/vzboot/vz.entitlements -s - -f "$D/vzboot" 2>/dev/null
 
 # --- Fixture project.
 W="$D/work"
@@ -147,6 +151,35 @@ cat >"$SB" <<EOF
 (deny file-write* (subpath "$HOME"))
 EOF
 boot_vm "vfkit-under-seatbelt" mmap sandbox-exec -f "$SB"
+
+# Task 1.11: the same guest without vfkit. vzboot runs the VM itself and
+# passes each file-server connection to fs-listen as a descriptor, so no
+# process relays file-server bytes.
+boot_vz() {
+  local label="$1" cache="$2"
+  local log="$D/console-$label.log"
+  rm -f "$D/fds.sock" "$log"
+  "$D/omac" --workdir "$W" sandbox fs-listen --receive-fds --socket "$D/fds.sock" --export "ws=$W:rw" \
+    2>"$D/fs-listen-$label.log" &
+  FS_PID=$!
+  for _ in $(seq 50); do [[ -S "$D/fds.sock" ]] && break; sleep 0.1; done
+  local start; start=$(date +%s)
+  "$D/vzboot" -kernel "$KERNEL" -initrd "$D/initramfs.cpio" -cmdline "console=hvc0 omac.cache=$cache" \
+    -console "$log" -fd-socket "$D/fds.sock" >"$D/vzboot-$label.log" 2>&1 || true
+  local took=$(( $(date +%s) - start ))
+  kill "$FS_PID" 2>/dev/null || true
+  wait "$FS_PID" 2>/dev/null || true
+  FS_PID=""
+  {
+    echo "== run: $label (cache=$cache), wall time ${took}s"
+    grep 'SPIKE ' "$log" 2>/dev/null || { echo "no SPIKE lines; console:"; tail -40 "$log" 2>/dev/null; }
+    grep -v 'SPIKE ' "$log" 2>/dev/null | grep -iE '9pnet|9p:|vsock' | sed 's/^/kernel: /' || true
+    cat "$D/vzboot-$label.log"
+    echo "fs-listen log:"; sed 's/^/  /' "$D/fs-listen-$label.log"
+  } >>"$RESULTS"
+}
+boot_vz "vz-direct-mmap" mmap
+boot_vz "vz-direct-loose" loose
 
 # Task 1.11: Apple's virtio-fs share of the same folder, as a speed
 # reference only. It cannot hide .env, so the product does not use it.

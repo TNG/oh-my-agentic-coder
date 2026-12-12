@@ -13,6 +13,8 @@ and nested Seatbelt profiles do not work inside the omac sandbox.
 - Apple silicon Mac, macOS 13 or later
 - Go (the version in `go.mod`)
 - `vfkit`: `brew install vfkit`
+- Xcode Command Line Tools (`xcode-select --install`), for `vzboot`, which
+  uses cgo
 - Docker Desktop, running, for the one-time kernel build (about 15 to 30
   minutes, 3 GB of disk during the build)
 
@@ -48,6 +50,13 @@ The script:
    profile (no network, no reads under `$HOME`), then once with an extra
    virtio-fs share of the project as a speed reference, then times an APFS
    clone.
+8. Boots the same guest twice more with `vzboot/` instead of vfkit. vzboot
+   runs the VM in its own process through Apple's Virtualization framework
+   and passes each file-server connection to `omac sandbox fs-listen
+   --receive-fds` as a file descriptor, so no process copies file-server
+   bytes on the way. It answers the echo port itself. vzboot is its own Go
+   module (it needs cgo) and is signed ad hoc with the
+   `com.apple.security.virtualization` entitlement.
 
 To find out where file access spends its time (task 1.11), the same
 workload (`internal/bench/`) runs in several places:
@@ -56,7 +65,7 @@ workload (`internal/bench/`) runs in several places:
 |---|---|
 | `host-native` | the Mac's disk, no VM |
 | `host-9p (no VM)` | omac's file server under Seatbelt, reached by a 9P client on the Mac |
-| `SPIKE vsock-echo` | one guest-to-host round trip over vsock, no file server |
+| `SPIKE vsock-echo` | one guest-to-host round trip over vsock, no file server; compare the vfkit runs with the `vz-direct` runs |
 | `SPIKE perf-9p` | the full path: guest kernel, vsock, file server |
 | `SPIKE perf-virtiofs` | Apple's own file sharing (reference only: it cannot hide `.env`) |
 | `SPIKE perf-tmpfs` | the guest's memory |

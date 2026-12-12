@@ -97,7 +97,9 @@ first probe only). 1.7 to 1.9 need a full root filesystem and come after.
   (`loose` for read-only exports; `mmap` for read-write ones, where the
   user edits the same files on the host), and whether removing vfkit's
   relay hop with in-process Virtualization.framework bindings (design D1)
-  is worth the code signing
+  is worth the code signing. *(Chosen next: `vzboot` boots the guest
+  in-process and passes file-server connections as descriptors; runs
+  `vz-direct-*` in `run.sh`.)*
 
 ## 2. Guest image (`scripts/guest-image/`, CI)
 

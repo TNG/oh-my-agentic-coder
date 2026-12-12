@@ -73,12 +73,17 @@ func (e *exportFlags) Set(v string) error {
 // runSandboxFileListen serves exports to a guest on a Unix socket (vfkit
 // maps a guest vsock port to it). Spike tool for tasks §1.3/§1.4.
 //
-//	omac sandbox fs-listen --socket <path> --export name=/path:rw [--profile <ref>]
+//	omac sandbox fs-listen --socket <path> --export name=/path:rw [--profile <ref>] [--receive-fds]
+//
+// With --receive-fds, the socket takes connections from a local VM
+// runner that passes each guest connection as a file descriptor, instead
+// of guest connections relayed by vfkit.
 func runSandboxFileListen(args []string, env *Env) int {
 	fs := flag.NewFlagSet("fs-listen", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	socket := fs.String("socket", "", "Unix socket to listen on")
 	profileRef := fs.String("profile", "", "sandbox profile (default: the default profile)")
+	receiveFDs := fs.Bool("receive-fds", false, "accept guest connections as passed file descriptors")
 	var exports exportFlags
 	fs.Var(&exports, "export", "name=/abs/path:rw|ro (repeatable)")
 	if err := fs.Parse(args); err != nil {
@@ -132,7 +137,11 @@ func runSandboxFileListen(args []string, env *Env) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	fmt.Fprintf(env.Stderr, "omac sandbox fs-listen: serving %d export(s) on %s\n", len(exports), *socket)
-	if err := microvm.ServeUnix(ctx, ln, argv, roots[0], env.Stderr); err != nil {
+	serve := microvm.ServeUnix
+	if *receiveFDs {
+		serve = microvm.ServeFDs
+	}
+	if err := serve(ctx, ln, argv, roots[0], env.Stderr); err != nil {
 		return fail(err)
 	}
 	return ExitOK

@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/fsserver"
 )
 
@@ -72,6 +74,66 @@ func ServeUnix(ctx context.Context, ln *net.UnixListener, childArgv []string, di
 	}
 }
 
+// ServeFDs accepts connections from a local VM runner on ln. Over each,
+// the runner passes guest connections as file descriptors (SCM_RIGHTS);
+// each one is handed, as stdin and stdout, to a new confined child. No
+// process relays file-server bytes between the guest and the child.
+func ServeFDs(ctx context.Context, ln *net.UnixListener, childArgv []string, dir string, stderr io.Writer) error {
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	for {
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go receiveFDs(conn, childArgv, dir, stderr)
+	}
+}
+
+func receiveFDs(conn *net.UnixConn, childArgv []string, dir string, stderr io.Writer) {
+	defer conn.Close()
+	buf := make([]byte, 1)
+	oob := make([]byte, unix.CmsgSpace(4))
+	for {
+		_, oobn, _, _, err := conn.ReadMsgUnix(buf, oob)
+		if err != nil {
+			return
+		}
+		msgs, err := unix.ParseSocketControlMessage(oob[:oobn])
+		if err != nil {
+			fmt.Fprintln(stderr, "omac microvm: file server: control message:", err)
+			continue
+		}
+		for _, m := range msgs {
+			fds, err := unix.ParseUnixRights(&m)
+			if err != nil {
+				continue
+			}
+			for _, fd := range fds {
+				f := os.NewFile(uintptr(fd), "guest")
+				if err := startChildOn(f, childArgv, dir, stderr); err != nil {
+					fmt.Fprintln(stderr, "omac microvm: file server:", err)
+				}
+				f.Close()
+			}
+		}
+	}
+}
+
+func startChildOn(f *os.File, childArgv []string, dir string, stderr io.Writer) error {
+	cmd := ChildCommand(childArgv, dir, f, stderr)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
 func startChild(conn *net.UnixConn, childArgv []string, dir string, stderr io.Writer) error {
 	defer conn.Close()
 	f, err := conn.File()
@@ -79,10 +141,5 @@ func startChild(conn *net.UnixConn, childArgv []string, dir string, stderr io.Wr
 		return err
 	}
 	defer f.Close()
-	cmd := ChildCommand(childArgv, dir, f, stderr)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait()
-	return nil
+	return startChildOn(f, childArgv, dir, stderr)
 }
