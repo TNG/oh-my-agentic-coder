@@ -326,3 +326,28 @@ func TestNodeOpenDoesNotFollowSymlink(t *testing.T) {
 	_, _, err = link.Open(p9.ReadOnly)
 	wantErrno(t, "open link", err, linux.ELOOP)
 }
+
+// The 9P library gives an xattr walk's new fid the same File as the
+// original and closes that File when the new fid is clunked. A folder fid
+// must stay usable after the guest asked for its extended attributes, as
+// Linux's 9P client does often with cache=loose.
+func TestFolderUsableAfterXattrRequests(t *testing.T) {
+	f := newFixture(t)
+	root := attach(t, f.server(t), "ws")
+	sub, err := walk(t, root, "sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = sub.ListXattrs()
+	_, _ = sub.GetXattr("security.capability")
+	if _, err := walk(t, sub, "deep"); err != nil {
+		t.Fatalf("walk from the folder after xattr requests: %v", err)
+	}
+	clone, err := walk(t, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := clone.Open(p9.ReadOnly); err != nil {
+		t.Fatalf("open a clone of the folder after xattr requests: %v", err)
+	}
+}

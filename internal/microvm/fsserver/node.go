@@ -578,8 +578,12 @@ func (n *node) Lock(int, p9.LockType, p9.LockFlags, uint64, uint64, string) (p9.
 	return p9.LockStatusOK, nil
 }
 
+// Exports have no extended attributes. ListXattrs must fail rather than
+// return an empty list: on success, hugelgupf/p9 (v0.5.1) gives the xattr
+// fid this node itself and closes it when that fid is clunked, which
+// would close the folder under the guest's other fids.
 func (n *node) GetXattr(string) ([]byte, error)              { return nil, linux.ENODATA }
-func (n *node) ListXattrs() ([]string, error)                { return nil, nil }
+func (n *node) ListXattrs() ([]string, error)                { return nil, linux.EOPNOTSUPP }
 func (n *node) SetXattr(string, []byte, p9.XattrFlags) error { return linux.EOPNOTSUPP }
 func (n *node) RemoveXattr(string) error                     { return linux.ENODATA }
 

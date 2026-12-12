@@ -145,9 +145,14 @@ of 14.9 s). Results up to the crash
   drops to 1.0 s cold and 0.1 s warm (from 1.8 s and 0.8 s with `mmap`;
   52 ms on the Mac), copying the repository to 2.0 s (from 5.5 s). But
   `npm ci` in the shared folder fails at once, and a container mounting
-  it gets EBADF on `ls`; with `mmap` both work. Likely fid handling in the
-  file server under the 9P client's caching. Diagnose with
-  `CACHE=loose FS_DEBUG=1 realwork.sh`
+  it gets EBADF on `ls`; with `mmap` both work. Cause (found with
+  `FS_DEBUG=1`): `hugelgupf/p9` gives an xattr walk's new fid the same
+  `File` as the original fid and closes it when the new fid is clunked;
+  Linux's 9P client lists xattrs often with `cache=loose`, so folder
+  nodes got closed under the guest. Fixed by answering EOPNOTSUPP to
+  `ListXattrs` (test: `TestFolderUsableAfterXattrRequests`); upstream
+  issue draft in `scripts/microvm-spike/p9-issue.md`. Open: whether
+  `loose` notices edits made on the Mac
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports
