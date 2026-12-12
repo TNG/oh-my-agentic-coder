@@ -167,7 +167,17 @@ of 14.9 s). Results up to the crash
   every other check passes
 - [ ] 1.14 OpenCode in the VM on a real task (`opencode.sh`): `opencode
   serve` in the guest, the Mac's OpenCode connected with `--server`
-  through a forwarded port; record how it feels and what breaks
+  through a forwarded port; record how it feels and what breaks.
+  *(First runs: OpenCode 2.4.1 (`@opencode/cli`; `opencode-ai` has only
+  1.x) starts in the guest with the host's configuration and Docker; the
+  Mac's terminal UI connects through 127.0.0.1:4596 and prompts reach the
+  providers through the proxy. Model access blocked the real task: the
+  default provider (`trustedtokens`) gets its key through the
+  `@tngtech/opencode-skainet` plugin, which keeps its login under
+  `~/.local/share` and `~/.local/state` on the Mac, so it fails in the VM
+  ("virtual key is required"); OpenRouter lacked credits. The product has
+  to decide how plugin logins reach the guest, next to the Keychain
+  question in D7.)*
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports

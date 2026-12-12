@@ -320,7 +320,11 @@ recipe and pass the E2E smoke test (tasks §7) before the runtime is
 documented as available; a harness without a working recipe fails with an
 error naming it.
 
-**Logins.** Some harnesses keep their login in the macOS Keychain on the host
+**Logins.** Harness plugins can hold logins too: in the spike, OpenCode's
+default provider only worked through a plugin that keeps its login under
+`~/.local/share` and `~/.local/state`, outside OpenCode's own folders, so
+the guest has to receive those folders or the provider fails. Some
+harnesses keep their login in the macOS Keychain on the host
 (for example Claude Code), which omac never exports into the guest. Others
 keep it in a file in their config home. Each harness entry lists its
 **guest-only paths**: login and machine-specific files that the guest keeps on
