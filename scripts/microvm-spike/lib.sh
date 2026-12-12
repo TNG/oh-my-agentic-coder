@@ -20,8 +20,9 @@ ROOTFS="$SPIKE_CACHE/rootfs-v$ROOTFS_VERSION.img"
 # Apple's hypervisor does not support SME in guests. Turned out not to be
 # the cause of the crash (README), but harmless; GUEST_CMDLINE= removes it.
 GUEST_CMDLINE="${GUEST_CMDLINE-arm64.nosme}"
-# A guest kernel panic stops the VM at once instead of leaving it hanging.
-GUEST_CMDLINE="$GUEST_CMDLINE panic=-1"
+# A guest kernel panic is detected on the console by the runners (vzboot,
+# realwork.sh), which stop the VM. panic=-1 would not help: Apple's
+# hypervisor restarts the guest on reboot.
 
 ensure_kernel() {
   [[ -f "$KERNEL" ]] || scripts/microvm-spike/build-kernel.sh

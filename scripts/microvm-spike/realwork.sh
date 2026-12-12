@@ -56,6 +56,9 @@ cp scripts/microvm-spike/realwork-guest.sh "$W/spike-realwork.sh"
 # VARIANT runs one part of npm's work instead of the full script (bisect.sh).
 VARIANT="${VARIANT:-}"
 [[ -n "$VARIANT" ]] && printf '%s' "$VARIANT" >"$W/spike-variant"
+# COHERENCE=0 skips the check that changes a file on the host while the
+# guest has it cached (with CACHE=loose it crashes the guest kernel).
+[[ "${COHERENCE:-1}" == 0 ]] && : >"$W/spike-no-coherence"
 
 RESULTS="$D/results.txt"
 : >"$RESULTS"
@@ -119,7 +122,10 @@ VM_PID=$!
   done
 ) &
 deadline=$((SECONDS + 1500))
-while kill -0 "$VM_PID" 2>/dev/null && (( SECONDS < deadline )); do sleep 1; done
+while kill -0 "$VM_PID" 2>/dev/null && (( SECONDS < deadline )); do
+  grep -q 'Kernel panic - not syncing' "$LOG" 2>/dev/null && break
+  sleep 1
+done
 kill "$VM_PID" 2>/dev/null || true
 wait "$VM_PID" 2>/dev/null || true
 VM_PID=""

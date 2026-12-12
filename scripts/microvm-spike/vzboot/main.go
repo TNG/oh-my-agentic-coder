@@ -201,6 +201,8 @@ func run(o options) error {
 	if o.ping {
 		go ping(dev, o.timeout)
 	}
+	panicked := make(chan struct{})
+	go watchPanic(o.console, panicked)
 
 	deadline := time.After(o.timeout)
 	for {
@@ -210,6 +212,9 @@ func run(o options) error {
 				fmt.Printf("vzboot: guest stopped (%v)\n", state)
 				return nil
 			}
+		case <-panicked:
+			_ = vm.Stop()
+			return fmt.Errorf("guest kernel panic (see console)")
 		case <-deadline:
 			_ = vm.Stop()
 			return fmt.Errorf("guest did not stop within %v", o.timeout)
@@ -282,6 +287,19 @@ func toProxy(c io.ReadWriter, proxySocket string) {
 	go func() { io.Copy(up, c); done <- struct{}{} }()
 	go func() { io.Copy(c, up); done <- struct{}{} }()
 	<-done
+}
+
+// watchPanic closes panicked once the guest console shows a kernel panic.
+// The guest cannot stop the VM itself then, and a reboot would restart it.
+func watchPanic(console string, panicked chan<- struct{}) {
+	for {
+		time.Sleep(200 * time.Millisecond)
+		data, err := os.ReadFile(console)
+		if err == nil && strings.Contains(string(data), "Kernel panic - not syncing") {
+			close(panicked)
+			return
+		}
+	}
 }
 
 func acceptLoop(ln *vz.VirtioSocketListener, handle func(*vz.VirtioSocketConnection)) {

@@ -156,8 +156,14 @@ of 14.9 s). Results up to the crash
   had read, the guest kept the old size, and reading it made Linux 6.12.0's
   netfs read retry recurse until the kernel stack overflowed (panic). So
   `loose` does not notice edits made on the Mac and is unsafe for folders
-  the user edits there. The spike kernel now builds the newest 6.12
-  release and guests stop on panic (`panic=-1`) instead of hanging
+  the user edits there. With the newest 6.12 release (6.12.121) the
+  same panic happens, so `loose` is ruled out for folders the user edits on
+  the Mac. With the xattr fix, everything else works with `loose`: `git
+  status` 0.09 s warm, `npm ci` in the shared folder 10.8 s (17.8 s with
+  `mmap`, 2.3 s on the Mac), the container bind mount lists the folder.
+  `panic=-1` made Apple's hypervisor restart the guest, so the runners
+  now watch the console for a kernel panic and stop the VM. Next: the
+  coherence check with `mmap`
 - [ ] 1.12 Report the Virtualization service crash to Apple (Feedback
   Assistant): draft in `scripts/microvm-spike/apple-feedback.md`, attach the
   `.ips` crash reports
