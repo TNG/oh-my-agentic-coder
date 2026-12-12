@@ -7,9 +7,9 @@
 # Prints a result block to paste back. See README.md next to this file.
 set -euo pipefail
 
-KATA_VERSION="${KATA_VERSION:-3.17.0}"
 CACHE_MODES="${CACHE_MODES:-mmap loose}"
 SPIKE_CACHE="${SPIKE_CACHE:-$HOME/.cache/omac-microvm-spike}"
+mkdir -p "$SPIKE_CACHE"
 
 die() { echo "spike: $*" >&2; exit 1; }
 
@@ -30,24 +30,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# --- Kernel: Kata Containers' guest kernel (vsock, 9P built in), as
-# used by Apple's containerization project. Override with KERNEL=...
-mkdir -p "$SPIKE_CACHE"
-KERNEL="${KERNEL:-$SPIKE_CACHE/vmlinux-kata-$KATA_VERSION}"
+# --- Kernel: our own build with vsock and 9P (fd transport) built in.
+# Override with KERNEL=/path/to/uncompressed/Image.
+KERNEL_VERSION="${KERNEL_VERSION:-6.12}"
+KERNEL="${KERNEL:-$SPIKE_CACHE/Image-omac-$KERNEL_VERSION}"
 if [[ ! -f "$KERNEL" ]]; then
-  tarball="$SPIKE_CACHE/kata-static-$KATA_VERSION-arm64.tar.xz"
-  if [[ ! -f "$tarball" ]]; then
-    echo "spike: downloading Kata $KATA_VERSION (large, one time)"
-    curl -fL -o "$tarball.part" \
-      "https://github.com/kata-containers/kata-containers/releases/download/$KATA_VERSION/kata-static-$KATA_VERSION-arm64.tar.xz"
-    mv "$tarball.part" "$tarball"
-  fi
-  x="$SPIKE_CACHE/kata-extract"
-  rm -rf "$x" && mkdir -p "$x"
-  tar -xJf "$tarball" -C "$x" './opt/kata/share/kata-containers/vmlinux*'
-  real="$(cd "$x/opt/kata/share/kata-containers" && readlink vmlinux.container || echo vmlinux.container)"
-  cp "$x/opt/kata/share/kata-containers/$real" "$KERNEL"
-  rm -rf "$x"
+  SPIKE_CACHE="$SPIKE_CACHE" KERNEL_VERSION="$KERNEL_VERSION" scripts/microvm-spike/build-kernel.sh
 fi
 echo "spike: kernel $KERNEL"
 
@@ -85,21 +73,20 @@ boot_vm() {
     --bootloader "linux,kernel=$KERNEL,initrd=$D/initramfs.cpio,cmdline=\"console=hvc0 omac.cache=$cache\"" \
     --device "virtio-serial,logFilePath=$log" \
     --device "virtio-vsock,port=1024,socketURL=$D/fs.sock" \
-    --device "virtio-vsock,port=2000,socketURL=$D/ping.sock,listen" \
+    --device "virtio-vsock,port=2000,socketURL=$D/ping.sock,connect" \
     >"$D/vfkit-$label.log" 2>&1 &
   VM_PID=$!
 
-  for _ in $(seq 300); do
-    [[ -S "$D/ping.sock" ]] && grep -q 'SPIKE 9p-mount' "$log" 2>/dev/null && break
-    kill -0 "$VM_PID" 2>/dev/null || break
-    sleep 0.1
+  # vsock port 1024 uses vfkit's default (the guest connects, fs-listen
+  # listens); port 2000 is "connect" (vfkit creates ping.sock and
+  # forwards to the guest listener). Retry the ping until it is answered.
+  local reply="" deadline=$((SECONDS + 120))
+  while kill -0 "$VM_PID" 2>/dev/null && (( SECONDS < deadline )); do
+    if [[ "$reply" != pong* && -S "$D/ping.sock" ]]; then
+      reply="$(printf 'ping\n' | nc -U -w 2 "$D/ping.sock" 2>/dev/null || true)"
+    fi
+    sleep 0.5
   done
-  local reply=""
-  if [[ -S "$D/ping.sock" ]]; then
-    reply="$(printf 'ping\n' | nc -U -w 5 "$D/ping.sock" 2>&1 || true)"
-  fi
-
-  for _ in $(seq 120); do kill -0 "$VM_PID" 2>/dev/null || break; sleep 1; done
   kill "$VM_PID" 2>/dev/null || true
   wait "$VM_PID" 2>/dev/null || true
   local took=$(( $(date +%s) - start ))
@@ -110,6 +97,7 @@ boot_vm() {
   {
     echo "== run: $label (cache=$cache), wall time ${took}s"
     grep 'SPIKE ' "$log" 2>/dev/null || { echo "no SPIKE lines; vfkit log:"; tail -20 "$D/vfkit-$label.log"; echo "console:"; tail -40 "$log" 2>/dev/null; }
+    grep -v 'SPIKE ' "$log" 2>/dev/null | grep -iE '9pnet|9p:|vsock' | sed 's/^/kernel: /' || true
     echo "host ping reply: ${reply:-<none>}"
     echo "fs-listen log:"; sed 's/^/  /' "$D/fs-listen-$label.log"
   } >>"$RESULTS"

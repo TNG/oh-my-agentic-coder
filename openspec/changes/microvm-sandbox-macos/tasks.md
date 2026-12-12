@@ -24,21 +24,30 @@ Items marked *(spike)* exist as spike code that still needs review.
 `scripts/microvm-spike/run.sh` covers 1.1 to 1.6 in one host run (1.5 as a
 first probe only). 1.7 to 1.9 need a full root filesystem and come after.
 
-- [ ] 1.1 Boot an arm64 Linux kernel + initrd with `vfkit`, no network
-  device, no virtio-fs; record time to a shell
+- [x] 1.1 Boot an arm64 Linux kernel + initrd with `vfkit`, no network
+  device, no virtio-fs; record time to a shell. Result (macOS 26.5.2, vfkit
+  0.6.4): init runs 0.05 s after kernel start; only `lo` exists
 - [ ] 1.2 vsock in both directions through vfkit's Unix-socket mapping; check
-  that the guest cannot reach a vsock port the host did not configure
-- [ ] 1.3 9P over vsock: a Go 9P server on the host, guest mounts with
+  that the guest cannot reach a vsock port the host did not configure.
+  Guest to host works; an unconfigured port is refused (ECONNRESET). Host to
+  guest pending: the first run used the wrong vfkit mode (`listen` is the
+  default and means guest to host; host to guest needs `connect`)
+- [ ] 1.3 *(first run failed: the Kata kernel lacks `CONFIG_NET_9P_FD`, so
+  `trans=fd` is unknown; retry with our own kernel from
+  `scripts/microvm-spike/build-kernel.sh`)* 9P over vsock: a Go 9P server on the host, guest mounts with
   `trans=fd` on a vsock stream. Measure `git status`, `npm ci` and a Gradle
   build against the same work on a block disk, for `cache=mmap` and
   `cache=loose`. Set a budget; if 9P misses it badly, try the SFTP fallback
   (design D4)
-- [ ] 1.4 Run that 9P server under the SBPL the `builtin` generator produces
+- [x] 1.4 *(host side done: `TestIntegrationSeatbeltAloneDeniesProtectedFiles`
+  passes on macOS 26.5.2; in-guest check pending 1.3)* Run that 9P server under the SBPL the `builtin` generator produces
   for a sample profile; check that a protected file in the export fails with
   `EACCES` in the guest
-- [ ] 1.5 Run `vfkit` under `sandbox-exec` with no user-file access; record
+- [ ] 1.5 *(probe passed: the VM boots and behaves the same with vfkit
+  under a profile denying IP networking and all reads below `$HOME` except
+  the kernel cache; the minimal allow list is still open)* Run `vfkit` under `sandbox-exec` with no user-file access; record
   the mach services and paths Virtualization.framework needs (design D9)
-- [ ] 1.6 APFS clone of a 2 GB image: time and disk usage
+- [x] 1.6 APFS clone of a 2 GB image: time and disk usage. Result: 7 ms
 - [ ] 1.7 `dockerd` in the guest pulling through the proxy over vsock; a
   container reaching the proxy via the bridge gateway
 - [ ] 1.8 `ssh -o ProxyCommand=...` through an HTTP `CONNECT` tunnel over

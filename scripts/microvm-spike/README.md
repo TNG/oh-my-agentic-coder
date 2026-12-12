@@ -13,7 +13,8 @@ and nested Seatbelt profiles do not work inside the omac sandbox.
 - Apple silicon Mac, macOS 13 or later
 - Go (the version in `go.mod`)
 - `vfkit`: `brew install vfkit`
-- About 1 GB of free disk for the one-time kernel download
+- Docker Desktop, running, for the one-time kernel build (about 15 to 30
+  minutes, 3 GB of disk during the build)
 
 ## Run
 
@@ -23,9 +24,11 @@ scripts/microvm-spike/run.sh
 
 The script:
 
-1. Downloads the Kata Containers guest kernel once into
-   `~/.cache/omac-microvm-spike/` (it has vsock and 9P built in). Use
-   `KERNEL=/path/to/Image` to supply your own uncompressed arm64 kernel.
+1. Builds a Linux 6.12 arm64 kernel once with `build-kernel.sh`, in Docker,
+   into `~/.cache/omac-microvm-spike/`. It has vsock, 9P with the `fd`
+   transport and FUSE built in. Prebuilt kernels such as Kata's lack the `fd`
+   transport, which 9P over vsock needs. Use `KERNEL=/path/to/Image` to supply
+   your own uncompressed arm64 kernel.
 2. Builds `omac`, a tiny Linux init program (`guestinit/`) and an initramfs
    (`mkinitramfs/`) holding only that program.
 3. Creates a fixture project with `main.go`, `.env`, `sub/.env` and a symlink
@@ -35,7 +38,8 @@ The script:
    Seatbelt profile the `builtin` runtime would use.
 5. Boots the VM with vfkit. The VM has **no network device and no shared
    folders**. Its only devices are a console and two vsock ports: 1024
-   (guest to host, the file server) and 2000 (host to guest, a ping test).
+   (guest to host, the file server; vfkit's default mode) and 2000 (host to
+   guest, a ping test; vfkit's `connect` mode).
 6. Inside the guest, `guestinit` mounts the project over 9P, tries to read
    and create protected files, follows the symlink, measures file
    performance against tmpfs, dials a vsock port the host did not configure,
@@ -66,7 +70,8 @@ that block back into the conversation.
   the end of the vfkit log and console. A common cause is the quoting of
   `cmdline=` in `--bootloader`; try running the printed vfkit command by
   hand.
-- **`9p-mount: FAIL ... no such device`:** the kernel lacks 9P or its `fd`
-  transport. Supply another kernel with `KERNEL=`.
-- **Kata download fails:** set `KATA_VERSION` to a release that exists on
-  <https://github.com/kata-containers/kata-containers/releases>.
+- **`9p-mount: FAIL`:** look at the `kernel:` lines under the run. `Could not
+  find request transport: fd` means the kernel lacks `CONFIG_NET_9P_FD`.
+- **Kernel build fails:** `build-kernel.sh` prints which required option is
+  not built in, or the compiler error. `KERNEL_VERSION` selects another
+  release from <https://cdn.kernel.org/pub/linux/kernel/v6.x/>.

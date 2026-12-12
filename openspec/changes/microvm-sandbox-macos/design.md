@@ -119,6 +119,9 @@ architecture.
   in; the agent installs them (root is available) onto the cache disk (D3).
 - Built reproducibly in CI from `scripts/guest-image/`, published as a release
   asset per omac version and architecture.
+- The kernel is built by omac, not taken from another project: 9P over vsock
+  needs `CONFIG_NET_9P_FD`, which prebuilt VM kernels such as Kata's leave
+  out (spike, tasks §1.3).
 - omac compiles in the image's SHA-256. On first use it downloads the image
   into `~/.cache/omac/microvm/images/<sha256>/`, verifies the hash, and
   refuses to boot on mismatch. Users without network access can place the
