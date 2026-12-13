@@ -48,6 +48,17 @@ To try it on one command without changing the config: `omac sandbox run --runtim
 | `OMAC_MICROVM_MEMORY_MIB` | `6144` | Memory of the VM in MiB |
 | `OMAC_VFKIT` | `vfkit` from `PATH` | Path to the vfkit program |
 
+## Audit trail
+
+Besides the usual events, the [audit trail](../configuration.md#audit-trail) records:
+
+| Event | Fields |
+|---|---|
+| `microvm.start` | image folder, CPUs, memory, shared folders with their access, forwarded ports |
+| `microvm.stop` | exit code, duration, and in `detail` what stopped the VM if it was not the agent exiting |
+| `microvm.vsock_refused` | in `detail` the service the VM asked for that omac does not offer |
+| `microvm.file_denied` | the host path and `action` (`read` or `write`) of a refused file request. Each path is logged once per session, at most 1000 in total |
+
 ## Limitations
 
 - The runtime refuses to start with these profile settings, and names each one: `--learn`, `network.enforcement: env-only`, `filesystem.write` (write-only folders) and `network.allow_tcp_connect`.

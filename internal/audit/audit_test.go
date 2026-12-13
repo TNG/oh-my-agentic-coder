@@ -334,3 +334,14 @@ func TestNewRunIDIsRandom(t *testing.T) {
 	_ = a1.Close()
 	_ = a2.Close()
 }
+
+func TestMicroVMEventsCapAgentControlledText(t *testing.T) {
+	long := strings.Repeat("a", 2*maxPathBytes)
+	if ev := MicroVMVsockRefused(long); len(ev.Detail) > maxPathBytes+len("…") {
+		t.Fatalf("refused service not capped: %d bytes", len(ev.Detail))
+	}
+	ev := MicroVMFileDenied("/"+long, true)
+	if len(ev.Path) > maxPathBytes+len("…") || ev.Action != "write" || ev.Type != TypeMicroVMFileDenied {
+		t.Fatalf("file denial: %+v", ev)
+	}
+}

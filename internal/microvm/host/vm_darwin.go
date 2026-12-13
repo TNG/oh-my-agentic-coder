@@ -39,6 +39,9 @@ type VMConfig struct {
 	// in FileServerDir (see microvm.ServeUnix).
 	FileServerArgv []string
 	FileServerDir  string
+	// FileServerStderr receives the file servers' stderr; nil uses Stderr.
+	// A microvm.ChildStderr gets one writer per file-server process.
+	FileServerStderr io.Writer
 
 	Session SessionConfig
 
@@ -77,7 +80,11 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 		return 1, err
 	}
 	defer filesLn.Close()
-	go microvm.ServeUnix(ctx, filesLn, cfg.FileServerArgv, cfg.FileServerDir, cfg.Stderr)
+	fsStderr := cfg.FileServerStderr
+	if fsStderr == nil {
+		fsStderr = cfg.Stderr
+	}
+	go microvm.ServeUnix(ctx, filesLn, cfg.FileServerArgv, cfg.FileServerDir, fsStderr)
 
 	sessionLn, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "session.sock"), Net: "unix"})
 	if err != nil {

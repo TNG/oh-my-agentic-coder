@@ -16,7 +16,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/fsserver"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/host"
@@ -183,7 +185,7 @@ func guestEnv(env []string) []string {
 // runMicroVM runs the inner command in a microVM instead of under
 // Seatbelt. env is the harness environment as the builtin runtime would
 // pass it.
-func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string, proxy *netproxy.Server, logf func(string, ...any), stderr io.Writer) (int, error) {
+func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string, proxy *netproxy.Server, auditor audit.Auditor, logf func(string, ...any), stderr io.Writer) (int, error) {
 	imageDir, err := microVMImageDir()
 	if err != nil {
 		return 1, err
@@ -280,13 +282,40 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 			Logf:     logf,
 			Refused: func(service string) {
 				logf("omac sandbox: microvm: refused a guest connection for %q", service)
+				auditor.Emit(audit.MicroVMVsockRefused(service))
 			},
 		},
+		FileServerStderr: &microvm.DenialFilter{Out: stderr, Report: func(d microvm.Denial) {
+			auditor.Emit(audit.MicroVMFileDenied(d.Path, d.Write))
+		}},
 		Stdin:  os.Stdin,
 		Stdout: os.Stdout,
 		Stderr: stderr,
 	}
-	return host.Run(context.Background(), cfg)
+	auditor.Emit(audit.MicroVMStart(audit.MicroVMInfo{
+		Image: imageDir, CPUs: int(cfg.CPUs), MemoryMiB: cfg.MemoryMiB,
+		Exports: describeExports(exports), Forwards: g.ListenPorts,
+	}))
+	started := time.Now()
+	code, err := host.Run(context.Background(), cfg)
+	reason := ""
+	if err != nil {
+		reason, _, _ = strings.Cut(err.Error(), "\n")
+	}
+	auditor.Emit(audit.MicroVMStop(code, time.Since(started).Milliseconds(), reason))
+	return code, err
+}
+
+func describeExports(exports []fsserver.Export) []string {
+	out := make([]string, 0, len(exports))
+	for _, e := range exports {
+		access := "rw"
+		if e.Access == fsserver.ReadOnly {
+			access = "ro"
+		}
+		out = append(out, e.HostPath+" ("+access+")")
+	}
+	return out
 }
 
 func microVMCPUs() uint {

@@ -293,7 +293,7 @@ func Run(opts Options) int {
 			fmt.Fprintln(stderr, "omac serve:", err)
 			return 1
 		}
-		code, err := runMicroVM(opts, merged, grants, env, proxy, logf, stderr)
+		code, err := runMicroVM(opts, merged, grants, env, proxy, netAuditor, logf, stderr)
 		if err != nil {
 			return fail("%v", err)
 		}

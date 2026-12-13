@@ -44,6 +44,11 @@ const (
 	TypeControlMutation = "control.mutation"
 	TypeSecretInject    = "secret.inject"
 	TypeRouteState      = "route.state"
+
+	TypeMicroVMStart        = "microvm.start"
+	TypeMicroVMStop         = "microvm.stop"
+	TypeMicroVMVsockRefused = "microvm.vsock_refused"
+	TypeMicroVMFileDenied   = "microvm.file_denied"
 )
 
 // Event is one audit record. The envelope fields (Ts, RunID, Seq, Type,
@@ -106,6 +111,15 @@ type Event struct {
 	Action string `json:"action,omitempty"` // activate|deactivate|reload|reload-global
 	Dir    string `json:"dir,omitempty"`
 	Result string `json:"result,omitempty"` // ok|error summary
+
+	// --- microvm.start --- (microvm.stop: ExitCode, DurationMS, Detail;
+	// microvm.vsock_refused: Detail is the service; microvm.file_denied:
+	// Path, and Action is read|write)
+	Image     string   `json:"image,omitempty"`
+	CPUs      int      `json:"cpus,omitempty"`
+	MemoryMiB uint64   `json:"memory_mib,omitempty"`
+	Exports   []string `json:"exports,omitempty"` // host path and access, "/Users/me/app (rw)"
+	Forwards  []int    `json:"forwards,omitempty"`
 
 	// --- route.state ---
 	State string `json:"state,omitempty"` // pending-credentials|broken|skipped-unregistered|earlier-approval

@@ -157,3 +157,41 @@ func RouteStateEvent(skill, namespace, state, detail string) Event {
 		Detail:    detail,
 	}
 }
+
+// MicroVMInfo describes a microVM at start.
+type MicroVMInfo struct {
+	Image     string
+	CPUs      int
+	MemoryMiB uint64
+	Exports   []string
+	Forwards  []int
+}
+
+// MicroVMStart builds a microvm.start event.
+func MicroVMStart(i MicroVMInfo) Event {
+	return Event{
+		Type: TypeMicroVMStart, Image: i.Image, CPUs: i.CPUs, MemoryMiB: i.MemoryMiB,
+		Exports: i.Exports, Forwards: i.Forwards,
+	}
+}
+
+// MicroVMStop builds a microvm.stop event; reason is empty for a normal
+// end, else what stopped the VM.
+func MicroVMStop(exitCode int, durationMS int64, reason string) Event {
+	return Event{Type: TypeMicroVMStop, ExitCode: iptr(exitCode), DurationMS: durationMS, Detail: reason}
+}
+
+// MicroVMVsockRefused builds a microvm.vsock_refused event for a guest
+// connection to a service omac does not offer.
+func MicroVMVsockRefused(service string) Event {
+	return Event{Type: TypeMicroVMVsockRefused, Detail: capPath(service)}
+}
+
+// MicroVMFileDenied builds a microvm.file_denied event.
+func MicroVMFileDenied(path string, write bool) Event {
+	action := "read"
+	if write {
+		action = "write"
+	}
+	return Event{Type: TypeMicroVMFileDenied, Path: capPath(path), Action: action}
+}

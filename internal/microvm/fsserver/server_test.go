@@ -351,3 +351,33 @@ func TestFolderUsableAfterXattrRequests(t *testing.T) {
 		t.Fatalf("open a clone of the folder after xattr requests: %v", err)
 	}
 }
+
+func TestDenialsAreReported(t *testing.T) {
+	f := newFixture(t)
+	s := f.server(t)
+	type denial struct {
+		path  string
+		write bool
+	}
+	got := make(chan denial, 4)
+	s.OnDenied(func(path string, write bool) { got <- denial{path, write} })
+	root := attach(t, s, "ws")
+
+	readAll(t, root, "sub", "deep", ".env")
+	root.Create(".env", p9.WriteOnly, 0o644, 0, 0)
+	readAll(t, root, "main.go")
+
+	for _, want := range []denial{
+		{filepath.Join(f.work, "sub", "deep", ".env"), false},
+		{filepath.Join(f.work, ".env"), true},
+	} {
+		if d := <-got; d != want {
+			t.Fatalf("reported %+v, want %+v", d, want)
+		}
+	}
+	select {
+	case d := <-got:
+		t.Fatalf("allowed read reported as denied: %+v", d)
+	default:
+	}
+}

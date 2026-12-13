@@ -36,6 +36,8 @@ type export struct {
 	access Access
 	rootFD int
 	policy compiledPolicy
+	// onDenied, when set, hears of every request the policy refused.
+	onDenied func(hostPath string, write bool)
 }
 
 // Server serves a fixed set of exports. A connection starts with one
@@ -89,6 +91,17 @@ func openExport(e Export, cp compiledPolicy) (*export, error) {
 
 // ServeConn reads the export header and serves 9P on conn until the
 // guest disconnects.
+// OnDenied registers f to hear of every request the policy refuses, with
+// the host path and whether the guest wanted to change it. Call it
+// before serving.
+func (s *Server) OnDenied(f func(hostPath string, write bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ex := range s.exports {
+		ex.onDenied = f
+	}
+}
+
 func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 	name, err := readHeader(conn)
 	if err != nil {

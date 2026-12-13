@@ -95,7 +95,10 @@ func (n *node) checkChild(name string, write bool) error {
 	if write && n.ex.access != ReadWrite {
 		return linux.EROFS
 	}
-	if n.ex.policy.denied(n.ex.root, n.childRel(name)) {
+	if rel := n.childRel(name); n.ex.policy.denied(n.ex.root, rel) {
+		if n.ex.onDenied != nil {
+			n.ex.onDenied(joinHost(n.ex.root, rel), write)
+		}
 		return linux.EACCES
 	}
 	return nil

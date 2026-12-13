@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
@@ -14,7 +15,7 @@ var errMicroVMMacOSOnly = errors.New("the microvm runtime is only available on m
 
 func checkMicroVMProfile(*sandboxprofile.Profile, *Grants, bool) error { return errMicroVMMacOSOnly }
 
-func runMicroVM(Options, *sandboxprofile.Profile, *Grants, []string, *netproxy.Server, func(string, ...any), io.Writer) (int, error) {
+func runMicroVM(Options, *sandboxprofile.Profile, *Grants, []string, *netproxy.Server, audit.Auditor, func(string, ...any), io.Writer) (int, error) {
 	return 1, errMicroVMMacOSOnly
 }
 

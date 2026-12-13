@@ -37,6 +37,9 @@ func ServeStdio(cfg FileServerConfig) error {
 		return err
 	}
 	defer s.Close()
+	s.OnDenied(func(path string, write bool) {
+		os.Stderr.Write(DenialLine(Denial{Path: path, Write: write}))
+	})
 	return s.ServeConn(stdio{os.Stdin, os.Stdout})
 }
 
@@ -126,11 +129,21 @@ func receiveFDs(conn *net.UnixConn, childArgv []string, dir string, stderr io.Wr
 }
 
 func startChildOn(f *os.File, childArgv []string, dir string, stderr io.Writer) error {
-	cmd := ChildCommand(childArgv, dir, f, stderr)
+	childStderr := stderr
+	closeStderr := func() {}
+	if cs, ok := stderr.(ChildStderr); ok {
+		w := cs.ForChild()
+		childStderr, closeStderr = w, func() { w.Close() }
+	}
+	cmd := ChildCommand(childArgv, dir, f, childStderr)
 	if err := cmd.Start(); err != nil {
+		closeStderr()
 		return err
 	}
-	go cmd.Wait()
+	go func() {
+		cmd.Wait()
+		closeStderr()
+	}()
 	return nil
 }
 
