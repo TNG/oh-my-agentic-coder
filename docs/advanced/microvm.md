@@ -57,7 +57,7 @@ sandbox:
 
 All settings are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
 
-vfkit runs under its own Seatbelt profile (see [Security model](../security.md#how-isolation-works)). If it fails to start the VM on your macOS version, `OMAC_MICROVM_UNCONFINED_VFKIT=1` runs it without that profile; please report the problem.
+vfkit runs under its own Seatbelt profile (see [Security model](../security.md#how-isolation-works)). `OMAC_MICROVM_VFKIT_SANDBOX` selects it: `strict` (the default) denies everything not listed, `compat` allows everything except IP networking and user folders, and `off` runs vfkit without a profile. If the VM does not start under `strict` on your macOS version, omac shows what the sandbox refused; please report those lines, and use `compat` meanwhile.
 
 ## Cache disk
 

@@ -335,7 +335,7 @@ omac stops the session and prints the last lines of the VM's console and of vfki
 
 ### microvm: the VM stops right after starting, with a sandbox error in vfkit's log
 
-vfkit runs under a Seatbelt profile that keeps it out of user folders and off the network. If a macOS update makes the virtualization framework need something that profile denies, the VM stops at once and omac prints the end of vfkit's log. As a workaround, start with `OMAC_MICROVM_UNCONFINED_VFKIT=1`, and report the log lines.
+vfkit runs under a Seatbelt profile that allows only what it needs. If a macOS update makes the virtualization framework need something more, the VM stops at once, and omac prints the end of vfkit's log and the sandbox's refusals (lines like `deny(1) mach-lookup com.apple.…`). As a workaround, start with `OMAC_MICROVM_VFKIT_SANDBOX=compat`, and report those lines.
 
 ### microvm: the VM cache disk is in use
 

@@ -413,10 +413,12 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	argv := slices.Clone(opts.Flags.InnerArgv)
 	argv[0] = filepath.Base(argv[0])
 
-	var vfkitCommand []string
-	if os.Getenv("OMAC_MICROVM_UNCONFINED_VFKIT") == "1" {
-		fmt.Fprintln(stderr, "omac sandbox: microvm: WARNING: OMAC_MICROVM_UNCONFINED_VFKIT=1, vfkit runs without its Seatbelt profile")
-	} else if vfkitCommand, err = vfkitConfinement(settings.Vfkit, imageDir, cacheDiskPath(cacheDisk)); err != nil {
+	mode := os.Getenv("OMAC_MICROVM_VFKIT_SANDBOX")
+	if mode == vfkitSandboxOff {
+		fmt.Fprintln(stderr, "omac sandbox: microvm: WARNING: OMAC_MICROVM_VFKIT_SANDBOX=off, vfkit runs without its Seatbelt profile")
+	}
+	vfkitCommand, err := vfkitConfinement(mode, settings.Vfkit, imageDir, cacheDiskPath(cacheDisk))
+	if err != nil {
 		return 1, err
 	}
 

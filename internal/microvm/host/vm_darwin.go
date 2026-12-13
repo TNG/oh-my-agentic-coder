@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -40,10 +39,10 @@ type VMConfig struct {
 	InheritFiles []*os.File
 	// VfkitPath is the vfkit binary; empty looks it up on PATH.
 	VfkitPath string
-	// VfkitCommand, when set, replaces VfkitPath as the command that starts
-	// vfkit (with vfkit's arguments appended), e.g. sandbox-exec and a
-	// profile followed by vfkit's path.
-	VfkitCommand []string
+	// VfkitCommand, when set, returns the command that starts vfkit for a
+	// session folder (vfkit's arguments are appended), e.g. sandbox-exec
+	// with a profile, then vfkit's path. It replaces VfkitPath.
+	VfkitCommand func(sessionDir string) []string
 	CPUs         uint
 	MemoryMiB    uint64
 
@@ -128,8 +127,8 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 	}
 	defer vmLog.Close()
 	command := append([]string{vfkit}, args...)
-	if len(cfg.VfkitCommand) > 0 {
-		command = append(slices.Clone(cfg.VfkitCommand), args...)
+	if cfg.VfkitCommand != nil {
+		command = append(cfg.VfkitCommand(dir), args...)
 	}
 	vm := exec.Command(command[0], command[1:]...)
 	vm.Stdout, vm.Stderr = vmLog, vmLog
@@ -147,8 +146,13 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 	panicked := make(chan struct{})
 	go watchConsole(ctx, console, panicked)
 
+	started := time.Now()
 	failure := func(what string) error {
-		return fmt.Errorf("%s\n%s", what, diagnostics(console, filepath.Join(dir, "vfkit.log")))
+		msg := fmt.Sprintf("%s\n%s", what, diagnostics(console, filepath.Join(dir, "vfkit.log")))
+		if cfg.VfkitCommand != nil {
+			msg += sandboxDenials(vm.Process.Pid, started)
+		}
+		return errors.New(msg)
 	}
 
 	conn, err := acceptOne(sessionLn, cfg.BootTimeout, vmExited, panicked)
@@ -378,4 +382,30 @@ func attachTerminal(stdin *os.File, stdout io.Writer, start *protocol.Start) (Te
 		cleanup()
 		_ = term.Restore(fd, state)
 	}
+}
+
+// sandboxDenials returns what Seatbelt refused vfkit (process pid) since
+// started, from the system log, so a profile that lacks a rule names it.
+func sandboxDenials(pid int, started time.Time) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	since := started.Add(-time.Second).Format("2006-01-02 15:04:05")
+	out, err := exec.CommandContext(ctx, "/usr/bin/log", "show", "--style", "compact", "--start", since,
+		"--predicate", fmt.Sprintf(`eventMessage CONTAINS "Sandbox: vfkit(%d)"`, pid)).Output()
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, "deny") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if len(lines) > 30 {
+		lines = lines[len(lines)-30:]
+	}
+	return "--- what the sandbox refused vfkit (see OMAC_MICROVM_VFKIT_SANDBOX in the docs) ---\n" + strings.Join(lines, "\n") + "\n"
 }

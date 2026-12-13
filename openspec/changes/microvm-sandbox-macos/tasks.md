@@ -306,8 +306,9 @@ of 14.9 s). Results up to the crash
 - [x] 5.6 Root disk clone, cache disk create/attach/lock (flock, inherited by
   vfkit), cleanup on every exit path, owner file per session and stale-VM
   cleanup at the next launch
-- [x] 5.7 *(the allow-by-default shape from spike 1.5 with `/Users` and
-  `/Volumes` denied; a deny-by-default list is still open)* Generated Seatbelt profile for `vfkit` (from spike 1.5)
+- [x] 5.7 *(deny-by-default profile generated; it parses, but has not yet
+  booted a VM: on failure omac prints the sandbox's refusals from the system
+  log, and OMAC_MICROVM_VFKIT_SANDBOX=compat falls back to the spike's shape)* Generated Seatbelt profile for `vfkit` (from spike 1.5)
 - [x] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
 - [x] 5.9 Serve mode: harness port forward (server ports also get
   `--listen-port` for microvm launches; listen ports belong to the guest);

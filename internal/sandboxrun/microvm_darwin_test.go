@@ -303,35 +303,55 @@ func TestHostPortsForGuestLeaveListenPortsToTheGuest(t *testing.T) {
 	}
 }
 
-func TestVfkitConfinementDeniesNetworkAndUserFolders(t *testing.T) {
+func TestVfkitStrictProfileDeniesByDefault(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	vfkit := filepath.Join(dir, "vfkit")
 	os.WriteFile(vfkit, []byte("#!/bin/sh\n"), 0o755)
-	cmd, err := vfkitConfinement(vfkit, "/Users/me/.local/share/omac/microvm", "/Users/me/.local/share/omac/microvm-cache/x.img")
+	build, err := vfkitConfinement("", vfkit, "/Users/me/.local/share/omac/microvm", "/Users/me/.local/share/omac/microvm-cache/x.img")
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd := build("/private/tmp/omac-vm-1")
 	if cmd[0] != sandboxExecPath || cmd[1] != "-p" || cmd[3] != vfkit {
 		t.Fatalf("command %q", cmd)
 	}
 	profile := cmd[2]
 	for _, want := range []string{
-		"(deny network-outbound (remote ip))",
-		`(deny file-read* file-write* (subpath "/Users") (subpath "/Volumes"))`,
+		"(deny default)",
 		`(allow file-read* (subpath "/Users/me/.local/share/omac/microvm"))`,
 		`(allow file-read* file-write* (literal "/Users/me/.local/share/omac/microvm-cache/x.img"))`,
-		`(allow file-read* (literal "` + vfkit + `"))`,
+		`(allow file-read* file-write* (subpath "/private/tmp/omac-vm-1"))`,
+		`(remote unix-socket (path-literal "/private/tmp/omac-vm-1/files.sock"))`,
+		`(remote unix-socket (path-literal "/private/tmp/omac-vm-1/session.sock"))`,
+		`(xpc-service-name-regex #"^com\.apple\.Virtualization\.")`,
 	} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("profile lacks %s:\n%s", want, profile)
 		}
 	}
-	// Allows must come after the deny, or the deny wins.
-	if strings.Index(profile, "(deny file-read*") > strings.Index(profile, `(allow file-read* (subpath "/Users/me`) {
-		t.Errorf("the image folder allow precedes the deny:\n%s", profile)
+	for _, forbidden := range []string{"(allow default)", "(remote ip", "(allow network*", `(subpath "/Users")`} {
+		if strings.Contains(profile, forbidden) {
+			t.Errorf("profile contains %s:\n%s", forbidden, profile)
+		}
 	}
-	if strings.Contains(profile, "microvm-cache\"))") {
-		t.Errorf("the whole cache folder is allowed, not just this disk:\n%s", profile)
+}
+
+func TestVfkitSandboxModes(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	vfkit := filepath.Join(dir, "vfkit")
+	os.WriteFile(vfkit, []byte("#!/bin/sh\n"), 0o755)
+	compat, err := vfkitConfinement("compat", vfkit, "/img", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := compat("/tmp/s")[2]; !strings.Contains(p, "(allow default)") || !strings.Contains(p, "(deny network-outbound (remote ip))") {
+		t.Fatalf("compat profile:\n%s", p)
+	}
+	if off, err := vfkitConfinement("off", vfkit, "/img", ""); err != nil || off != nil {
+		t.Fatalf("off: got a command builder (%v), %v", off != nil, err)
+	}
+	if _, err := vfkitConfinement("loose", vfkit, "/img", ""); err == nil {
+		t.Fatal("unknown mode accepted")
 	}
 }
 
