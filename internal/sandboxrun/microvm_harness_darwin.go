@@ -17,11 +17,16 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/protocol"
 )
 
-var versionPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\b`)
+var versionPattern = regexp.MustCompile(`(?:^|[^0-9A-Za-z.])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)`)
 
 // parseVersion returns the first version number in a --version output:
-// "2.1.197 (Claude Code)", "codex-cli 0.142.5".
-func parseVersion(out string) string { return versionPattern.FindString(out) }
+// "2.1.197 (Claude Code)", "codex-cli 0.142.5", "opencode v2.4.1".
+func parseVersion(out string) string {
+	if m := versionPattern.FindStringSubmatch(out); m != nil {
+		return strings.TrimRight(m[1], ".")
+	}
+	return ""
+}
 
 // hostVersion runs `<program> --version` on the Mac. It returns "" and
 // why when the output holds no version.

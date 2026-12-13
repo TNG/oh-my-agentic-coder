@@ -29,7 +29,7 @@ func (a *Agent) authProxy(proxyURL string) (localURL string, stop func(), err er
 		pass, _ := u.User.Password()
 		auth = "Basic " + base64.StdEncoding.EncodeToString([]byte(u.User.Username()+":"+pass))
 	}
-	ln, err := a.Listen("tcp", "127.0.0.1:0")
+	ln, err := a.listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, err
 	}
@@ -52,7 +52,7 @@ func (a *Agent) forwardWithAuth(c net.Conn, proxyAddr, auth string) {
 	if err != nil {
 		return
 	}
-	up, err := a.Dial("tcp", proxyAddr)
+	up, err := a.dial("tcp", proxyAddr)
 	if err != nil {
 		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
 		return

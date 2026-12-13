@@ -14,6 +14,7 @@ import (
 func TestParseVersion(t *testing.T) {
 	for out, want := range map[string]string{
 		"2.4.1\n":                      "2.4.1",
+		"opencode v2.4.1\n":            "2.4.1",
 		"2.1.197 (Claude Code)\n":      "2.1.197",
 		"codex-cli 0.142.5\n":          "0.142.5",
 		"GitHub Copilot CLI 1.0.68.\n": "1.0.68",
