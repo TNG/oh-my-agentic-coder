@@ -258,8 +258,9 @@ func addToGroup(path, group, user string) error {
 // guest has no network device, so Docker sets up no NAT; containers reach
 // the proxy at the bridge address.
 func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
-	if _, err := os.Stat(filepath.Join(p.root, "usr/bin/dockerd")); err != nil {
-		return &DockerUnavailable{Reason: "the VM image has no Docker; rebuild it with scripts/guest-image/build.sh"}
+	dockerd := findInRoot(p.root, "dockerd", "/usr/sbin", "/usr/bin", "/usr/local/bin")
+	if dockerd == "" {
+		return &DockerUnavailable{Reason: "the VM image has no dockerd; rebuild it with scripts/guest-image/build.sh"}
 	}
 	daemon := map[string]any{"iptables": false, "ip6tables": false}
 	if p.cacheMounted {
@@ -287,8 +288,8 @@ func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("/usr/bin/dockerd")
-	cmd.Path = "/usr/bin/dockerd"
+	cmd := exec.Command(dockerd)
+	cmd.Path = dockerd
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 	cmd.Stdout, cmd.Stderr = logf, logf
@@ -604,13 +605,7 @@ func (p *linuxPlatform) MountCacheDisk(u protocol.User) error {
 		return err
 	}
 	if !formatted {
-		mkfs := ""
-		for _, candidate := range []string{"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"} {
-			if _, err := os.Stat(filepath.Join(p.root, candidate)); err == nil {
-				mkfs = candidate
-				break
-			}
-		}
+		mkfs := findInRoot(p.root, "mkfs.ext4", "/usr/sbin", "/sbin")
 		if mkfs == "" {
 			if err := p.toolsOnRootDisk(u); err != nil {
 				return err
@@ -657,4 +652,16 @@ func hasExt4(device string) (bool, error) {
 		return false, err
 	}
 	return uint16(b[0])|uint16(b[1])<<8 == ext4Magic, nil
+}
+
+// findInRoot returns the first of dirs/name that exists below root, as a
+// path inside root, or "". Debian keeps daemons in /usr/sbin.
+func findInRoot(root, name string, dirs ...string) string {
+	for _, dir := range dirs {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(filepath.Join(root, path)); err == nil {
+			return path
+		}
+	}
+	return ""
 }
