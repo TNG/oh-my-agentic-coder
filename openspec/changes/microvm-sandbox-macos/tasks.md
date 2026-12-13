@@ -349,13 +349,13 @@ of 14.9 s). Results up to the crash
 - [ ] 8.6 *(cache disk conflict handling done; no image download yet, so no hash check)* Unit: image hash verification and cache disk conflict handling
 - [x] 8.7 Guard: a test that fails if the VM config ever contains a network
   device or a virtio-fs share
-- [ ] 8.8 *(scripts/guest-image/e2e.sh covers this by hand on a Mac; not run yet)* Integration, macOS: boot, `id`, `sudo true`,
+- [x] 8.8 *(scripts/guest-image/e2e.sh, run by hand on an M5 Pro with macOS 26.5.2 on 2026-12-13: all 14 checks pass, including Docker through the proxy, SSH to GitHub, the cache disk across sessions, and host edits seen in the guest; not yet automated)* Integration, macOS: boot, `id`, `sudo true`,
   `docker run hello-world` through a test proxy, exit code propagation, root
   disk removed afterwards
 - [ ] 8.9 Integration: as root in the guest, `ip link` shows only `lo`; UDP to
   `1.1.1.1:53` fails; an unlisted host port is unreachable; reading a
   protected file in the workdir fails with `EACCES`
-- [ ] 8.10 Integration: `ssh` through the `ProxyCommand` to a test SSH server
+- [ ] 8.10 *(by hand: ssh to github.com through the ProxyCommand works in e2e.sh; no test server or port check yet)* Integration: `ssh` through the `ProxyCommand` to a test SSH server
   on an `allow_tcp_connect` port works; on another port it fails
 - [ ] 8.11 E2E (model-free, like `TestOpenCodeShellCallDoesNotStall`):
   `omac serve opencode` with `microvm`, `POST /api/shell` with `echo hi`, and
