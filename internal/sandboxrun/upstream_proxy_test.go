@@ -69,6 +69,10 @@ func makeProxyServer(t *testing.T, dialer netproxy.Dialer) *netproxy.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The hermetic upstream listens on a random port.
+	for port := 1; port <= 65535; port++ {
+		srv.AllowTunnelPorts(port)
+	}
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}

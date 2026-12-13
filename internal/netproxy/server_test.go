@@ -58,6 +58,7 @@ func startProxy(t *testing.T, cfg FilterConfig) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowEveryTunnelPort(s)
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -409,6 +410,7 @@ func startProxyWithDialer(t *testing.T, cfg FilterConfig, dialer Dialer) *Server
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowEveryTunnelPort(s)
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -898,5 +900,13 @@ func TestIntentHintHeaderIsValidFieldValue(t *testing.T) {
 				t.Errorf("%s contains an invalid header-value rune %q", name, r)
 			}
 		}
+	}
+}
+
+// allowEveryTunnelPort lifts the tunnel port rule for tests whose
+// hermetic upstream listens on a random port.
+func allowEveryTunnelPort(s *Server) {
+	for p := 1; p <= 65535; p++ {
+		s.AllowTunnelPorts(p)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -225,10 +226,21 @@ type Server struct {
 	ln     net.Listener
 	logf   func(format string, args ...any)
 
+	// tunnelPorts are the ports CONNECT may reach (DefaultTunnelPorts
+	// plus AllowTunnelPorts). Set before Start.
+	tunnelPorts map[int]bool
+
 	mu     sync.Mutex
 	closed bool
 	conns  map[net.Conn]struct{}
 }
+
+// DefaultTunnelPorts are the ports a CONNECT tunnel may reach without
+// configuration: HTTPS, and 80 for WebSocket and other clients that
+// tunnel plain HTTP. A tunnel carries any protocol, and the approval
+// dialog asks about a host, not a port, so other ports (SSH, SMTP,
+// databases) need the profile's say-so.
+var DefaultTunnelPorts = []int{80, 443}
 
 // NewServer creates a proxy with a fresh 256-bit session token.
 func NewServer(filter *Filter, dialer Dialer, logf func(string, ...any)) (*Server, error) {
@@ -239,13 +251,37 @@ func NewServer(filter *Filter, dialer Dialer, logf func(string, ...any)) (*Serve
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	return &Server{
-		filter: filter,
-		dialer: dialer,
-		token:  hex.EncodeToString(tok),
-		logf:   logf,
-		conns:  map[net.Conn]struct{}{},
-	}, nil
+	s := &Server{
+		filter:      filter,
+		dialer:      dialer,
+		token:       hex.EncodeToString(tok),
+		logf:        logf,
+		conns:       map[net.Conn]struct{}{},
+		tunnelPorts: map[int]bool{},
+	}
+	s.AllowTunnelPorts(DefaultTunnelPorts...)
+	return s, nil
+}
+
+// AllowTunnelPorts lets CONNECT reach ports beyond DefaultTunnelPorts.
+// Call it before Start.
+func (s *Server) AllowTunnelPorts(ports ...int) {
+	for _, p := range ports {
+		s.tunnelPorts[p] = true
+	}
+}
+
+func (s *Server) allowedTunnelPorts() string {
+	ports := make([]int, 0, len(s.tunnelPorts))
+	for p := range s.tunnelPorts {
+		ports = append(ports, p)
+	}
+	slices.Sort(ports)
+	parts := make([]string, len(ports))
+	for i, p := range ports {
+		parts[i] = strconv.Itoa(p)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Start binds the loopback listener and serves in a goroutine.
@@ -412,6 +448,16 @@ func (s *Server) handleConnect(conn net.Conn, req *http.Request) {
 	if isLoopbackHost(host) {
 		writeRawResponse(conn, http.StatusForbidden, sandboxDenyHeader,
 			fmt.Sprintf("omac sandbox: CONNECT to loopback %q refused by the sandbox (loopback traffic must use a granted open_port, not the proxy)\n", host))
+		return
+	}
+	// The port is checked first, so a refused port never asks the user
+	// about the host.
+	if !s.tunnelPorts[port] {
+		s.filter.log(host, port, Verdict{Decision: Deny, Reason: "port not allowed for tunnels"})
+		writeRawResponse(conn, http.StatusForbidden, sandboxDenyHeader, fmt.Sprintf(
+			"omac sandbox: CONNECT to %s:%d refused: tunnels through the proxy may reach ports %s only. "+
+				"To allow port %d, the user can add it to network.tunnel_ports in the sandbox profile.\n",
+			host, port, s.allowedTunnelPorts(), port))
 		return
 	}
 	upstream, verdict, err := s.checkAndDial(clientSourceCtx(conn), host, port)

@@ -85,6 +85,7 @@ func TestSecurityKeepAliveConnectionReevaluatesEveryRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowEveryTunnelPort(s)
 	if err := s.Start(); err != nil {
 		t.Fatal(err)
 	}

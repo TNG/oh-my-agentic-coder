@@ -71,7 +71,7 @@ Programs that do not support an HTTP proxy cannot reach the network from the VM 
 
 Example: `git clone git@github.com:org/repo.git` in the VM asks you to approve `github.com`, then works with the SSH keys the agent can see.
 
-Other programs that accept a proxy command can use `omac guest connect <host> <port>` the same way. This also differs from the default runtime for `network.allow_tcp_connect`: there, the listed ports are open to every host without asking, while in the VM each host needs approval.
+Other programs that accept a proxy command can use `omac guest connect <host> <port>` the same way. The proxy tunnels to ports 443 and 80, to the ports in `network.allow_tcp_connect` (the default profile lists 22 for SSH), and to those in `network.tunnel_ports`. This differs from the default runtime for `allow_tcp_connect`: there, the listed ports are open to every host without asking, while in the VM each host needs approval.
 
 ## Audit trail
 

@@ -517,6 +517,11 @@ func buildProxy(p *sandboxprofile.Profile, profilePath string, stderr io.Writer,
 	if err != nil {
 		return nil, err
 	}
+	// allow_tcp_connect ports may be reached directly under the builtin
+	// runtime; through the proxy, the host rules apply on top. In the
+	// microvm runtime the proxy is the only way.
+	srv.AllowTunnelPorts(p.Network.TunnelPorts...)
+	srv.AllowTunnelPorts(p.Network.AllowTCPConnect...)
 	if err := srv.Start(); err != nil {
 		return nil, err
 	}

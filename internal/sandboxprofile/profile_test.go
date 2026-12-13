@@ -127,6 +127,23 @@ func TestParseExpandsPortRanges(t *testing.T) {
 	}
 }
 
+func TestParseTunnelPorts(t *testing.T) {
+	p, err := Parse([]byte(`{"network": {"tunnel_ports": [8443, "9000-9002"]}}`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := []int(p.Network.TunnelPorts); len(got) != 4 || got[0] != 8443 {
+		t.Errorf("tunnel_ports = %v", got)
+	}
+	_, err = Parse([]byte(`{"network": {"tunnel_ports": ["x"]}}`))
+	if err == nil || !strings.Contains(err.Error(), "network.tunnel_ports") {
+		t.Errorf("invalid entry: %v", err)
+	}
+	if err := (&Profile{Network: Network{TunnelPorts: TunnelPortList{70000}}}).Validate(); err == nil {
+		t.Error("port 70000 accepted")
+	}
+}
+
 func TestParsePortFieldTotalAtCapIsAccepted(t *testing.T) {
 	p, err := Parse([]byte(`{"network": {"allow_tcp_connect": ["1-500", "501-1000"]}}`))
 	if err != nil {

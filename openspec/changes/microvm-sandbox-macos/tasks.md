@@ -299,12 +299,10 @@ of 14.9 s). Results up to the crash
   and its folder, tool cache folder) not exported; error for `env-only`
 - [x] 5.4 Per-service vsock endpoints with fixed host targets; refuse and audit
   unknown services
-- [x] 5.5 *(finding: the proxy already tunnels any port for an allowed host,
-  in both runtimes; the port is only logged. No microVM-only port rule was
-  added, so `allow_tcp_connect` needs nothing extra; in the VM each host
-  needs approval. Whether the proxy should restrict CONNECT ports at all is
-  a question for both runtimes)* Proxy: in microVM sessions accept `CONNECT host:N` for `N` in
-  `allow_tcp_connect`, keep hard denies, audit each tunnel
+- [x] 5.5 Proxy: CONNECT reaches ports 443 and 80, the `allow_tcp_connect`
+  ports and the new `network.tunnel_ports`, in both runtimes; other ports
+  are refused before the host check (no dialog) and audited with source
+  `port`; hard denies stay
 - [x] 5.6 Root disk clone, cache disk create/attach/lock (flock, inherited by
   vfkit), cleanup on every exit path, owner file per session and stale-VM
   cleanup at the next launch
@@ -344,7 +342,7 @@ of 14.9 s). Results up to the crash
   Guards against the two runtimes drifting apart
 - [x] 8.4 *(host session tests: guest streams carry service names; unknown ones are refused and reported)* Unit: vsock port table; no API takes a host address from the guest
   except the proxy's `CONNECT`
-- [ ] 8.5 Unit, proxy: `CONNECT host:22` allowed only when 22 is in
+- [x] 8.5 *(for both runtimes, not only microVM sessions)* Unit, proxy: `CONNECT host:22` allowed only when 22 is in
   `allow_tcp_connect` and only for microVM sessions; metadata hosts denied
 - [ ] 8.6 *(cache disk conflict handling done; no image download yet, so no hash check)* Unit: image hash verification and cache disk conflict handling
 - [x] 8.7 Guard: a test that fails if the VM config ever contains a network

@@ -143,6 +143,8 @@ Loading a profile never rewrites it. If you let `omac sandbox run --learn` add f
 
 `network.listen_port` is for servers inside the sandbox that listen on a port. `network.allow_tcp_connect` allows direct outbound TCP to any host on those ports, for tools whose protocol the proxy cannot carry, such as SSH or a database client. The domain allow/deny list does not apply to those connections.
 
+`network.tunnel_ports` takes the same entries. It lists ports that tunnels through omac's proxy may reach, besides 443 and 80. By default, a program that asks the proxy for a tunnel (HTTP `CONNECT`) gets one to ports 443 and 80 only, because a tunnel can carry any protocol and the approval dialog asks about the host, not the port. The ports in `allow_tcp_connect` are allowed as well. Example: a private package registry at `registry.example.com:8443` needs `"tunnel_ports": [8443]`; unlike `allow_tcp_connect`, this keeps the domain rules and the approval dialog in force for that port.
+
 Each of the two fields is limited to 1000 ports, counting profile entries and flags together. Overlapping ranges count in full. A longer list is rejected, not shortened. The limit applies to integer-only lists too.
 
 On Linux, each port in a range becomes its own kernel rule, exactly as if you had listed it separately.

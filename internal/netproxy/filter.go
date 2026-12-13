@@ -464,6 +464,8 @@ func classifyReason(reason string) (source string) {
 		return "dns"
 	case strings.HasPrefix(reason, "session"):
 		return "session"
+	case strings.HasPrefix(reason, "port"):
+		return "port"
 	default:
 		return "default"
 	}

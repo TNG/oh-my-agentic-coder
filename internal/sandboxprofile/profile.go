@@ -208,6 +208,11 @@ type Network struct {
 	// (kernel cannot constrain the destination host). E.g. 22 for SSH.
 	// Entries are ints, numeric strings, or "A-B" range strings.
 	AllowTCPConnect AllowTCPConnectList `json:"allow_tcp_connect,omitempty"`
+	// TunnelPorts: ports, besides 80 and 443 and the allow_tcp_connect
+	// ports, that tunnels through omac's proxy (HTTP CONNECT) may reach,
+	// under the proxy's host rules. E.g. 8443 for a private registry.
+	// Entries are ints, numeric strings, or "A-B" range strings.
+	TunnelPorts TunnelPortList `json:"tunnel_ports,omitempty"`
 	// OpenPort: localhost TCP, both connect and bind (bridge port).
 	OpenPort []int `json:"open_port,omitempty"`
 	// NetworkPrompt configures the interactive allow/deny dialog.
@@ -443,6 +448,7 @@ func (p *Profile) Validate() error {
 	}{
 		{name: "listen_port", flag: "--listen-port", ports: p.Network.ListenPort, capTotal: true},
 		{name: "allow_tcp_connect", flag: "--allow-tcp-connect", ports: p.Network.AllowTCPConnect, capTotal: true},
+		{name: "tunnel_ports", ports: p.Network.TunnelPorts, capTotal: true},
 		{name: "open_port", ports: p.Network.OpenPort, allowZero: true},
 	} {
 		for _, port := range group.ports {

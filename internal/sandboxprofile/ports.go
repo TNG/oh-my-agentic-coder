@@ -38,6 +38,14 @@ func (l *ListenPortList) UnmarshalJSON(data []byte) error {
 	return unmarshalPortField("network.listen_port", (*PortList)(l), data)
 }
 
+// TunnelPortList is network.tunnel_ports: a PortList that names its
+// field when an entry fails to decode.
+type TunnelPortList PortList
+
+func (l *TunnelPortList) UnmarshalJSON(data []byte) error {
+	return unmarshalPortField("network.tunnel_ports", (*PortList)(l), data)
+}
+
 func (l *AllowTCPConnectList) UnmarshalJSON(data []byte) error {
 	return unmarshalPortField("network.allow_tcp_connect", (*PortList)(l), data)
 }
