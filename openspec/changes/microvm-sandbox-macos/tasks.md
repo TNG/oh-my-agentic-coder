@@ -306,8 +306,8 @@ of 14.9 s). Results up to the crash
 - [x] 5.6 Root disk clone, cache disk create/attach/lock (flock, inherited by
   vfkit), cleanup on every exit path, owner file per session and stale-VM
   cleanup at the next launch
-- [x] 5.7 *(deny-by-default profile generated; it parses, but has not yet
-  booted a VM: on failure omac prints the sandbox's refusals from the system
+- [x] 5.7 *(deny-by-default profile; it booted every VM of the 15-check e2e run on
+  macOS 26.5.2; on failure omac prints the sandbox's refusals from the system
   log, and OMAC_MICROVM_VFKIT_SANDBOX=compat falls back to the spike's shape)* Generated Seatbelt profile for `vfkit` (from spike 1.5)
 - [x] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
 - [x] 5.9 Serve mode: harness port forward (server ports also get
@@ -348,7 +348,7 @@ of 14.9 s). Results up to the crash
 - [ ] 8.6 *(cache disk conflict handling done; no image download yet, so no hash check)* Unit: image hash verification and cache disk conflict handling
 - [x] 8.7 Guard: a test that fails if the VM config ever contains a network
   device or a virtio-fs share
-- [x] 8.8 *(scripts/guest-image/e2e.sh, run by hand on an M5 Pro with macOS 26.5.2 on 2026-12-13: all 14 checks pass, including Docker through the proxy, SSH to GitHub, the cache disk across sessions, and host edits seen in the guest; not yet automated)* Integration, macOS: boot, `id`, `sudo true`,
+- [x] 8.8 *(scripts/guest-image/e2e.sh, run by hand on an M5 Pro with macOS 26.5.2 on 2026-12-13: all checks pass, now 15, including Docker through the proxy, SSH to GitHub, the cache disk across sessions, host edits seen in the guest, installing the Mac's OpenCode version on first use, and vfkit under the strict Seatbelt profile; not yet automated)* Integration, macOS: boot, `id`, `sudo true`,
   `docker run hello-world` through a test proxy, exit code propagation, root
   disk removed afterwards
 - [ ] 8.9 Integration: as root in the guest, `ip link` shows only `lo`; UDP to
