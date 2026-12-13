@@ -50,8 +50,15 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 		return err
 	}
 	target := filepath.Join(p.root, m.Path)
-	if err := os.MkdirAll(target, 0o755); err != nil {
+	mountAt := target
+	if m.File {
+		mountAt = filepath.Join(p.root, "run/omac/files", m.Export)
+	}
+	if err := os.MkdirAll(mountAt, 0o755); err != nil {
 		return err
+	}
+	if m.Cache != "" {
+		cache = m.Cache
 	}
 	if cache == "" {
 		cache = "mmap"
@@ -61,7 +68,26 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 		flags |= unix.MS_RDONLY
 	}
 	data := fmt.Sprintf("trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=524288,cache=%s", fd, fd, cache)
-	return unix.Mount(m.Export, target, "9p", flags, data)
+	if err := unix.Mount(m.Export, mountAt, "9p", flags, data); err != nil || !m.File {
+		return err
+	}
+	return bindFile(filepath.Join(mountAt, filepath.Base(m.Path)), target)
+}
+
+// bindFile mounts the file src over target, creating an empty target
+// (and its folders) in the guest when the path does not exist there yet.
+func bindFile(src, target string) error {
+	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return fmt.Errorf("create the mount point: %w", err)
+		}
+		f.Close()
+	}
+	return unix.Mount(src, target, "", unix.MS_BIND, "")
 }
 
 func vsockDial(port uint32) (int, error) {

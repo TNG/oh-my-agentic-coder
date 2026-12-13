@@ -68,8 +68,9 @@ Besides the usual events, the [audit trail](../configuration.md#audit-trail) rec
 
 ## Limitations
 
-- The runtime refuses to start with these profile settings, and names each one: `--learn`, `network.enforcement: env-only`, `filesystem.write` (write-only folders) and `network.allow_tcp_connect`.
-- A grant of a single file, rather than a folder, is not shared with the VM. omac prints a notice for each one.
+- The runtime refuses to start with these profile settings, and names each one: `--learn`, `network.enforcement: env-only` and `network.allow_tcp_connect`.
+- A single file granted on its own is shared as that file. If a program on your Mac replaces the file during the session (many editors save this way), the VM keeps seeing the old one until the next session.
+- In a write-only folder (`filesystem.write`) the agent can create and write files but not read or list them. The default runtime enforces this twice, with Seatbelt and with the file server's own check. In the VM it is enforced only by the file server's own check, because the file server must read the folder to find paths in it.
 - The agent runs on Linux. Tools from your Mac (Homebrew, the macOS keychain) are not available inside the VM, only what the image contains or the agent installs.
 - Docker in the VM has no network address translation, so containers reach the internet only through the proxy, which Docker is configured to use.
 - Each session starts from a fresh copy of the image disk; nothing the agent installs survives the session.

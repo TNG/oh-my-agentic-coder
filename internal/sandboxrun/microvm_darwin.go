@@ -13,7 +13,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -112,9 +111,6 @@ func checkMicroVMProfile(p *sandboxprofile.Profile, g *Grants, learn bool) error
 	if p.Network.EffectiveEnforcement() == sandboxprofile.EnforceEnvOnly {
 		problems = append(problems, `network.enforcement "env-only" is a Linux fallback; the VM has no network device at all`)
 	}
-	if len(p.Filesystem.Write) > 0 {
-		problems = append(problems, "filesystem.write (write-only grants) is not supported yet")
-	}
 	if len(g.AllowTCPConnect) > 0 {
 		problems = append(problems, "network.allow_tcp_connect is not supported yet (planned: tunnels through the proxy)")
 	}
@@ -124,69 +120,115 @@ func checkMicroVMProfile(p *sandboxprofile.Profile, g *Grants, learn bool) error
 	return fmt.Errorf("the microvm runtime cannot run this profile:\n  - %s", strings.Join(problems, "\n  - "))
 }
 
-// microVMExports are the folders the guest mounts: the profile's own
-// grants and the workdir, not the system paths the builtin runtime
-// grants on top (the guest has its own system).
-func microVMExports(p *sandboxprofile.Profile, workdir string) ([]fsserver.Export, []string, error) {
-	type grant struct {
-		path string
-		rw   bool
-	}
-	var grants []grant
-	add := func(raw []string, rw bool) error {
+// microVMExports are what the guest mounts: the profile's own grants
+// and the workdir, not the system paths the builtin runtime grants on
+// top (the guest has its own system), and not omac's plumbing (the
+// guest provides the facade socket itself). As under Seatbelt, the
+// access to a path is the union of every grant covering it, so a grant
+// inside an exported folder becomes its own export only when it adds
+// access. Folders come first, parents before children; single files
+// last, mounted over them. Paths that are neither a folder nor a
+// regular file (sockets) are returned as skipped.
+func microVMExports(p *sandboxprofile.Profile, workdir string, plumbing []string) ([]fsserver.Export, []string, error) {
+	type rights struct{ read, write bool }
+	granted := map[string]rights{}
+	add := func(raw []string, r rights) error {
 		paths, err := sandboxprofile.ExpandExisting(raw, nil)
 		if err != nil {
 			return err
 		}
 		for _, path := range paths {
-			grants = append(grants, grant{path, rw})
+			if slices.Contains(plumbing, path) {
+				continue
+			}
+			cur := granted[path]
+			granted[path] = rights{cur.read || r.read, cur.write || r.write}
 		}
 		return nil
 	}
-	if err := add(p.Filesystem.Allow, true); err != nil {
-		return nil, nil, err
-	}
-	if err := add(p.Filesystem.Read, false); err != nil {
-		return nil, nil, err
+	for _, step := range []struct {
+		raw []string
+		r   rights
+	}{
+		{p.Filesystem.Allow, rights{true, true}},
+		{p.Filesystem.Read, rights{read: true}},
+		{p.Filesystem.Write, rights{write: true}},
+	} {
+		if err := add(step.raw, step.r); err != nil {
+			return nil, nil, err
+		}
 	}
 	switch p.Workdir.Access {
 	case sandboxprofile.AccessReadWrite:
-		grants = append(grants, grant{workdir, true})
+		granted[workdir] = rights{true, true}
 	case sandboxprofile.AccessRead:
-		grants = append(grants, grant{workdir, false})
+		granted[workdir] = rights{true, granted[workdir].write}
 	}
 
-	best := map[string]bool{} // path -> read-write
-	var skipped []string
-	for _, g := range grants {
-		fi, err := os.Stat(g.path)
-		if err != nil {
+	// effective adds the rights of every granted folder above path.
+	effective := func(path string) rights {
+		r := granted[path]
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			if g, ok := granted[dir]; ok {
+				r = rights{r.read || g.read, r.write || g.write}
+			}
+			if dir == filepath.Dir(dir) {
+				return r
+			}
+		}
+	}
+	// covered reports whether a folder above path already gives it r.
+	covered := func(path string, r rights) bool {
+		for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+			if _, ok := granted[dir]; ok {
+				return effective(dir) == r
+			}
+			if dir == filepath.Dir(dir) {
+				return false
+			}
+		}
+	}
+
+	var folders, files, skipped []string
+	for path := range granted {
+		fi, err := os.Stat(path)
+		switch {
+		case err != nil:
+		case fi.IsDir():
+			folders = append(folders, path)
+		case fi.Mode().IsRegular():
+			files = append(files, path)
+		default:
+			skipped = append(skipped, path)
+		}
+	}
+	byDepth := func(a, b string) int {
+		if len(a) != len(b) {
+			return len(a) - len(b)
+		}
+		return strings.Compare(a, b)
+	}
+	slices.SortFunc(folders, byDepth)
+	slices.SortFunc(files, byDepth)
+	slices.Sort(skipped)
+
+	var exports []fsserver.Export
+	for _, path := range append(folders, files...) {
+		r := effective(path)
+		if covered(path, r) {
 			continue
 		}
-		if !fi.IsDir() {
-			skipped = append(skipped, g.path)
-			continue
-		}
-		best[g.path] = best[g.path] || g.rw
-	}
-	paths := make([]string, 0, len(best))
-	for path := range best {
-		paths = append(paths, path)
-	}
-	// Parents first, so a nested export is mounted over its parent.
-	sort.Slice(paths, func(i, j int) bool {
-		if len(paths[i]) != len(paths[j]) {
-			return len(paths[i]) < len(paths[j])
-		}
-		return paths[i] < paths[j]
-	})
-	exports := make([]fsserver.Export, 0, len(paths))
-	for i, path := range paths {
 		access := fsserver.ReadOnly
-		if best[path] {
+		switch {
+		case r.read && r.write:
 			access = fsserver.ReadWrite
+		case r.write:
+			access = fsserver.WriteOnly
 		}
-		exports = append(exports, fsserver.Export{Name: "e" + strconv.Itoa(i), HostPath: path, Access: access})
+		exports = append(exports, fsserver.Export{
+			Name: "e" + strconv.Itoa(len(exports)), HostPath: path, Access: access,
+			File: !slices.Contains(folders, path),
+		})
 	}
 	return exports, skipped, nil
 }
@@ -250,22 +292,33 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		bundle[name] = path
 	}
 
-	exports, skipped, err := microVMExports(p, g.Workdir)
+	facadeAddr, facadePort, facadeSocket := facadeTargets(env)
+	var plumbing []string
+	if facadeSocket != "" {
+		plumbing = []string{facadeSocket, filepath.Dir(facadeSocket)}
+	}
+	exports, skipped, err := microVMExports(p, g.Workdir, plumbing)
 	if err != nil {
 		return 1, err
 	}
 	for _, path := range skipped {
-		fmt.Fprintf(stderr, "omac sandbox: microvm: %s is a single file; single-file grants are not shared with the VM yet\n", path)
+		fmt.Fprintf(stderr, "omac sandbox: microvm: %s is neither a folder nor a regular file; it is not shared with the VM\n", path)
 	}
-	roots := make([]string, 0, len(exports))
+	var roots []string
 	mounts := make([]protocol.Mount, 0, len(exports))
 	for _, e := range exports {
-		root, err := filepath.EvalSymlinks(e.HostPath)
-		if err != nil {
-			return 1, err
+		if !e.File {
+			root, err := filepath.EvalSymlinks(e.HostPath)
+			if err != nil {
+				return 1, err
+			}
+			roots = append(roots, root)
 		}
-		roots = append(roots, root)
-		mounts = append(mounts, protocol.Mount{Export: e.Name, Path: e.HostPath, ReadOnly: e.Access == fsserver.ReadOnly})
+		m := protocol.Mount{Export: e.Name, Path: e.HostPath, ReadOnly: e.Access == fsserver.ReadOnly, File: e.File}
+		if e.Access == fsserver.WriteOnly {
+			m.Cache = "none"
+		}
+		mounts = append(mounts, m)
 	}
 
 	self, err := os.Executable()
@@ -293,7 +346,6 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
 
-	facadeAddr, facadePort, facadeSocket := facadeTargets(env)
 	openPorts := slices.DeleteFunc(slices.Clone(g.OpenPorts), func(port int) bool { return port == facadePort })
 
 	guestCfg := protocol.Config{

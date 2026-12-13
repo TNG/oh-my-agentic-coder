@@ -92,16 +92,26 @@ func (n *node) checkChild(name string, write bool) error {
 	if name == "" || name == "." || name == ".." || containsSlash(name) {
 		return linux.EINVAL
 	}
-	if write && n.ex.access != ReadWrite {
+	if write && !n.ex.access.canWrite() {
 		return linux.EROFS
 	}
 	if rel := n.childRel(name); n.ex.policy.denied(n.ex.root, rel) {
-		if n.ex.onDenied != nil {
-			n.ex.onDenied(joinHost(n.ex.root, rel), write)
-		}
+		n.report(rel, write)
 		return linux.EACCES
 	}
 	return nil
+}
+
+func (n *node) report(rel []string, write bool) {
+	if n.ex.onDenied != nil {
+		n.ex.onDenied(joinHost(n.ex.root, rel), write)
+	}
+}
+
+// refuseRead answers a read in a write-only export.
+func (n *node) refuseRead(rel []string) error {
+	n.report(rel, false)
+	return linux.EACCES
 }
 
 func containsSlash(s string) bool {
@@ -185,6 +195,11 @@ func (n *node) GetAttr(req p9.AttrMask) (p9.QID, p9.AttrMask, p9.Attr, error) {
 	if err != nil {
 		return p9.QID{}, p9.AttrMask{}, p9.Attr{}, err
 	}
+	qid, valid, attr := attrOf(&st)
+	return qid, valid, attr, nil
+}
+
+func attrOf(st *unix.Stat_t) (p9.QID, p9.AttrMask, p9.Attr) {
 	attr := p9.Attr{
 		Mode:             p9.FileMode(st.Mode),
 		UID:              p9.UID(st.Uid),
@@ -205,17 +220,20 @@ func (n *node) GetAttr(req p9.AttrMask) (p9.QID, p9.AttrMask, p9.Attr, error) {
 		Mode: true, NLink: true, UID: true, GID: true, RDev: true, ATime: true,
 		MTime: true, CTime: true, INo: true, Size: true, Blocks: true,
 	}
-	return qidOf(&st), valid, attr, nil
+	return qidOf(st), valid, attr
 }
 
 func (n *node) Open(mode p9.OpenFlags) (p9.QID, uint32, error) {
 	write := mode.Mode() != p9.ReadOnly || uint32(mode)&dotlTrunc != 0
-	if write && n.ex.access != ReadWrite {
+	if write && !n.ex.access.canWrite() {
 		return p9.QID{}, 0, linux.EROFS
 	}
 	if n.dirFD >= 0 {
 		st, err := n.stat()
 		return qidOf(&st), 0, err
+	}
+	if mode.Mode() != p9.WriteOnly && !n.ex.access.canRead() {
+		return p9.QID{}, 0, n.refuseRead(n.rel)
 	}
 	flags := mode.OSFlags() | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	if uint32(mode)&dotlTrunc != 0 {
@@ -257,6 +275,9 @@ func (n *node) WriteAt(p []byte, offset int64) (int, error) {
 func (n *node) Create(name string, flags p9.OpenFlags, perm p9.FileMode, _ p9.UID, _ p9.GID) (p9.File, p9.QID, uint32, error) {
 	if err := n.checkChild(name, true); err != nil {
 		return nil, p9.QID{}, 0, err
+	}
+	if flags.Mode() != p9.WriteOnly && !n.ex.access.canRead() {
+		return nil, p9.QID{}, 0, n.refuseRead(n.childRel(name))
 	}
 	oflags := flags.OSFlags() | unix.O_CREAT | unix.O_EXCL | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	fd, err := unix.Openat(n.dirFD, name, oflags, uint32(perm)&0o7777)
@@ -335,7 +356,7 @@ func (n *node) Rename(newDir p9.File, newName string) error {
 	if !ok || nd.ex != n.ex {
 		return linux.EXDEV
 	}
-	if n.ex.access != ReadWrite {
+	if !n.ex.access.canWrite() {
 		return linux.EROFS
 	}
 	if err := nd.checkChild(newName, true); err != nil {
@@ -425,6 +446,9 @@ func (n *node) Readdir(offset uint64, count uint32) (p9.Dirents, error) {
 	if n.dirFD < 0 {
 		return nil, linux.ENOTDIR
 	}
+	if !n.ex.access.canRead() {
+		return nil, n.refuseRead(n.rel)
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if offset == 0 || n.listing == nil {
@@ -477,6 +501,9 @@ func (n *node) Readlink() (string, error) {
 	if n.isRoot() {
 		return "", linux.EINVAL
 	}
+	if !n.ex.access.canRead() {
+		return "", n.refuseRead(n.rel)
+	}
 	buf := make([]byte, 256)
 	for {
 		c, err := unix.Readlinkat(n.parentFD, n.name, buf)
@@ -497,7 +524,7 @@ func (n *node) Readlink() (string, error) {
 // ignored: files in an export always belong to the host user, and
 // failing chown would break tools run as root in the guest.
 func (n *node) SetAttr(valid p9.SetAttrMask, attr p9.SetAttr) error {
-	if n.ex.access != ReadWrite {
+	if !n.ex.access.canWrite() {
 		return linux.EROFS
 	}
 	fd, name := n.at()

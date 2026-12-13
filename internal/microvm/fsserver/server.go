@@ -20,7 +20,14 @@ type Access int
 const (
 	ReadOnly Access = iota
 	ReadWrite
+	// WriteOnly lets the guest create, write, rename and remove entries
+	// and look them up, but not read contents, list folders or read links,
+	// like a write-only grant under Seatbelt.
+	WriteOnly
 )
+
+func (a Access) canWrite() bool { return a == ReadWrite || a == WriteOnly }
+func (a Access) canRead() bool  { return a == ReadWrite || a == ReadOnly }
 
 // Export is one host folder offered to the guest.
 type Export struct {
@@ -28,6 +35,8 @@ type Export struct {
 	Name     string
 	HostPath string
 	Access   Access
+	// File marks a single-file export (see fileExport).
+	File bool `json:",omitempty"`
 }
 
 type export struct {
@@ -46,6 +55,7 @@ type export struct {
 type Server struct {
 	mu      sync.Mutex
 	exports map[string]*export
+	files   map[string]*fileExport
 }
 
 // maxHeader bounds the connection header so a guest cannot make the
@@ -54,17 +64,27 @@ const maxHeader = 256
 
 func New(exports []Export, policy Policy) (*Server, error) {
 	cp := compilePolicy(policy)
-	s := &Server{exports: map[string]*export{}}
+	s := &Server{exports: map[string]*export{}, files: map[string]*fileExport{}}
 	for _, e := range exports {
+		_, dirDup := s.exports[e.Name]
+		_, fileDup := s.files[e.Name]
+		if dirDup || fileDup {
+			s.Close()
+			return nil, fmt.Errorf("fsserver: export %q listed twice", e.Name)
+		}
+		if e.File {
+			fx, err := openFileExport(e, cp)
+			if err != nil {
+				s.Close()
+				return nil, err
+			}
+			s.files[e.Name] = fx
+			continue
+		}
 		ex, err := openExport(e, cp)
 		if err != nil {
 			s.Close()
 			return nil, err
-		}
-		if _, dup := s.exports[e.Name]; dup {
-			unix.Close(ex.rootFD)
-			s.Close()
-			return nil, fmt.Errorf("fsserver: export %q listed twice", e.Name)
 		}
 		s.exports[e.Name] = ex
 	}
@@ -89,8 +109,6 @@ func openExport(e Export, cp compiledPolicy) (*export, error) {
 	return &export{name: e.Name, root: root, access: e.Access, rootFD: fd, policy: cp}, nil
 }
 
-// ServeConn reads the export header and serves 9P on conn until the
-// guest disconnects.
 // OnDenied registers f to hear of every request the policy refuses, with
 // the host path and whether the guest wanted to change it. Call it
 // before serving.
@@ -100,8 +118,13 @@ func (s *Server) OnDenied(f func(hostPath string, write bool)) {
 	for _, ex := range s.exports {
 		ex.onDenied = f
 	}
+	for _, fx := range s.files {
+		fx.onDenied = f
+	}
 }
 
+// ServeConn reads the export header and serves 9P on conn until the
+// guest disconnects.
 func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 	name, err := readHeader(conn)
 	if err != nil {
@@ -109,9 +132,14 @@ func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 		return err
 	}
 	s.mu.Lock()
-	ex := s.exports[name]
+	var attacher p9.Attacher
+	if ex := s.exports[name]; ex != nil {
+		attacher = ex
+	} else if fx := s.files[name]; fx != nil {
+		attacher = fx
+	}
 	s.mu.Unlock()
-	if ex == nil {
+	if attacher == nil {
 		conn.Close()
 		return fmt.Errorf("fsserver: unknown export %q", name)
 	}
@@ -119,7 +147,7 @@ func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 	if os.Getenv("OMAC_FS_DEBUG") != "" {
 		opts = append(opts, p9.WithServerLogger(newDebugLog(os.Stderr)))
 	}
-	return p9.NewServer(ex, opts...).Handle(conn, conn)
+	return p9.NewServer(attacher, opts...).Handle(conn, conn)
 }
 
 // readHeader reads byte by byte so no 9P bytes are consumed with it.
@@ -144,6 +172,10 @@ func (s *Server) Close() {
 	for name, ex := range s.exports {
 		unix.Close(ex.rootFD)
 		delete(s.exports, name)
+	}
+	for name, fx := range s.files {
+		fx.file.Close()
+		delete(s.files, name)
 	}
 }
 

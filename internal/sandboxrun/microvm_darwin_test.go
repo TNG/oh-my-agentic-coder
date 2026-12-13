@@ -7,11 +7,31 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/fsserver"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
+
+// exportsOf maps host path to access, with files marked by a "file " prefix.
+func exportsOf(t *testing.T, exports []fsserver.Export) map[string]string {
+	t.Helper()
+	names := map[string]bool{}
+	got := map[string]string{}
+	for _, e := range exports {
+		if names[e.Name] {
+			t.Fatalf("export name %q used twice", e.Name)
+		}
+		names[e.Name] = true
+		access := map[fsserver.Access]string{fsserver.ReadOnly: "ro", fsserver.ReadWrite: "rw", fsserver.WriteOnly: "wo"}[e.Access]
+		if e.File {
+			access = "file " + access
+		}
+		got[e.HostPath] = access
+	}
+	return got
+}
 
 func TestMicroVMExportsTakeOnlyTheProfilesGrants(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -21,61 +41,103 @@ func TestMicroVMExportsTakeOnlyTheProfilesGrants(t *testing.T) {
 	work := filepath.Join(base, "work")
 	cfg := filepath.Join(base, "cfg")
 	docs := filepath.Join(base, "docs")
+	logs := filepath.Join(base, "logs")
 	file := filepath.Join(base, "token.txt")
-	for _, d := range []string{work, cfg, docs} {
+	sockDir := filepath.Join(base, "sock")
+	for _, d := range []string{work, cfg, docs, logs, sockDir} {
 		os.MkdirAll(d, 0o755)
 	}
 	os.WriteFile(file, []byte("x"), 0o644)
+	sock := filepath.Join(sockDir, "f.sock")
+	os.WriteFile(sock, nil, 0o600) // stands in for the facade socket
 
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
 		Filesystem: sandboxprofile.Filesystem{
-			Allow: []string{cfg, file},
-			Read:  []string{docs, cfg, filepath.Join(base, "missing")},
+			Allow: []string{cfg, file, sock},
+			Read:  []string{docs, cfg, sockDir, filepath.Join(base, "missing")},
+			Write: []string{logs},
 		},
 	}
-	exports, skipped, err := microVMExports(p, work)
+	exports, skipped, err := microVMExports(p, work, []string{sock, sockDir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]fsserver.Access{}
-	for _, e := range exports {
-		got[e.HostPath] = e.Access
-	}
-	want := map[string]fsserver.Access{work: fsserver.ReadWrite, cfg: fsserver.ReadWrite, docs: fsserver.ReadOnly}
+	got := exportsOf(t, exports)
+	want := map[string]string{work: "rw", cfg: "rw", docs: "ro", logs: "wo", file: "file rw"}
 	if len(got) != len(want) {
 		t.Fatalf("exports = %v, want %v", got, want)
 	}
 	for path, access := range want {
-		if a, ok := got[path]; !ok || a != access {
-			t.Errorf("%s: %v (present %v), want %v", path, a, ok, access)
+		if got[path] != access {
+			t.Errorf("%s: %q, want %q", path, got[path], access)
 		}
 	}
-	if !slices.Equal(skipped, []string{file}) {
-		t.Errorf("skipped = %v, want the single file", skipped)
-	}
-	for _, e := range exports {
-		if strings.HasPrefix(e.HostPath, "/System") || strings.HasPrefix(e.HostPath, "/usr") {
-			t.Errorf("system path exported: %s", e.HostPath)
-		}
+	if len(skipped) != 0 {
+		t.Errorf("skipped = %v", skipped)
 	}
 }
 
-func TestMicroVMExportsMountParentsFirst(t *testing.T) {
+// Access is the union of all grants covering a path, as under Seatbelt;
+// a grant that adds nothing to its folder's is not exported again.
+func TestMicroVMExportsUnionWithEnclosingFolders(t *testing.T) {
 	base, _ := filepath.EvalSymlinks(t.TempDir())
-	parent := filepath.Join(base, "a")
-	child := filepath.Join(parent, "b")
-	os.MkdirAll(child, 0o755)
-	p := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{Allow: []string{child, parent}}}
-	exports, _, err := microVMExports(p, base)
+	ro := filepath.Join(base, "ro")
+	roChildWO := filepath.Join(ro, "drop")
+	roChildRO := filepath.Join(ro, "same")
+	rw := filepath.Join(base, "rw")
+	rwChildRO := filepath.Join(rw, "sub")
+	rwFile := filepath.Join(rw, "f.txt")
+	roFile := filepath.Join(ro, "g.txt")
+	for _, d := range []string{roChildWO, roChildRO, rwChildRO} {
+		os.MkdirAll(d, 0o755)
+	}
+	os.WriteFile(rwFile, nil, 0o644)
+	os.WriteFile(roFile, nil, 0o644)
+
+	p := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{
+		Allow: []string{rw, roFile},
+		Read:  []string{ro, roChildRO, rwChildRO, rwFile},
+		Write: []string{roChildWO},
+	}}
+	exports, _, err := microVMExports(p, base, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(exports) != 2 || exports[0].HostPath != parent || exports[1].HostPath != child {
-		t.Fatalf("order: %+v", exports)
+	got := exportsOf(t, exports)
+	want := map[string]string{ro: "ro", rw: "rw", roChildWO: "rw", roFile: "file rw"}
+	if len(got) != len(want) {
+		t.Fatalf("exports = %v, want %v", got, want)
 	}
-	if exports[0].Name == exports[1].Name {
-		t.Fatal("export names are not unique")
+	for path, access := range want {
+		if got[path] != access {
+			t.Errorf("%s: %q, want %q", path, got[path], access)
+		}
+	}
+	// Folders before files, parents before children.
+	var order []string
+	for _, e := range exports {
+		order = append(order, e.HostPath)
+	}
+	if !slices.Equal(order, []string{ro, rw, roChildWO, roFile}) {
+		t.Fatalf("order = %v", order)
+	}
+}
+
+// Sockets and pipes cannot be served; a named pipe stands in for both.
+func TestMicroVMExportsSkipSpecialFiles(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	pipe := filepath.Join(base, "p")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{Allow: []string{pipe}}}
+	exports, skipped, err := microVMExports(p, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exports) != 0 || !slices.Equal(skipped, []string{pipe}) {
+		t.Fatalf("exports %+v, skipped %v", exports, skipped)
 	}
 }
 
@@ -111,14 +173,13 @@ func TestGuestEnvReplacesHostOnlyVariables(t *testing.T) {
 
 func TestCheckMicroVMProfileNamesUnsupportedSettings(t *testing.T) {
 	p := &sandboxprofile.Profile{
-		Filesystem: sandboxprofile.Filesystem{Write: []string{"/x"}},
-		Network:    sandboxprofile.Network{Enforcement: sandboxprofile.EnforceEnvOnly},
+		Network: sandboxprofile.Network{Enforcement: sandboxprofile.EnforceEnvOnly},
 	}
 	err := checkMicroVMProfile(p, &Grants{AllowTCPConnect: []int{22}}, true)
 	if err == nil {
 		t.Fatal("unsupported settings accepted")
 	}
-	for _, want := range []string{"--learn", "env-only", "filesystem.write", "allow_tcp_connect"} {
+	for _, want := range []string{"--learn", "env-only", "allow_tcp_connect"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
@@ -161,5 +222,23 @@ func TestMicroVMSettingsPrecedence(t *testing.T) {
 	t.Setenv("OMAC_MICROVM_MEMORY_MIB", "lots")
 	if _, err := resolveMicroVMSettings(t.TempDir()); err == nil || !strings.Contains(err.Error(), "OMAC_MICROVM_MEMORY_MIB") {
 		t.Fatalf("invalid variable: err = %v", err)
+	}
+}
+
+// The file server walks write-only folders, so its own Seatbelt profile
+// must let it read them; fsserver.WriteOnly keeps contents from the guest.
+func TestFileServerConfinementLetsTheServerReadWriteOnlyFolders(t *testing.T) {
+	logs, _ := filepath.EvalSymlinks(t.TempDir())
+	g := &Grants{Workdir: logs, WritePaths: []string{logs}}
+	argv, _, err := FileServerConfinement(&sandboxprofile.Profile{}, g, []string{logs}, []string{"/bin/true"})
+	if err != nil {
+		t.Skip("no Seatbelt here:", err)
+	}
+	profile := argv[slices.Index(argv, "-p")+1]
+	if !strings.Contains(profile, `(allow file-read* (subpath "`+logs+`"))`) {
+		t.Fatalf("profile does not let the server read %s:\n%s", logs, profile)
+	}
+	if len(g.WritePaths) != 1 || len(g.AllowPaths) != 0 {
+		t.Fatalf("the caller's grants changed: %+v", g)
 	}
 }

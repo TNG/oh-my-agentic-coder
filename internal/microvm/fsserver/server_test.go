@@ -381,3 +381,150 @@ func TestDenialsAreReported(t *testing.T) {
 	default:
 	}
 }
+
+func TestWriteOnlyExportWritesButNeverReads(t *testing.T) {
+	f := newFixture(t)
+	s, err := New([]Export{{Name: "drop", HostPath: f.docs, Access: WriteOnly}}, Policy{NameGlobs: []string{".env"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	root := attach(t, s, "drop")
+
+	_, err = readAll(t, root, "readme.md")
+	wantErrno(t, "read existing file", err, linux.EACCES)
+	dir, err := walk(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dir.Open(p9.ReadOnly); err != nil {
+		t.Fatalf("opening the folder: %v", err)
+	}
+	_, err = dir.Readdir(0, 100)
+	wantErrno(t, "list folder", err, linux.EACCES)
+	_, _, _, err = clone(t, root).Create("both.txt", p9.ReadWrite, 0o644, 0, 0)
+	wantErrno(t, "create for reading and writing", err, linux.EACCES)
+	if _, err := os.Stat(filepath.Join(f.docs, "both.txt")); err == nil {
+		t.Fatal("a refused create left a file behind")
+	}
+
+	nf, _, _, err := clone(t, root).Create("log.txt", p9.WriteOnly, 0o644, 0, 0)
+	if err != nil {
+		t.Fatalf("create for writing: %v", err)
+	}
+	if _, err := nf.WriteAt([]byte("entry\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	nf.Close()
+	if b, _ := os.ReadFile(filepath.Join(f.docs, "log.txt")); string(b) != "entry\n" {
+		t.Fatalf("host file = %q", b)
+	}
+	if _, err := root.Mkdir("sub", 0o755, 0, 0); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	_, _, _, err = clone(t, root).Create(".env", p9.WriteOnly, 0o644, 0, 0)
+	wantErrno(t, "create a protected name", err, linux.EACCES)
+}
+
+// clone is a second handle on f: a 9P create turns the handle it is
+// called on into the new file's.
+func clone(t *testing.T, f p9.File) p9.File {
+	t.Helper()
+	c, err := walk(t, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func fileServer(t *testing.T, path string, access Access) *Server {
+	t.Helper()
+	s, err := New([]Export{{Name: "f", HostPath: path, Access: access, File: true}}, Policy{NameGlobs: []string{".env"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestFileExportShowsOnlyThatFile(t *testing.T) {
+	f := newFixture(t)
+	root := attach(t, fileServer(t, filepath.Join(f.work, "main.go"), ReadOnly), "f")
+
+	if got, err := readAll(t, root, "main.go"); err != nil || got != "package main\n" {
+		t.Fatalf("read = %q, %v", got, err)
+	}
+	for _, name := range []string{".env", "sub", "keys"} {
+		_, err := walk(t, root, name)
+		wantErrno(t, "walk to sibling "+name, err, linux.ENOENT)
+	}
+	dir := clone(t, root)
+	if _, _, err := dir.Open(p9.ReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	ents, err := dir.Readdir(0, 100)
+	if err != nil || len(ents) != 1 || ents[0].Name != "main.go" {
+		t.Fatalf("listing = %+v, %v", ents, err)
+	}
+	_, _, _, err = clone(t, root).Create("new", p9.WriteOnly, 0o644, 0, 0)
+	wantErrno(t, "create next to the file", err, linux.EPERM)
+
+	file, _ := walk(t, root, "main.go")
+	_, _, err = file.Open(p9.WriteOnly)
+	wantErrno(t, "open read-only file for writing", err, linux.EROFS)
+}
+
+func TestFileExportReadWrite(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.work, "main.go")
+	root := attach(t, fileServer(t, path, ReadWrite), "f")
+	file, err := walk(t, root, "main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := file.Open(p9.OpenFlags(uint32(p9.WriteOnly) | dotlTrunc)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("package changed\n"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "package changed\n" {
+		t.Fatalf("host file = %q", b)
+	}
+	if _, err := file.ReadAt(make([]byte, 4), 0); err == nil {
+		t.Fatalf("read through a fid opened for writing: %v", err)
+	}
+	if err := file.SetAttr(p9.SetAttrMask{Size: true}, p9.SetAttr{Size: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "pac" {
+		t.Fatalf("after truncate: %q", b)
+	}
+}
+
+func TestFileExportWriteOnly(t *testing.T) {
+	f := newFixture(t)
+	s := fileServer(t, filepath.Join(f.work, "main.go"), WriteOnly)
+	var denied []string
+	s.OnDenied(func(p string, _ bool) { denied = append(denied, p) })
+	root := attach(t, s, "f")
+	_, err := readAll(t, root, "main.go")
+	wantErrno(t, "read write-only file", err, linux.EACCES)
+	if len(denied) != 1 || denied[0] != filepath.Join(f.work, "main.go") {
+		t.Fatalf("denials = %v", denied)
+	}
+	file, _ := walk(t, root, "main.go")
+	if _, _, err := file.Open(p9.WriteOnly); err != nil {
+		t.Fatalf("open for writing: %v", err)
+	}
+}
+
+func TestFileExportRefusesProtectedFilesAndFolders(t *testing.T) {
+	f := newFixture(t)
+	if _, err := New([]Export{{Name: "f", HostPath: filepath.Join(f.work, ".env"), File: true}}, Policy{NameGlobs: []string{".env"}}); err == nil {
+		t.Fatal(".env offered as a file export")
+	}
+	if _, err := New([]Export{{Name: "f", HostPath: f.work, File: true}}, Policy{}); err == nil {
+		t.Fatal("a folder accepted as a file export")
+	}
+}
