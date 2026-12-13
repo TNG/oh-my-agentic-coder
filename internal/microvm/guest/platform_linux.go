@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -260,8 +259,7 @@ func addToGroup(path, group, user string) error {
 // the proxy at the bridge address.
 func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
 	if _, err := os.Stat(filepath.Join(p.root, "usr/bin/dockerd")); err != nil {
-		fmt.Fprintln(os.Stderr, "omac guest: no Docker in the guest image; skipping it")
-		return nil
+		return &DockerUnavailable{Reason: "the VM image has no Docker; rebuild it with scripts/guest-image/build.sh"}
 	}
 	daemon := map[string]any{"iptables": false, "ip6tables": false}
 	if p.cacheMounted {
@@ -313,8 +311,7 @@ func (p *linuxPlatform) waitForDocker(exited <-chan struct{}, timeout time.Durat
 	logPath := filepath.Join(p.root, "var/log/omac-dockerd.log")
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if c, err := net.Dial("unix", sock); err == nil {
-			c.Close()
+		if dockerAnswers(sock) {
 			return nil
 		}
 		select {
@@ -378,7 +375,7 @@ func (p *linuxPlatform) Start(s protocol.Start, u protocol.User, tty io.ReadWrit
 	if err != nil {
 		return nil, err
 	}
-	cmd := &exec.Cmd{Path: path, Args: s.Argv, Env: s.Env, Dir: s.Dir}
+	cmd := &exec.Cmd{Path: path, Args: s.Argv, Env: guestShell(s.Env, p.root), Dir: s.Dir}
 	attr := &syscall.SysProcAttr{Chroot: p.root, Setsid: true}
 	if u.UID != 0 {
 		groups := []uint32{}
