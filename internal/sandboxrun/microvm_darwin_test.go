@@ -195,6 +195,7 @@ func TestMicroVMSettingsPrecedence(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
 	for _, v := range []string{"OMAC_MICROVM_IMAGE", "OMAC_VFKIT", "OMAC_MICROVM_CPUS", "OMAC_MICROVM_MEMORY_MIB"} {
 		t.Setenv(v, "")
 	}
@@ -203,8 +204,9 @@ func TestMicroVMSettingsPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheDisks := filepath.Join(home, ".local/share/omac/microvm-cache")
+	downloads := filepath.Join(home, ".cache/omac/microvm/images")
 	want := microVMSettings{ImageDir: filepath.Join(home, ".local/share/omac/microvm"), CPUs: 4, MemoryMiB: 6144, Vfkit: "vfkit",
-		CacheDiskGiB: 64, CacheConflict: "error", CacheDisksDir: cacheDisks}
+		CacheDiskGiB: 64, CacheConflict: "error", CacheDisksDir: cacheDisks, DownloadsDir: downloads}
 	if s != want {
 		t.Fatalf("defaults = %+v, want %+v", s, want)
 	}
@@ -218,7 +220,7 @@ func TestMicroVMSettingsPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = microVMSettings{ImageDir: filepath.Join(home, "vm"), CPUs: 8, MemoryMiB: 2048, Vfkit: "vfkit",
-		CacheDiskGiB: 64, CacheConflict: "error", CacheDisksDir: cacheDisks}
+		CacheDiskGiB: 64, CacheConflict: "error", CacheDisksDir: cacheDisks, ImageExplicit: true, DownloadsDir: downloads}
 	if s != want {
 		t.Fatalf("config with env override = %+v, want %+v", s, want)
 	}

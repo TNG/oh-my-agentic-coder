@@ -49,6 +49,11 @@ type microVMSettings struct {
 	CacheConflict string
 	// CacheDisksDir holds the persistent cache disks, one per cache scope.
 	CacheDisksDir string
+	// ImageExplicit is set when the config or OMAC_MICROVM_IMAGE names
+	// ImageDir; otherwise ImageDir is where build.sh puts a local build.
+	ImageExplicit bool
+	// DownloadsDir holds downloaded images, one folder per image release.
+	DownloadsDir string
 }
 
 // resolveMicroVMSettings applies, per setting, the OMAC_MICROVM_*
@@ -79,9 +84,15 @@ func resolveMicroVMSettings(workdir string) (microVMSettings, error) {
 		CacheDiskGiB: 64, CacheConflict: config.CacheConflictError,
 		CacheDisksDir: filepath.Join(data, "omac", "microvm-cache"),
 	}
+	s.ImageExplicit = s.ImageDir != ""
 	if s.ImageDir == "" {
 		s.ImageDir = filepath.Join(data, "omac", "microvm")
 	}
+	cacheHome := os.Getenv("XDG_CACHE_HOME")
+	if cacheHome == "" {
+		cacheHome = filepath.Join(home, ".cache")
+	}
+	s.DownloadsDir = filepath.Join(cacheHome, "omac", "microvm", "images")
 	if c.CacheDiskGiB > 0 {
 		s.CacheDiskGiB = c.CacheDiskGiB
 	}
@@ -98,7 +109,7 @@ func resolveMicroVMSettings(workdir string) (microVMSettings, error) {
 		s.Vfkit = "vfkit"
 	}
 	if v := os.Getenv("OMAC_MICROVM_IMAGE"); v != "" {
-		s.ImageDir = v
+		s.ImageDir, s.ImageExplicit = v, true
 	}
 	if v := os.Getenv("OMAC_VFKIT"); v != "" {
 		s.Vfkit = v
@@ -311,15 +322,11 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	if err != nil {
 		return 1, err
 	}
-	imageDir := settings.ImageDir
-	bundle := map[string]string{}
-	for _, name := range []string{guestKernel, guestInitramfs, guestRootDisk} {
-		path := filepath.Join(imageDir, name)
-		if _, err := os.Stat(path); err != nil {
-			return 1, fmt.Errorf("guest image incomplete: %s is missing; build it with scripts/guest-image/build.sh, or point sandbox.microvm.image or OMAC_MICROVM_IMAGE at it", path)
-		}
-		bundle[name] = path
+	bundle, err := resolveGuestBundle(settings)
+	if err != nil {
+		return 1, err
 	}
+	imageDir := bundle.Dir
 
 	facadeAddr, facadePort, facadeSocket := facadeTargets(env)
 	var plumbing []string
@@ -423,9 +430,9 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	}
 
 	cfg := host.VMConfig{
-		Kernel:         bundle[guestKernel],
-		Initramfs:      bundle[guestInitramfs],
-		RootImage:      bundle[guestRootDisk],
+		Kernel:         bundle.Kernel,
+		Initramfs:      bundle.Initramfs,
+		RootImage:      bundle.RootDisk,
 		VfkitPath:      settings.Vfkit,
 		VfkitCommand:   vfkitCommand,
 		InheritFiles:   cacheDiskLock(cacheDisk),

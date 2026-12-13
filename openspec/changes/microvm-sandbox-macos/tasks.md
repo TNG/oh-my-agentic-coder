@@ -249,9 +249,9 @@ of 14.9 s). Results up to the crash
   CA certificates
 - [ ] 2.2 CI job builds arm64 and x86-64, publishes release assets, prints
   SHA-256
-- [ ] 2.3 Hashes compiled into omac per architecture; a test fails when the
+- [x] 2.3 *(internal/microvm/image/manifest.json, embedded; written by scripts/guest-image/publish.sh; arm64 only so far; the Linux omac is embedded in the macOS release build instead, which avoids a hash cycle)* Hashes compiled into omac per architecture; a test fails when the
   embedded hash and the build manifest disagree
-- [ ] 2.4 Download, verify, cache under `~/.cache/omac/microvm/images/<sha>`;
+- [x] 2.4 *(under ~/.cache/omac/microvm/images/<manifest id>)* Download, verify, cache under `~/.cache/omac/microvm/images/<sha>`;
   mismatch is a hard error
 
 ## 3. File server (`internal/microvm/fsserver`, `omac sandbox fs-server`)
@@ -328,7 +328,7 @@ of 14.9 s). Results up to the crash
 ## 7. Diagnostics
 
 - [x] 7.1 *(image complete, initramfs not older than omac, vfkit installed)* `omac doctor` checks from design D11
-- [ ] 7.2 `omac setup --microvm`: download the image and install the
+- [x] 7.2 *(downloads and verifies the image; harnesses install on first use, see 6.x)* `omac setup --microvm`: download the image and install the
   harnesses ahead of the first session
 
 ## 8. Tests

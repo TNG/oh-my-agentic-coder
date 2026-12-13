@@ -327,7 +327,7 @@ When you answer the network prompt, "session" decisions are held in memory only,
 
 ### microvm: guest image incomplete
 
-The [microVM runtime](./advanced/microvm.md) needs its VM image. Build it with `scripts/guest-image/build.sh` from a checkout of this repository, or point `sandbox.microvm.image` in `~/.config/omac/config.yaml` at the folder holding it. If `omac doctor` says the initramfs is older than omac, run `scripts/guest-image/build.sh --initramfs-only`: the VM must run the same omac as your Mac.
+The [microVM runtime](./advanced/microvm.md) needs its VM image. With a released omac, run `omac setup --microvm`; with omac built from source, build it with `scripts/guest-image/build.sh` from a checkout of this repository, or point `sandbox.microvm.image` in `~/.config/omac/config.yaml` at the folder holding it. If `omac doctor` says the initramfs is older than omac, run `scripts/guest-image/build.sh --initramfs-only`: the VM must run the same omac as your Mac.
 
 ### microvm: the guest kernel panicked, or the VM stopped
 

@@ -1,14 +1,19 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
+	"os"
 	"os/exec"
+	"os/signal"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/builtinskills"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
 // runSetup provisions omac's built-in skill bundles into the native skills
@@ -19,9 +24,11 @@ func runSetup(args []string, env *Env) int {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
 	force := fs.Bool("force", false, "Overwrite a same-named skills directory even if it is not omac-owned.")
+	microVM := fs.Bool("microvm", false, "Prepare the experimental microvm runtime (macOS): download and verify its VM image.")
 	fs.Usage = func() {
 		out := fs.Output()
 		fmt.Fprintln(out, "Usage: omac setup [harness] [--force]")
+		fmt.Fprintln(out, "       omac setup --microvm")
 		fmt.Fprintln(out, "")
 		fmt.Fprintln(out, "Provision omac's built-in skills into each installed harness's skills dir.")
 		fmt.Fprintln(out, "Optional [harness] (opencode|claude) narrows to one; default: all installed.")
@@ -29,6 +36,9 @@ func runSetup(args []string, env *Env) int {
 	}
 	if code, ok := parseFlags(fs, args, env); !ok {
 		return code
+	}
+	if *microVM {
+		return runSetupMicroVM(env)
 	}
 
 	var targets []config.Harness
@@ -186,4 +196,21 @@ func installedHarnesses() []config.Harness {
 		}
 	}
 	return out
+}
+
+// runSetupMicroVM prepares the microvm runtime: vfkit, and the VM image
+// this release pins, downloaded and verified.
+func runSetupMicroVM(env *Env) int {
+	if path, err := exec.LookPath("vfkit"); err != nil {
+		fmt.Fprintln(env.Stderr, "omac setup: vfkit not found; install it with `brew install vfkit`")
+	} else {
+		fmt.Fprintln(env.Stdout, "[ok] vfkit:", path)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := sandboxrun.SetupMicroVMImage(ctx, env.Workdir, http.DefaultClient, env.Stdout); err != nil {
+		fmt.Fprintln(env.Stderr, "omac setup:", err)
+		return ExitIOError
+	}
+	return ExitOK
 }

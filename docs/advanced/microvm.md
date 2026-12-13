@@ -18,26 +18,27 @@ Example: the agent runs `sudo apt install postgresql` and `docker run redis`. Bo
 ## Setup
 
 1. Install vfkit, the program that runs the VM: `brew install vfkit`.
-2. Start Docker Desktop. It is needed only to build the VM image, not to run it.
-3. From a checkout of this repository, build the VM image (about 15 minutes the first time):
+2. Get the VM image, a Linux kernel and a Debian disk with Docker, git, Node.js and sudo:
+   - With a released omac (Apple silicon), run `omac setup --microvm`. It downloads the image this omac version pins (about 1 GB) into `~/.cache/omac/microvm/images` and checks every file's SHA-256 against the hash built into omac; a file that does not match is deleted and setup fails. The Linux build of omac that runs inside the VM ships with omac itself.
+   - With omac built from source, build the image from a checkout of this repository (about 15 minutes the first time; Docker Desktop must be running):
 
-   ```sh
-   scripts/guest-image/build.sh
-   ```
+     ```sh
+     scripts/guest-image/build.sh
+     ```
 
-   The image goes to `~/.local/share/omac/microvm`. Set `OMAC_MICROVM_IMAGE` to build it in another folder, and point `sandbox.microvm.image` at that folder (see Settings). It contains a Linux kernel, a Debian disk with Docker, git, Node.js and the OpenCode version installed on your Mac, and a copy of omac built for Linux. After updating omac, rebuild that copy with `scripts/guest-image/build.sh --initramfs-only` (seconds).
-4. Select the runtime in `~/.config/omac/config.yaml`:
+     The image goes to `~/.local/share/omac/microvm`, which omac uses before a downloaded one. Set `OMAC_MICROVM_IMAGE` to build it in another folder, and point `sandbox.microvm.image` at that folder (see Settings). After updating omac, rebuild its Linux copy in the image with `scripts/guest-image/build.sh --initramfs-only` (seconds).
+3. Select the runtime in `~/.config/omac/config.yaml`:
 
    ```yaml
    sandbox:
      default_profile: microvm
    ```
 
-5. Run `omac doctor`. It checks the image and vfkit.
+4. Run `omac doctor`. It shows which image a session would use and checks vfkit.
 
 To try it on one command without changing the config: `omac sandbox run --runtime microvm --profile default -- uname -a`.
 
-`scripts/guest-image/e2e.sh` runs a set of end-to-end checks (files, network, user, Docker) against the VM.
+`scripts/guest-image/e2e.sh` runs a set of end-to-end checks (files, network, user, Docker) against the VM. Maintainers publish a new image with `scripts/guest-image/publish.sh <name>`, which writes the hashes into `internal/microvm/image/manifest.json`.
 
 ## Settings
 
@@ -47,7 +48,7 @@ The settings go in the global config, `~/.config/omac/config.yaml`. A project's 
 sandbox:
   default_profile: microvm
   microvm:
-    image: ~/.local/share/omac/microvm   # folder of the VM image
+    image: ~/vm/omac                    # folder of a VM image; default: a local build, else the downloaded one
     cpus: 4                             # processor cores of the VM
     memory_mib: 6144                    # memory of the VM in MiB, at least 1024
     vfkit: vfkit                        # the vfkit program: a name looked up on PATH, or a path
@@ -55,7 +56,7 @@ sandbox:
     cache_conflict: error               # when another session uses the cache disk: error or temporary
 ```
 
-All settings are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
+All settings are optional; apart from `image`, the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
 
 vfkit runs under its own Seatbelt profile (see [Security model](../security.md#how-isolation-works)). `OMAC_MICROVM_VFKIT_SANDBOX` selects it: `strict` (the default) denies everything not listed, `compat` allows everything except IP networking and user folders, and `off` runs vfkit without a profile. If the VM does not start under `strict` on your macOS version, omac shows what the sandbox refused; please report those lines, and use `compat` meanwhile.
 

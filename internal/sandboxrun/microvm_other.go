@@ -3,8 +3,10 @@
 package sandboxrun
 
 import (
+	"context"
 	"errors"
 	"io"
+	"net/http"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
@@ -22,4 +24,9 @@ func runMicroVM(Options, *sandboxprofile.Profile, *Grants, []string, *netproxy.S
 // MicroVMDoctor reports that the microvm runtime is unavailable here.
 func MicroVMDoctor(string) ([]string, bool) {
 	return []string{"[fail] microvm runtime: " + errMicroVMMacOSOnly.Error()}, false
+}
+
+// SetupMicroVMImage reports that the microvm runtime is unavailable here.
+func SetupMicroVMImage(context.Context, string, *http.Client, io.Writer) error {
+	return errMicroVMMacOSOnly
 }

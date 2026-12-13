@@ -17,6 +17,13 @@ project_name: oh-my-agentic-coder
 before:
   hooks:
     - go mod tidy
+    # The macOS arm64 binary embeds omac's Linux build for the microvm
+    # runtime's guest (internal/microvm/guestbin, build tag microvm_guest).
+    - cmd: go build -trimpath -ldflags "-s -w -X main.Version={{ .Version }}" -o internal/microvm/guestbin/omac-linux-arm64 ./cmd/omac
+      env:
+        - GOOS=linux
+        - GOARCH=arm64
+        - CGO_ENABLED=0
 
 builds:
   - id: omac
@@ -35,6 +42,10 @@ builds:
     goarch:
       - amd64
       - arm64
+    overrides:
+      - goos: darwin
+        goarch: arm64
+        tags: [microvm_guest]
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:
