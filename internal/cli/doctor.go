@@ -220,7 +220,7 @@ func runDoctor(args []string, env *Env) int {
 				failures++
 			}
 			if slices.Contains(prof.Command, sandboxprofile.RuntimeMicroVM) {
-				lines, ok := sandboxrun.MicroVMDoctor()
+				lines, ok := sandboxrun.MicroVMDoctor(env.Workdir)
 				for _, line := range lines {
 					fmt.Fprintln(env.Stdout, line)
 				}

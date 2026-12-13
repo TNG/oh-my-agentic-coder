@@ -100,6 +100,47 @@ type SandboxConfig struct {
 	// configs), because weaker values widen the window in which a
 	// mid-session secret file goes unnoticed.
 	MidsessionWatch MidsessionWatchConfig `yaml:"midsession_watch" json:"midsession_watch"`
+
+	// MicroVM configures the experimental microvm runtime. Global-only
+	// like the rest of Sandbox: the image is what runs the agent.
+	MicroVM MicroVMConfig `yaml:"microvm" json:"microvm"`
+}
+
+// MicroVMConfig configures the microvm runtime. Zero fields take the
+// defaults; the OMAC_MICROVM_* environment variables override them.
+type MicroVMConfig struct {
+	// Image is the folder holding the guest bundle (default
+	// ~/.local/share/omac/microvm). A leading ~/ is the home folder.
+	Image     string `yaml:"image"      json:"image"`
+	CPUs      int    `yaml:"cpus"       json:"cpus"`
+	MemoryMiB int    `yaml:"memory_mib" json:"memory_mib"`
+	// Vfkit is the vfkit program (default: vfkit from PATH).
+	Vfkit string `yaml:"vfkit" json:"vfkit"`
+}
+
+// MinMicroVMMemoryMiB is the least memory the guest boots and runs a
+// harness with.
+const MinMicroVMMemoryMiB = 1024
+
+func (m MicroVMConfig) validate() error {
+	if m.CPUs < 0 {
+		return fmt.Errorf("sandbox.microvm.cpus must be >= 0 (0 = default), got %d", m.CPUs)
+	}
+	if m.MemoryMiB != 0 && m.MemoryMiB < MinMicroVMMemoryMiB {
+		return fmt.Errorf("sandbox.microvm.memory_mib must be at least %d (or 0 for the default), got %d", MinMicroVMMemoryMiB, m.MemoryMiB)
+	}
+	if m.Image != "" && !isHomeOrAbsolute(m.Image) {
+		return fmt.Errorf("sandbox.microvm.image must be an absolute path or start with ~/, got %q", m.Image)
+	}
+	// A bare name such as "vfkit" is looked up on PATH.
+	if strings.Contains(m.Vfkit, "/") && !isHomeOrAbsolute(m.Vfkit) {
+		return fmt.Errorf("sandbox.microvm.vfkit must be a program name, an absolute path or start with ~/, got %q", m.Vfkit)
+	}
+	return nil
+}
+
+func isHomeOrAbsolute(path string) bool {
+	return filepath.IsAbs(path) || strings.HasPrefix(path, "~/")
 }
 
 // MidsessionWatchConfig tunes the mid-session protected-file watch.
@@ -461,6 +502,9 @@ func LoadLauncher(workdir string) (LauncherConfig, string, error) {
 		if err := merged.Sandbox.MidsessionWatch.validate(); err != nil {
 			return LauncherConfig{}, "", fmt.Errorf("parse %s: %w", globalPath, err)
 		}
+		if err := merged.Sandbox.MicroVM.validate(); err != nil {
+			return LauncherConfig{}, "", fmt.Errorf("parse %s: %w", globalPath, err)
+		}
 		return merged, localPath, nil
 	case localPath != "":
 		// Workdir file only: strip all security-sensitive fields; fill
@@ -477,6 +521,9 @@ func LoadLauncher(workdir string) (LauncherConfig, string, error) {
 			return LauncherConfig{}, "", fmt.Errorf("parse %s: %w", globalPath, err)
 		}
 		if err := lc.Sandbox.MidsessionWatch.validate(); err != nil {
+			return LauncherConfig{}, "", fmt.Errorf("parse %s: %w", globalPath, err)
+		}
+		if err := lc.Sandbox.MicroVM.validate(); err != nil {
 			return LauncherConfig{}, "", fmt.Errorf("parse %s: %w", globalPath, err)
 		}
 		return lc, globalPath, nil

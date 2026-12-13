@@ -127,3 +127,39 @@ func TestCheckMicroVMProfileNamesUnsupportedSettings(t *testing.T) {
 		t.Fatalf("plain profile refused: %v", err)
 	}
 }
+
+func TestMicroVMSettingsPrecedence(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", "")
+	for _, v := range []string{"OMAC_MICROVM_IMAGE", "OMAC_VFKIT", "OMAC_MICROVM_CPUS", "OMAC_MICROVM_MEMORY_MIB"} {
+		t.Setenv(v, "")
+	}
+	s, err := resolveMicroVMSettings(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := microVMSettings{ImageDir: filepath.Join(home, ".local/share/omac/microvm"), CPUs: 4, MemoryMiB: 6144, Vfkit: "vfkit"}
+	if s != want {
+		t.Fatalf("defaults = %+v, want %+v", s, want)
+	}
+
+	cfg := filepath.Join(home, ".config", "omac", "config.yaml")
+	os.MkdirAll(filepath.Dir(cfg), 0o755)
+	os.WriteFile(cfg, []byte("sandbox:\n  microvm:\n    image: ~/vm\n    cpus: 2\n    memory_mib: 2048\n"), 0o644)
+	t.Setenv("OMAC_MICROVM_CPUS", "8")
+	s, err = resolveMicroVMSettings(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = microVMSettings{ImageDir: filepath.Join(home, "vm"), CPUs: 8, MemoryMiB: 2048, Vfkit: "vfkit"}
+	if s != want {
+		t.Fatalf("config with env override = %+v, want %+v", s, want)
+	}
+
+	t.Setenv("OMAC_MICROVM_MEMORY_MIB", "lots")
+	if _, err := resolveMicroVMSettings(t.TempDir()); err == nil || !strings.Contains(err.Error(), "OMAC_MICROVM_MEMORY_MIB") {
+		t.Fatalf("invalid variable: err = %v", err)
+	}
+}

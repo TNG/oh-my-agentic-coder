@@ -20,6 +20,6 @@ func runMicroVM(Options, *sandboxprofile.Profile, *Grants, []string, *netproxy.S
 }
 
 // MicroVMDoctor reports that the microvm runtime is unavailable here.
-func MicroVMDoctor() ([]string, bool) {
+func MicroVMDoctor(string) ([]string, bool) {
 	return []string{"[fail] microvm runtime: " + errMicroVMMacOSOnly.Error()}, false
 }

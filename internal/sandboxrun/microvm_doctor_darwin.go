@@ -11,13 +11,14 @@ import (
 
 // MicroVMDoctor reports whether the microvm runtime can start: the guest
 // bundle and vfkit. It returns the report lines and whether all is well.
-func MicroVMDoctor() ([]string, bool) {
+func MicroVMDoctor(workdir string) ([]string, bool) {
 	var lines []string
 	ok := true
-	dir, err := microVMImageDir()
+	settings, err := resolveMicroVMSettings(workdir)
 	if err != nil {
-		return []string{fmt.Sprintf("[fail] microvm guest bundle: %v", err)}, false
+		return []string{fmt.Sprintf("[fail] microvm settings: %v", err)}, false
 	}
+	dir := settings.ImageDir
 	var missing []string
 	for _, name := range []string{guestKernel, guestInitramfs, guestRootDisk} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
@@ -35,10 +36,7 @@ func MicroVMDoctor() ([]string, bool) {
 			}
 		}
 	}
-	vfkit := os.Getenv("OMAC_VFKIT")
-	if vfkit == "" {
-		vfkit = "vfkit"
-	}
+	vfkit := settings.Vfkit
 	if path, err := exec.LookPath(vfkit); err != nil {
 		ok = false
 		lines = append(lines, fmt.Sprintf("[fail] microvm runner: %s not found; install it with `brew install vfkit`", vfkit))

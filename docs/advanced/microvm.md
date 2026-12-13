@@ -25,7 +25,7 @@ Example: the agent runs `sudo apt install postgresql` and `docker run redis`. Bo
    scripts/guest-image/build.sh
    ```
 
-   The image goes to `~/.local/share/omac/microvm`. Set `OMAC_MICROVM_IMAGE` to use another folder. It contains a Linux kernel, a Debian disk with Docker, git, Node.js and the OpenCode version installed on your Mac, and a copy of omac built for Linux. After updating omac, rebuild that copy with `scripts/guest-image/build.sh --initramfs-only` (seconds).
+   The image goes to `~/.local/share/omac/microvm`. Set `OMAC_MICROVM_IMAGE` to build it in another folder, and point `sandbox.microvm.image` at that folder (see Settings). It contains a Linux kernel, a Debian disk with Docker, git, Node.js and the OpenCode version installed on your Mac, and a copy of omac built for Linux. After updating omac, rebuild that copy with `scripts/guest-image/build.sh --initramfs-only` (seconds).
 4. Select the runtime in `~/.config/omac/config.yaml`:
 
    ```yaml
@@ -41,12 +41,19 @@ To try it on one command without changing the config: `omac sandbox run --runtim
 
 ## Settings
 
-| Environment variable | Default | Meaning |
-|---|---|---|
-| `OMAC_MICROVM_IMAGE` | `~/.local/share/omac/microvm` | Folder of the VM image |
-| `OMAC_MICROVM_CPUS` | `4` | Processor cores of the VM |
-| `OMAC_MICROVM_MEMORY_MIB` | `6144` | Memory of the VM in MiB |
-| `OMAC_VFKIT` | `vfkit` from `PATH` | Path to the vfkit program |
+The settings go in the global config, `~/.config/omac/config.yaml`. A project's config file cannot set them, because they choose what runs the agent.
+
+```yaml
+sandbox:
+  default_profile: microvm
+  microvm:
+    image: ~/.local/share/omac/microvm   # folder of the VM image
+    cpus: 4                             # processor cores of the VM
+    memory_mib: 6144                    # memory of the VM in MiB, at least 1024
+    vfkit: vfkit                        # the vfkit program: a name looked up on PATH, or a path
+```
+
+All four are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
 
 ## Audit trail
 

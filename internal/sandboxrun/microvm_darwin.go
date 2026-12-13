@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
+	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/fsserver"
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/host"
@@ -27,8 +28,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
-// Guest bundle files, in the folder named by $OMAC_MICROVM_IMAGE or
-// microVMImageDir.
+// Guest bundle files, in the image folder (see resolveMicroVMSettings).
 const (
 	guestKernel    = "Image"
 	guestInitramfs = "initramfs.cpio"
@@ -36,21 +36,71 @@ const (
 	guestPath      = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
-// microVMImageDir is where the guest bundle lives unless
-// $OMAC_MICROVM_IMAGE names another folder.
-func microVMImageDir() (string, error) {
-	if dir := os.Getenv("OMAC_MICROVM_IMAGE"); dir != "" {
-		return dir, nil
+// microVMSettings are the runtime's resolved settings.
+type microVMSettings struct {
+	ImageDir  string
+	CPUs      uint
+	MemoryMiB uint64
+	Vfkit     string
+}
+
+// resolveMicroVMSettings applies, per setting, the OMAC_MICROVM_*
+// environment variable, else sandbox.microvm in the global config, else
+// the default.
+func resolveMicroVMSettings(workdir string) (microVMSettings, error) {
+	lc, _, err := config.LoadLauncher(workdir)
+	if err != nil {
+		return microVMSettings{}, err
 	}
+	c := lc.Sandbox.MicroVM
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return microVMSettings{}, err
 	}
-	data := os.Getenv("XDG_DATA_HOME")
-	if data == "" {
-		data = filepath.Join(home, ".local", "share")
+	expand := func(p string) string {
+		if rest, ok := strings.CutPrefix(p, "~/"); ok {
+			return filepath.Join(home, rest)
+		}
+		return p
 	}
-	return filepath.Join(data, "omac", "microvm"), nil
+	s := microVMSettings{ImageDir: expand(c.Image), CPUs: 4, MemoryMiB: 6144, Vfkit: expand(c.Vfkit)}
+	if s.ImageDir == "" {
+		data := os.Getenv("XDG_DATA_HOME")
+		if data == "" {
+			data = filepath.Join(home, ".local", "share")
+		}
+		s.ImageDir = filepath.Join(data, "omac", "microvm")
+	}
+	if c.CPUs > 0 {
+		s.CPUs = uint(c.CPUs)
+	}
+	if c.MemoryMiB > 0 {
+		s.MemoryMiB = uint64(c.MemoryMiB)
+	}
+	if s.Vfkit == "" {
+		s.Vfkit = "vfkit"
+	}
+	if v := os.Getenv("OMAC_MICROVM_IMAGE"); v != "" {
+		s.ImageDir = v
+	}
+	if v := os.Getenv("OMAC_VFKIT"); v != "" {
+		s.Vfkit = v
+	}
+	if v := os.Getenv("OMAC_MICROVM_CPUS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return microVMSettings{}, fmt.Errorf("OMAC_MICROVM_CPUS: want a positive number, got %q", v)
+		}
+		s.CPUs = uint(n)
+	}
+	if v := os.Getenv("OMAC_MICROVM_MEMORY_MIB"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < config.MinMicroVMMemoryMiB {
+			return microVMSettings{}, fmt.Errorf("OMAC_MICROVM_MEMORY_MIB: want a number of at least %d, got %q", config.MinMicroVMMemoryMiB, v)
+		}
+		s.MemoryMiB = uint64(n)
+	}
+	return s, nil
 }
 
 // checkMicroVMProfile rejects settings the microVM runtime cannot honor.
@@ -186,15 +236,16 @@ func guestEnv(env []string) []string {
 // Seatbelt. env is the harness environment as the builtin runtime would
 // pass it.
 func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string, proxy *netproxy.Server, auditor audit.Auditor, logf func(string, ...any), stderr io.Writer) (int, error) {
-	imageDir, err := microVMImageDir()
+	settings, err := resolveMicroVMSettings(g.Workdir)
 	if err != nil {
 		return 1, err
 	}
+	imageDir := settings.ImageDir
 	bundle := map[string]string{}
 	for _, name := range []string{guestKernel, guestInitramfs, guestRootDisk} {
 		path := filepath.Join(imageDir, name)
 		if _, err := os.Stat(path); err != nil {
-			return 1, fmt.Errorf("guest image incomplete: %s is missing; build it with scripts/guest-image/build.sh (or set OMAC_MICROVM_IMAGE)", path)
+			return 1, fmt.Errorf("guest image incomplete: %s is missing; build it with scripts/guest-image/build.sh, or point sandbox.microvm.image or OMAC_MICROVM_IMAGE at it", path)
 		}
 		bundle[name] = path
 	}
@@ -269,9 +320,9 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		Kernel:         bundle[guestKernel],
 		Initramfs:      bundle[guestInitramfs],
 		RootImage:      bundle[guestRootDisk],
-		VfkitPath:      os.Getenv("OMAC_VFKIT"),
-		CPUs:           microVMCPUs(),
-		MemoryMiB:      microVMMemory(),
+		VfkitPath:      settings.Vfkit,
+		CPUs:           settings.CPUs,
+		MemoryMiB:      settings.MemoryMiB,
 		FileServerArgv: fsArgv,
 		FileServerDir:  fsDir,
 		Session: host.SessionConfig{
@@ -316,18 +367,4 @@ func describeExports(exports []fsserver.Export) []string {
 		out = append(out, e.HostPath+" ("+access+")")
 	}
 	return out
-}
-
-func microVMCPUs() uint {
-	if n, err := strconv.Atoi(os.Getenv("OMAC_MICROVM_CPUS")); err == nil && n > 0 {
-		return uint(n)
-	}
-	return 4
-}
-
-func microVMMemory() uint64 {
-	if n, err := strconv.Atoi(os.Getenv("OMAC_MICROVM_MEMORY_MIB")); err == nil && n > 0 {
-		return uint64(n)
-	}
-	return 6144
 }
