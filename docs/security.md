@@ -358,7 +358,7 @@ primitives built into the OS so confinement is enforced by the kernel.
 | Secret store | Keychain | Secret Service |
 | Prompt dialog | AppleScript | zenity / kdialog |
 
-The experimental [microVM runtime](./advanced/microvm.md) on macOS runs the agent in a Linux virtual machine with no network card and no shared folders of its own. omac serves the granted folders from a file server that runs under the same Seatbelt rules as the default runtime, and all network traffic goes through omac's proxy. Apple's hypervisor separates the VM from the Mac.
+The experimental [microVM runtime](./advanced/microvm.md) on macOS runs the agent in a Linux virtual machine with no network card and no shared folders of its own. omac serves the granted folders from a file server that runs under the same Seatbelt rules as the default runtime, and all network traffic goes through omac's proxy. Apple's hypervisor separates the VM from the Mac. vfkit, the program that runs the VM, itself runs under Seatbelt without IP networking and without access to `/Users` and `/Volumes`, except its own program file, the VM image (read-only) and the VM's cache disk. A guest that broke out of the hypervisor would land in that profile. The profile allows everything else, the shape tested with Apple's virtualization framework; a tighter one is still being worked out.
 
 ## Sandbox access reference
 

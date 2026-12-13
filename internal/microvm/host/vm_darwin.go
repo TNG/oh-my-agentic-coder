@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -36,8 +37,12 @@ type VMConfig struct {
 	CacheDiskGiB int
 	// VfkitPath is the vfkit binary; empty looks it up on PATH.
 	VfkitPath string
-	CPUs      uint
-	MemoryMiB uint64
+	// VfkitCommand, when set, replaces VfkitPath as the command that starts
+	// vfkit (with vfkit's arguments appended), e.g. sandbox-exec and a
+	// profile followed by vfkit's path.
+	VfkitCommand []string
+	CPUs         uint
+	MemoryMiB    uint64
 
 	// FileServerArgv starts one confined file server per guest connection,
 	// in FileServerDir (see microvm.ServeUnix).
@@ -119,7 +124,11 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 		return 1, err
 	}
 	defer vmLog.Close()
-	vm := exec.Command(vfkit, args...)
+	command := append([]string{vfkit}, args...)
+	if len(cfg.VfkitCommand) > 0 {
+		command = append(slices.Clone(cfg.VfkitCommand), args...)
+	}
+	vm := exec.Command(command[0], command[1:]...)
 	vm.Stdout, vm.Stderr = vmLog, vmLog
 	if err := vm.Start(); err != nil {
 		return 1, fmt.Errorf("start vfkit: %w", err)

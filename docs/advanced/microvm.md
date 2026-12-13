@@ -57,6 +57,8 @@ sandbox:
 
 All settings are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
 
+vfkit runs under its own Seatbelt profile (see [Security model](../security.md#how-isolation-works)). If it fails to start the VM on your macOS version, `OMAC_MICROVM_UNCONFINED_VFKIT=1` runs it without that profile; please report the problem.
+
 ## Cache disk
 
 Each VM gets a second disk that outlives the session: one per tool cache scope (`cache.scope`, see [Cache](./cache.md)), stored in `~/.local/share/omac/microvm-cache`. It holds package caches (npm, Go, pip, cargo, uv: the variables that point at omac's tool cache point at this disk inside the VM) and Docker's images and containers. The disk is sparse: it uses only the space the VM has written, up to `cache_disk_gib`.

@@ -333,6 +333,10 @@ The [microVM runtime](./advanced/microvm.md) needs its VM image. Build it with `
 
 omac stops the session and prints the last lines of the VM's console and of vfkit's log. Include them when you report the problem. A panic while files in the project change is a known Linux bug with some caching modes; omac uses a mode that avoids it, so please report it.
 
+### microvm: the VM stops right after starting, with a sandbox error in vfkit's log
+
+vfkit runs under a Seatbelt profile that keeps it out of user folders and off the network. If a macOS update makes the virtualization framework need something that profile denies, the VM stops at once and omac prints the end of vfkit's log. As a workaround, start with `OMAC_MICROVM_UNCONFINED_VFKIT=1`, and report the log lines.
+
 ### microvm: the VM cache disk is in use
 
 Another omac session with the same [cache scope](./advanced/cache.md) runs a VM on the same cache disk, and only one VM can use it at a time. End that session (the message names its process), start this one with a different `--cache-scope`, or set `sandbox.microvm.cache_conflict: temporary` to get a fresh, temporary disk instead.

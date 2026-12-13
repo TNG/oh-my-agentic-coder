@@ -302,3 +302,35 @@ func TestHostPortsForGuestLeaveListenPortsToTheGuest(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestVfkitConfinementDeniesNetworkAndUserFolders(t *testing.T) {
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	vfkit := filepath.Join(dir, "vfkit")
+	os.WriteFile(vfkit, []byte("#!/bin/sh\n"), 0o755)
+	cmd, err := vfkitConfinement(vfkit, "/Users/me/.local/share/omac/microvm", "/Users/me/.local/share/omac/microvm-cache/x.img")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd[0] != sandboxExecPath || cmd[1] != "-p" || cmd[3] != vfkit {
+		t.Fatalf("command %q", cmd)
+	}
+	profile := cmd[2]
+	for _, want := range []string{
+		"(deny network-outbound (remote ip))",
+		`(deny file-read* file-write* (subpath "/Users") (subpath "/Volumes"))`,
+		`(allow file-read* (subpath "/Users/me/.local/share/omac/microvm"))`,
+		`(allow file-read* file-write* (literal "/Users/me/.local/share/omac/microvm-cache/x.img"))`,
+		`(allow file-read* (literal "` + vfkit + `"))`,
+	} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("profile lacks %s:\n%s", want, profile)
+		}
+	}
+	// Allows must come after the deny, or the deny wins.
+	if strings.Index(profile, "(deny file-read*") > strings.Index(profile, `(allow file-read* (subpath "/Users/me`) {
+		t.Errorf("the image folder allow precedes the deny:\n%s", profile)
+	}
+	if strings.Contains(profile, "microvm-cache\"))") {
+		t.Errorf("the whole cache folder is allowed, not just this disk:\n%s", profile)
+	}
+}
