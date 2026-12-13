@@ -313,7 +313,7 @@ of 14.9 s). Results up to the crash
 - [x] 5.9 Serve mode: harness port forward (server ports also get
   `--listen-port` for microvm launches; listen ports belong to the guest);
   OpenCode Desktop entry unchanged
-- [ ] 5.10 Sandbox briefing variant and `sandbox/denied` answers for this
+- [x] 5.10 *(the `sandbox/denied` answers already hold in the VM: a path outside the grants is not mounted there either)* Sandbox briefing variant and `sandbox/denied` answers for this
   runtime
 - [x] 5.11 Audit events `microvm.start`, `microvm.stop`,
   `microvm.vsock_refused`, `microvm.file_denied` (reported by the confined

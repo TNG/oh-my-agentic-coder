@@ -17,6 +17,17 @@ import (
 //go:embed brief.md
 var defaultBrief string
 
+// microVMBrief replaces the introduction and the bullets that describe the
+// host sandbox for the microvm runtime; the bullets named in
+// sharedBullets are taken from brief.md.
+//
+//go:embed brief-microvm.md
+var microVMBrief string
+
+// sharedBullets are the brief.md bullets that hold in the microvm runtime
+// too, by their bold title.
+var sharedBullets = []string{"Protected paths", "Capabilities", "Intent", "Changing the rules"}
+
 // profilePlaceholder marks where brief.md names the sandbox profile file. The
 // file's location depends on XDG_CONFIG_HOME, so it is filled in at run time.
 const profilePlaceholder = "{{SANDBOX_PROFILE}}"
@@ -27,15 +38,54 @@ func Default() string {
 	return strings.ReplaceAll(defaultBrief, profilePlaceholder, pathutil.SandboxProfileHint("default.json"))
 }
 
+// DefaultMicroVM returns the briefing for the microvm runtime.
+func DefaultMicroVM() string {
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(microVMBrief, "\n"))
+	b.WriteString("\n")
+	for _, title := range sharedBullets {
+		b.WriteString(bullet(defaultBrief, title))
+	}
+	return strings.ReplaceAll(b.String(), profilePlaceholder, pathutil.SandboxProfileHint("default.json"))
+}
+
+// bullet returns the line of brief starting with "- **title", or "".
+func bullet(brief, title string) string {
+	for _, line := range strings.SplitAfter(brief, "\n") {
+		if strings.HasPrefix(line, "- **"+title) {
+			return line
+		}
+	}
+	return ""
+}
+
 // Resolve returns override when it has non-whitespace content, otherwise
 // the embedded Default. This is the precedence rule for the optional
 // config.yaml `sandbox.briefing` value: any text wins; empty/unset uses
 // the default.
 func Resolve(override string) string {
+	return ResolveFor(override, false)
+}
+
+// ResolveFor is Resolve with the default chosen for the runtime: the
+// microvm runtime gets DefaultMicroVM.
+func ResolveFor(override string, microVM bool) string {
 	if strings.TrimSpace(override) != "" {
 		return override
 	}
+	if microVM {
+		return DefaultMicroVM()
+	}
 	return Default()
+}
+
+// MicroVMCacheGuidance replaces CacheGuidance for the microvm runtime,
+// where the tool cache variables point at the VM's cache disk.
+func MicroVMCacheGuidance() string {
+	return "\n## Tool cache\n\n" +
+		"The tool cache variables (`OMAC_CACHE_DIR`, `GOCACHE`, `GOMODCACHE`, `NPM_CONFIG_CACHE`, `PIP_CACHE_DIR`, `CARGO_HOME`, `UV_CACHE_DIR`, `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `XDG_CACHE_HOME`) " +
+		"point at `/var/cache/omac/tools` on the VM's cache disk, which is kept across sessions. Write caches through them; " +
+		"a cache under a Mac folder you can see would mix Linux builds into the Mac's files.\n"
 }
 
 // CacheGuidance renders the cache paragraph appended to every briefing

@@ -22,7 +22,7 @@ func claudeHarness(t *testing.T) config.Harness {
 
 func TestBriefingInjectionActiveForAgent(t *testing.T) {
 	h := claudeHarness(t)
-	text, ok := briefingInjection(false, []string{"claude"}, h, "OVERRIDE", nil)
+	text, ok := briefingInjection(false, []string{"claude"}, h, "OVERRIDE", nil, false)
 	if !ok {
 		t.Fatal("expected injection to be active for the harness's own binary")
 	}
@@ -37,7 +37,7 @@ func TestBriefingInjectionActiveForAgent(t *testing.T) {
 func TestBriefingInjectionAcceptsCacheScope(t *testing.T) {
 	h := claudeHarness(t)
 	scope := &toolcache.Scope{Mode: toolcache.ModeEphemeral, Dir: "/sandbox/cache"}
-	text, ok := briefingInjection(false, []string{"claude"}, h, "OVERRIDE", scope)
+	text, ok := briefingInjection(false, []string{"claude"}, h, "OVERRIDE", scope, false)
 	if !ok {
 		t.Fatal("expected injection to be active for the harness's own binary")
 	}
@@ -54,7 +54,7 @@ func TestBriefingInjectionAcceptsCacheScope(t *testing.T) {
 
 func TestBriefingInjectionAppendsCacheGuidanceAfterDefault(t *testing.T) {
 	h := claudeHarness(t)
-	text, ok := briefingInjection(false, []string{"claude"}, h, "", nil)
+	text, ok := briefingInjection(false, []string{"claude"}, h, "", nil, false)
 	if !ok {
 		t.Fatal("expected injection to be active for the harness's own binary")
 	}
@@ -69,7 +69,7 @@ func TestBriefingInjectionAppendsCacheGuidanceAfterDefault(t *testing.T) {
 func TestBriefingInjectionAppendsCacheGuidanceAfterCustom(t *testing.T) {
 	h := claudeHarness(t)
 	const custom = "CUSTOM BRIEFING TEXT"
-	text, ok := briefingInjection(false, []string{"claude"}, h, custom, nil)
+	text, ok := briefingInjection(false, []string{"claude"}, h, custom, nil, false)
 	if !ok {
 		t.Fatal("expected injection to be active")
 	}
@@ -83,21 +83,21 @@ func TestBriefingInjectionAppendsCacheGuidanceAfterCustom(t *testing.T) {
 
 func TestBriefingInjectionSkippedWhenNoSandbox(t *testing.T) {
 	h := claudeHarness(t)
-	if _, ok := briefingInjection(true, []string{"claude"}, h, "", nil); ok {
+	if _, ok := briefingInjection(true, []string{"claude"}, h, "", nil, false); ok {
 		t.Error("expected injection skipped when noSandbox is true")
 	}
 }
 
 func TestBriefingInjectionSkippedForNonHarnessBinary(t *testing.T) {
 	h := claudeHarness(t)
-	if _, ok := briefingInjection(false, []string{"bash"}, h, "", nil); ok {
+	if _, ok := briefingInjection(false, []string{"bash"}, h, "", nil, false); ok {
 		t.Error("expected injection skipped when inner command is not the harness binary")
 	}
 }
 
 func TestBriefingInjectionSkippedForEmptyInner(t *testing.T) {
 	h := claudeHarness(t)
-	if _, ok := briefingInjection(false, nil, h, "", nil); ok {
+	if _, ok := briefingInjection(false, nil, h, "", nil, false); ok {
 		t.Error("expected injection skipped for empty inner command")
 	}
 }
@@ -201,5 +201,16 @@ func TestRemoveBriefingFilePrunesEmptyDirsOnly(t *testing.T) {
 	removeBriefingFile(path)
 	if _, err := os.Stat(keep); err != nil {
 		t.Errorf("user file under .codewhale must survive: %v", err)
+	}
+}
+
+func TestBriefingForTheMicroVMRuntime(t *testing.T) {
+	h := config.Harness{Name: "claude-code", InnerCmd: []string{"claude"}}
+	text, ok := briefingInjection(false, []string{"claude"}, h, "", nil, true)
+	if !ok || !strings.Contains(text, "Linux virtual machine") || !strings.Contains(text, "/var/cache/omac/tools") {
+		t.Fatalf("microvm briefing:\n%s", text)
+	}
+	if strings.Contains(text, "Seatbelt") || strings.Contains(text, "are denied by the sandbox: write through") {
+		t.Fatalf("microvm briefing describes the host sandbox:\n%s", text)
 	}
 }

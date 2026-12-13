@@ -84,3 +84,30 @@ func TestResolveFallsBackToDefault(t *testing.T) {
 		}
 	}
 }
+
+// The microvm briefing takes its shared bullets from brief.md by title, so
+// renaming one there must not silently drop it here.
+func TestMicroVMBriefingHasEverySharedBullet(t *testing.T) {
+	text := DefaultMicroVM()
+	for _, title := range sharedBullets {
+		if bullet(defaultBrief, title) == "" {
+			t.Errorf("brief.md has no bullet %q", title)
+		}
+		if !strings.Contains(text, "- **"+title) {
+			t.Errorf("microvm briefing lacks %q", title)
+		}
+	}
+	for _, want := range []string{"Linux virtual machine", "sudo", "omac guest connect", "no network device"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("microvm briefing lacks %q", want)
+		}
+	}
+	for _, hostOnly := range []string{"Seatbelt", "bubblewrap", "{{SANDBOX_PROFILE}}"} {
+		if strings.Contains(text, hostOnly) {
+			t.Errorf("microvm briefing mentions %q", hostOnly)
+		}
+	}
+	if ResolveFor("custom", true) != "custom" || ResolveFor("", true) != text {
+		t.Error("ResolveFor does not honor the override or pick the microvm default")
+	}
+}

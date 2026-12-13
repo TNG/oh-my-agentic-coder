@@ -22,14 +22,20 @@ import (
 // The cache guidance paragraph is always appended (default or custom
 // briefing) because hardcoded host caches are denied by the sandbox —
 // an override must not be able to suppress it.
-func briefingInjection(noSandbox bool, inner []string, harness config.Harness, override string, cacheScope *toolcache.Scope) (string, bool) {
+//
+// microVM selects the briefing for the microvm runtime, where the agent
+// runs in a Linux VM rather than under the host's sandbox.
+func briefingInjection(noSandbox bool, inner []string, harness config.Harness, override string, cacheScope *toolcache.Scope, microVM bool) (string, bool) {
 	if noSandbox || len(inner) == 0 || len(harness.InnerCmd) == 0 {
 		return "", false
 	}
 	if inner[0] != harness.InnerCmd[0] {
 		return "", false
 	}
-	text := sandboxbrief.Resolve(override)
+	text := sandboxbrief.ResolveFor(override, microVM)
+	if microVM {
+		return text + sandboxbrief.MicroVMCacheGuidance(), true
+	}
 	var dir string
 	var mode toolcache.Mode
 	if cacheScope != nil {
