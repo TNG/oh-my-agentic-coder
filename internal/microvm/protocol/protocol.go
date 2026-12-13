@@ -77,6 +77,9 @@ const (
 	TypeSignal  = "signal"  // host -> guest: Signal
 	TypeExit    = "exit"    // guest -> host: Code
 	TypeError   = "error"   // guest -> host: Message; the guest gives up
+	// TypeProgress tells the user what a slow setup step does (guest ->
+	// host: Message); it may come any number of times before "ready".
+	TypeProgress = "progress"
 )
 
 // Message is one line on the control stream.
@@ -120,6 +123,22 @@ type Config struct {
 	// first if it is blank. It holds package caches (the host points the
 	// cache variables at CacheToolsPath) and Docker's data.
 	CacheDisk bool `json:"cache_disk,omitempty"`
+	// Harness, when set, is installed in the guest before the harness
+	// starts (once per version, on the cache disk).
+	Harness *Harness `json:"harness,omitempty"`
+}
+
+// Harness is the agent harness the guest installs and runs.
+type Harness struct {
+	Name string `json:"name"`
+	// Package is the npm package spec, e.g. "@openai/codex@0.142.5".
+	Package string `json:"package"`
+	// Command is the program the package installs, e.g. "codex".
+	Command string `json:"command"`
+	// GuestOnly are absolute paths the guest backs with its cache disk
+	// instead of the shared folder they lie in (see
+	// config.LinuxInstall.GuestOnlyPaths).
+	GuestOnly []string `json:"guest_only,omitempty"`
 }
 
 // Where the cache disk is mounted in the guest, and the user's folder on

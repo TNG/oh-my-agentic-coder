@@ -31,6 +31,10 @@ func (p *fakePlatform) SetHostname(string) error                { return nil }
 func (p *fakePlatform) PrepareUser(protocol.User) error         { return nil }
 func (p *fakePlatform) StartDocker(string, protocol.User) error { return nil }
 func (p *fakePlatform) SetupProxyClients(string) error          { return nil }
+func (p *fakePlatform) InstallHarness(protocol.Harness, string, func(string)) (string, error) {
+	return "", nil
+}
+func (p *fakePlatform) KeepGuestOnly(protocol.Harness, protocol.User) error { return nil }
 func (p *fakePlatform) MountCacheDisk(protocol.User) error {
 	if p.failOn == "cache disk" {
 		return &guest.CacheDiskUnavailable{Reason: "no mkfs.ext4"}

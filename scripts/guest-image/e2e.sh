@@ -63,6 +63,10 @@ check "a file edited on the host is seen in the VM" \
   'vm sh -c "cat $PROJECT/in.txt; sleep 5; cat $PROJECT/in.txt" >"$WORK/seen" &
    for _ in $(seq 120); do grep -q hello "$WORK/seen" 2>/dev/null && break; sleep 0.5; done
    echo changed >"$PROJECT/in.txt"; wait; [[ "$(tail -1 "$WORK/seen")" == changed ]]'
+if command -v opencode >/dev/null; then
+  check "the Mac's OpenCode version is installed in the VM on first use (approve registry.npmjs.org)" \
+    'want="$(opencode --version | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -1)"; got="$(vm opencode --version)"; [[ "$got" == *"$want"* ]] || { echo "VM: $got, Mac: $want"; false; }'
+fi
 if [[ "${SKIP_DOCKER:-}" != 1 ]]; then
   check "Docker runs a container (approve the registry hosts)" 'vm sudo docker run --rm busybox true'
 fi

@@ -60,9 +60,15 @@ All settings are optional; apart from `image`, the values above are the defaults
 
 vfkit runs under its own Seatbelt profile (see [Security model](../security.md#how-isolation-works)). `OMAC_MICROVM_VFKIT_SANDBOX` selects it: `strict` (the default) denies everything not listed, `compat` allows everything except IP networking and user folders, and `off` runs vfkit without a profile. If the VM does not start under `strict` on your macOS version, omac shows what the sandbox refused; please report those lines, and use `compat` meanwhile.
 
+## Harnesses and logins
+
+The VM image contains no harness. On the first session with a harness, the VM installs the same version as on your Mac, read from `<harness> --version`, from npm through omac's proxy (approve `registry.npmjs.org` when asked). It keeps that version on the cache disk, so later sessions start without installing; a new version on the Mac is installed on its next session. All harnesses omac supports have a recipe: OpenCode, Claude Code, Codex, Copilot, pi and CodeWhale.
+
+Logins mostly carry over, because the harness's config folders are shared with the VM: a login stored in a file there works on both sides. Claude Code is different: on the Mac it keeps the login in the macOS keychain, which the VM cannot reach, and on Linux it would write the login as a plain file into your Mac's `~/.claude`. In the VM that file is kept on the cache disk instead, so you log in to Claude Code once per cache disk, inside the VM, and the login never lands on your Mac.
+
 ## Cache disk
 
-Each VM gets a second disk that outlives the session: one per tool cache scope (`cache.scope`, see [Cache](./cache.md)), stored in `~/.local/share/omac/microvm-cache`. It holds package caches (npm, Go, pip, cargo, uv: the variables that point at omac's tool cache point at this disk inside the VM) and Docker's images and containers. The disk is sparse: it uses only the space the VM has written, up to `cache_disk_gib`.
+Each VM gets a second disk that outlives the session: one per tool cache scope (`cache.scope`, see [Cache](./cache.md)), stored in `~/.local/share/omac/microvm-cache`. It holds the installed harnesses, package caches (npm, Go, pip, cargo, uv: the variables that point at omac's tool cache point at this disk inside the VM), Docker's images and containers, and the Claude Code login. The disk is sparse: it uses only the space the VM has written, up to `cache_disk_gib`.
 
 Only one VM at a time can use a cache disk. A second session in the same scope stops with an error naming the other session's process, or, with `cache_conflict: temporary`, gets a fresh disk that is deleted at the end. With `--ephemeral-cache`, the cache disk is temporary too. To start over, delete the files in `~/.local/share/omac/microvm-cache` while no session runs.
 

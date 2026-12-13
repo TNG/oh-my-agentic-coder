@@ -402,6 +402,14 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		FacadeSocket: facadeSocket,
 	}
 	guestCfg.CacheDisk = true
+	harness, err := guestHarness(opts.Flags.InnerArgv, u.HomeDir, hostVersion, stderr)
+	if err != nil {
+		return 1, err
+	}
+	if harness != nil {
+		guestCfg.Harness = harness
+		defer placeholderCleanup(harness.GuestOnly)()
+	}
 	host.CleanupStaleSessions()
 	cacheDisk, err := openMicroVMCacheDisk(settings, cacheDir, persistentCache, stderr)
 	if err != nil {
@@ -449,6 +457,9 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 			Forwards: g.ListenPorts,
 			Logf:     logf,
 			Warn: func(message string) {
+				fmt.Fprintln(stderr, "omac sandbox: microvm:", message)
+			},
+			Progress: func(message string) {
 				fmt.Fprintln(stderr, "omac sandbox: microvm:", message)
 			},
 			Refused: func(service string) {

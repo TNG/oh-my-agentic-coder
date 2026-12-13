@@ -72,6 +72,10 @@ type Harness struct {
 	// ResolvedSandboxDirs grant a directory the harness never reads (#233).
 	HomeEnv string
 
+	// LinuxInstall says how the microvm runtime installs the harness in its
+	// Linux guest. nil means the harness cannot run there.
+	LinuxInstall *LinuxInstall
+
 	// Session, when non-nil, declares how omac re-enters prior sessions of
 	// this harness for `omac continue` and `omac resume`. A nil Session means
 	// the harness exposes no session continue/resume support, and those
@@ -271,6 +275,24 @@ type ServerLaunch struct {
 // behavior (OpenCode).
 const defaultHarnessName = "opencode"
 
+// LinuxInstall is a harness's install recipe for the microvm guest.
+type LinuxInstall struct {
+	// NPMPackage returns the npm package to install for the version of the
+	// harness on the host ("" when unknown); the guest installs that
+	// version.
+	NPMPackage func(hostVersion string) string
+	// GuestOnlyPaths are files below shared folders that the guest keeps on
+	// its own cache disk instead ("~/" is the home folder): logins that
+	// the macOS build keeps in the Keychain but the Linux build writes to
+	// a plain file, which must not land in the Mac's folder.
+	GuestOnlyPaths []string
+}
+
+// npmPackage is a LinuxInstall.NPMPackage for a package with one name.
+func npmPackage(name string) func(string) string {
+	return func(string) string { return name }
+}
+
 // harnessRegistry is the single source of truth for supported harnesses.
 // Order is significant only for the human-readable list in error messages
 // (canonical names are sorted there).
@@ -320,6 +342,14 @@ func harnessRegistry() []Harness {
 			// too broad. A user relying on env-based provider auth declares the
 			// specific key in the profile's environment.allow_vars.
 			NeedsPluginBootstrap: true,
+			LinuxInstall: &LinuxInstall{NPMPackage: func(version string) string {
+				// OpenCode 2 is published as @opencode/cli; opencode-ai holds
+				// 1.x only.
+				if strings.HasPrefix(version, "1.") {
+					return "opencode-ai"
+				}
+				return "@opencode/cli"
+			}},
 		},
 		{
 			Name:    "claude-code",
@@ -363,6 +393,12 @@ func harnessRegistry() []Harness {
 			SystemContextArgs: func(briefing string) []string {
 				return []string{"--append-system-prompt", briefing}
 			},
+			LinuxInstall: &LinuxInstall{
+				NPMPackage: npmPackage("@anthropic-ai/claude-code"),
+				// The macOS build keeps the login in the Keychain; on Linux it
+				// is this file in the shared ~/.claude.
+				GuestOnlyPaths: []string{"~/.claude/.credentials.json"},
+			},
 		},
 		{
 			Name:    "codex",
@@ -394,6 +430,7 @@ func harnessRegistry() []Harness {
 			SystemContextArgs: func(briefing string) []string {
 				return []string{"-c", "instructions=" + briefing}
 			},
+			LinuxInstall: &LinuxInstall{NPMPackage: npmPackage("@openai/codex")},
 		},
 		{
 			Name:    "copilot",
@@ -452,6 +489,7 @@ func harnessRegistry() []Harness {
 				}
 				return map[string]string{"COPILOT_CUSTOM_INSTRUCTIONS_DIRS": tmpDir}
 			},
+			LinuxInstall: &LinuxInstall{NPMPackage: npmPackage("@github/copilot")},
 		},
 		{
 			Name:    "pi",
@@ -495,6 +533,7 @@ func harnessRegistry() []Harness {
 			SystemContextArgs:    nil,
 			BriefingEnvFunc:      nil,
 			NeedsPluginBootstrap: false,
+			LinuxInstall:         &LinuxInstall{NPMPackage: npmPackage("@earendil-works/pi-coding-agent")},
 		},
 		{
 			Name:    "codewhale",
@@ -567,6 +606,7 @@ func harnessRegistry() []Harness {
 				return rel, nil
 			},
 			NeedsPluginBootstrap: false,
+			LinuxInstall:         &LinuxInstall{NPMPackage: npmPackage("codewhale")},
 		},
 	}
 }

@@ -4,7 +4,9 @@
 # ~/.local/share/omac/microvm:
 #
 #   Image           Linux kernel, uncompressed arm64, vsock and 9P built in
-#   rootfs.img      Debian root disk: Docker, git, Node.js, sudo, OpenCode
+#   rootfs.img      Debian root disk: Docker, git, Node.js and npm, sudo
+#                   (no harness: the guest installs the Mac's harness
+#                   version on first use, onto its cache disk)
 #   initramfs.cpio  this checkout's omac, built for Linux, as /init
 #   BUNDLE          versions of the above
 #
@@ -16,8 +18,7 @@
 #   scripts/guest-image/build.sh --initramfs-only  # seconds
 #
 # KERNEL_SERIES (6.12) selects the kernel series, whose newest release is
-# built. OPENCODE_VERSION defaults to the version of the OpenCode on this
-# Mac. Run from the repository root.
+# built. Run from the repository root.
 set -euo pipefail
 
 die() { echo "guest-image: $*" >&2; exit 1; }
@@ -34,10 +35,6 @@ esac
 
 OUT="${OMAC_MICROVM_IMAGE:-${XDG_DATA_HOME:-$HOME/.local/share}/omac/microvm}"
 KERNEL_SERIES="${KERNEL_SERIES:-6.12}"
-if [[ -z "${OPENCODE_VERSION:-}" ]] && command -v opencode >/dev/null; then
-  OPENCODE_VERSION="$(opencode --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-fi
-OPENCODE_VERSION="${OPENCODE_VERSION:-latest}"
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -100,15 +97,10 @@ echo "$KV" >/out/kernel-version
 
 build_rootfs() {
   require_docker
-  case "$OPENCODE_VERSION" in
-    1.*) opencode_pkg="opencode-ai@$OPENCODE_VERSION" ;;
-    *) opencode_pkg="@opencode/cli@$OPENCODE_VERSION" ;;
-  esac
-  echo "guest-image: root disk (Debian, $opencode_pkg)"
+  echo "guest-image: root disk (Debian)"
   local tag=omac-microvm-rootfs
-  docker build --platform linux/arm64 --build-arg "OPENCODE_PACKAGE=$opencode_pkg" -t "$tag" - <<'EOF'
+  docker build --platform linux/arm64 -t "$tag" - <<'EOF'
 FROM debian:trixie
-ARG OPENCODE_PACKAGE
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
@@ -116,8 +108,7 @@ RUN apt-get update -qq \
       openssh-client netcat-openbsd nodejs npm \
       docker.io docker-cli iptables \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g --no-fund --no-audit "${OPENCODE_PACKAGE}" \
- && opencode --version
+ && node --version && npm --version
 EOF
   local cid
   cid="$(docker create --platform linux/arm64 "$tag")"
@@ -132,7 +123,7 @@ mkfs.ext4 -q -d /r -L root /out/rootfs.img 16G
 '
   docker rm -f "$cid" >/dev/null
   mv "$WORK/rootfs.img" "$OUT/rootfs.img"
-  echo "$opencode_pkg" >"$OUT/.rootfs-packages"
+  echo "nodejs $(docker run --rm --platform linux/arm64 "$tag" node --version)" >"$OUT/.rootfs-packages"
 }
 
 if [[ "$MODE" == all ]]; then

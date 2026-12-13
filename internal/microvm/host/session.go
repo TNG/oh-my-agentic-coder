@@ -39,6 +39,8 @@ type SessionConfig struct {
 	Logf   func(format string, args ...any)
 	// Warn shows the user a problem the guest worked around.
 	Warn func(message string)
+	// Progress shows the user what a slow setup step does.
+	Progress func(message string)
 	// Refused is told about every stream the guest opened for a service
 	// that has no target (for the audit trail).
 	Refused func(service string)
@@ -111,26 +113,38 @@ func RunSession(sess *mux.Session, cfg SessionConfig, term Terminal) (int, error
 			messages <- m
 		}
 	}()
+	// expect waits for want. Progress messages are shown and give a slow
+	// step (installing the harness) up to installTimeout.
 	expect := func(want string) error {
-		select {
-		case m, ok := <-messages:
-			if !ok {
-				return errors.New("the guest closed the control stream")
-			}
-			if m.Type == protocol.TypeError {
-				return &GuestError{Message: m.Message}
-			}
-			if m.Type != want {
-				return fmt.Errorf("guest sent %q, expected %q", m.Type, want)
-			}
-			if m.Message != "" && cfg.Warn != nil {
-				for _, line := range strings.Split(m.Message, "\n") {
-					cfg.Warn(line)
+		timeout := cfg.SetupTimeout
+		for {
+			select {
+			case m, ok := <-messages:
+				if !ok {
+					return errors.New("the guest closed the control stream")
 				}
+				switch m.Type {
+				case protocol.TypeError:
+					return &GuestError{Message: m.Message}
+				case protocol.TypeProgress:
+					if cfg.Progress != nil {
+						cfg.Progress(m.Message)
+					}
+					timeout = max(timeout, installTimeout)
+					continue
+				case want:
+				default:
+					return fmt.Errorf("guest sent %q, expected %q", m.Type, want)
+				}
+				if m.Message != "" && cfg.Warn != nil {
+					for _, line := range strings.Split(m.Message, "\n") {
+						cfg.Warn(line)
+					}
+				}
+				return nil
+			case <-time.After(timeout):
+				return fmt.Errorf("no %q from the guest within %v", want, timeout)
 			}
-			return nil
-		case <-time.After(cfg.SetupTimeout):
-			return fmt.Errorf("no %q from the guest within %v", want, cfg.SetupTimeout)
 		}
 	}
 
@@ -287,3 +301,7 @@ func relay(a, b io.ReadWriter) {
 	go func() { io.Copy(b, a); finish() }()
 	<-done
 }
+
+// installTimeout bounds setup once the guest reports a slow step, such as
+// a first install of the harness through the proxy.
+const installTimeout = 15 * time.Minute

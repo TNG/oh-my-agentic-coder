@@ -59,6 +59,16 @@ func (p *fakePlatform) MountCacheDisk(u protocol.User) error {
 	}
 	return p.record("cache disk")
 }
+func (p *fakePlatform) InstallHarness(h protocol.Harness, proxyURL string, progress func(string)) (string, error) {
+	if p.failOn == "install" {
+		return "", errors.New("npm ERR! 404 Not Found")
+	}
+	progress("installing " + h.Package)
+	return "/var/cache/omac/harness/" + h.Name + "/bin", p.record("install " + h.Package)
+}
+func (p *fakePlatform) KeepGuestOnly(h protocol.Harness, u protocol.User) error {
+	return p.record(fmt.Sprintf("guest-only %v", h.GuestOnly))
+}
 func (p *fakePlatform) SetupProxyClients(proxyURL string) error {
 	return p.record("proxy clients " + proxyURL)
 }
@@ -359,5 +369,59 @@ func TestDockerThatDoesNotStartIsAWarning(t *testing.T) {
 	m, err := c.Receive()
 	if err != nil || m.Type != protocol.TypeReady || !strings.Contains(m.Message, "no cgroups") {
 		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+func TestHarnessIsInstalledAndPutFirstOnPath(t *testing.T) {
+	plat := &fakePlatform{}
+	r := startAgent(t, plat)
+	cfg := baseConfig()
+	cfg.Harness = &protocol.Harness{Name: "codex", Package: "@openai/codex@0.142.5", Command: "codex", GuestOnly: []string{"/Users/me/.codex/x"}}
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	if err := c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeProgress || !strings.Contains(m.Message, "@openai/codex@0.142.5") {
+		t.Fatalf("progress: %+v, %v", m, err)
+	}
+	if m, err := c.Receive(); err != nil || m.Type != protocol.TypeReady {
+		t.Fatalf("ready: %+v, %v", m, err)
+	}
+	plat.mu.Lock()
+	calls := fmt.Sprint(plat.calls)
+	plat.mu.Unlock()
+	if !strings.Contains(calls, "install @openai/codex@0.142.5") || !strings.Contains(calls, "guest-only [/Users/me/.codex/x]") {
+		t.Fatalf("calls = %s", calls)
+	}
+}
+
+func TestFailedHarnessInstallNamesTheHarness(t *testing.T) {
+	r := startAgent(t, &fakePlatform{failOn: "install"})
+	cfg := baseConfig()
+	cfg.Harness = &protocol.Harness{Name: "pi", Package: "@earendil-works/pi-coding-agent@0.80.6", Command: "pi"}
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg})
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeError || !strings.Contains(m.Message, "install pi") || !strings.Contains(m.Message, "404") {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+func TestPrependPath(t *testing.T) {
+	got := prependPath([]string{"HOME=/h", "PATH=/usr/bin"}, "/opt/h/bin")
+	if fmt.Sprint(got) != "[HOME=/h PATH=/opt/h/bin:/usr/bin]" {
+		t.Fatalf("got %v", got)
+	}
+	if got := prependPath([]string{"HOME=/h"}, "/b"); fmt.Sprint(got) != "[HOME=/h PATH=/b]" {
+		t.Fatalf("no PATH: %v", got)
 	}
 }

@@ -28,6 +28,12 @@ type Platform interface {
 	// SetupProxyClients makes tools without HTTP proxy support use the
 	// proxy: SSH gets `omac guest connect` as its ProxyCommand.
 	SetupProxyClients(proxyURL string) error
+	// InstallHarness installs h's package unless this version is installed
+	// already, and returns the folder holding its program. progress tells
+	// the user about a slow install.
+	InstallHarness(h protocol.Harness, proxyURL string, progress func(string)) (binDir string, err error)
+	// KeepGuestOnly backs each of h.GuestOnly with a file on the cache disk.
+	KeepGuestOnly(h protocol.Harness, u protocol.User) error
 	// MountCacheDisk mounts the cache disk at protocol.CacheDiskPath,
 	// formatting a blank one, and gives u its tools folder. When it cannot
 	// (*CacheDiskUnavailable), the tools folder is on the root disk and
@@ -59,6 +65,10 @@ type Agent struct {
 	// MountTimeout bounds each mount (default 30s). A mount whose file
 	// server failed on the host can block forever in the kernel.
 	MountTimeout time.Duration
+
+	// harnessBin is the installed harness's program folder, put first on
+	// the harness's PATH.
+	harnessBin string
 }
 
 func (a *Agent) logf(format string, args ...any) {
@@ -114,7 +124,11 @@ func (a *Agent) Run() (int, error) {
 		return fail(fmt.Errorf("expected config, got %q", m.Type))
 	}
 	cfg := *m.Config
-	warnings, err := a.apply(cfg)
+	progress := func(message string) {
+		a.logf("%s", message)
+		_ = c.Send(protocol.Message{Type: protocol.TypeProgress, Message: message})
+	}
+	warnings, err := a.apply(cfg, progress)
 	if err != nil {
 		return fail(err)
 	}
@@ -136,7 +150,11 @@ func (a *Agent) Run() (int, error) {
 		return fail(errors.New("the host did not open the tty stream"))
 	}
 	defer term.Close()
-	proc, err := a.Platform.Start(*m.Start, cfg.User, term)
+	start := *m.Start
+	if a.harnessBin != "" {
+		start.Env = prependPath(start.Env, a.harnessBin)
+	}
+	proc, err := a.Platform.Start(start, cfg.User, term)
 	if err != nil {
 		return fail(fmt.Errorf("start %v: %w", m.Start.Argv, err))
 	}
@@ -212,7 +230,7 @@ func (a *Agent) followControl(c *protocol.Conn, proc Process) {
 }
 
 // apply sets the guest up as cfg describes.
-func (a *Agent) apply(cfg protocol.Config) (warnings []string, err error) {
+func (a *Agent) apply(cfg protocol.Config, progress func(string)) (warnings []string, err error) {
 	if cfg.Time > 0 {
 		if err := a.Platform.SetClock(cfg.Time); err != nil {
 			return nil, fmt.Errorf("set clock: %w", err)
@@ -275,6 +293,16 @@ func (a *Agent) apply(cfg protocol.Config) (warnings []string, err error) {
 	for _, p := range cfg.OpenPorts {
 		if err := a.serveLocal("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)), protocol.OpenPortService(p)); err != nil {
 			return nil, err
+		}
+	}
+	if h := cfg.Harness; h != nil {
+		bin, err := a.Platform.InstallHarness(*h, cfg.ProxyURL, progress)
+		if err != nil {
+			return nil, fmt.Errorf("install %s (%s) in the VM: %w", h.Name, h.Package, err)
+		}
+		a.harnessBin = bin
+		if err := a.Platform.KeepGuestOnly(*h, cfg.User); err != nil {
+			return nil, fmt.Errorf("keep %s's login in the VM: %w", h.Name, err)
 		}
 	}
 	if cfg.Docker {
@@ -357,4 +385,20 @@ type DockerUnavailable struct{ Reason string }
 
 func (e *DockerUnavailable) Error() string {
 	return "Docker is not available in this session: " + e.Reason
+}
+
+// prependPath puts dir first on env's PATH.
+func prependPath(env []string, dir string) []string {
+	out := make([]string, 0, len(env)+1)
+	found := false
+	for _, kv := range env {
+		if value, ok := strings.CutPrefix(kv, "PATH="); ok {
+			kv, found = "PATH="+dir+":"+value, true
+		}
+		out = append(out, kv)
+	}
+	if !found {
+		out = append(out, "PATH="+dir)
+	}
+	return out
 }

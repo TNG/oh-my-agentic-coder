@@ -329,11 +329,7 @@ func lastLines(path string, n int) string {
 	if err != nil {
 		return "(no log: " + err.Error() + ")"
 	}
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
+	return lastLinesOf(string(data), n)
 }
 
 // bridgeURL is proxyURL with its host replaced by the Docker bridge
@@ -664,4 +660,88 @@ func findInRoot(root, name string, dirs ...string) string {
 		}
 	}
 	return ""
+}
+
+// harnessDir holds installed harnesses, one folder per package version,
+// on the cache disk (or the session's root disk without one).
+const harnessDir = protocol.CacheDiskPath + "/harness"
+
+func (p *linuxPlatform) InstallHarness(h protocol.Harness, proxyURL string, progress func(string)) (string, error) {
+	dir := filepath.Join(harnessDir, pathSafe(h.Package))
+	bin := filepath.Join(dir, "bin")
+	if _, err := os.Stat(filepath.Join(p.root, bin, h.Command)); err == nil {
+		return bin, nil
+	}
+	npm := findInRoot(p.root, "npm", "/usr/bin", "/usr/local/bin")
+	if npm == "" {
+		return "", errors.New("the VM image has no npm; rebuild it with scripts/guest-image/build.sh")
+	}
+	progress(fmt.Sprintf("installing %s in the VM (once per version; through the proxy)", h.Package))
+	tmp := dir + ".tmp"
+	if err := os.RemoveAll(filepath.Join(p.root, tmp)); err != nil {
+		return "", err
+	}
+	cmd := exec.Command(npm, "install", "--global", "--prefix", tmp, "--no-fund", "--no-audit", h.Package)
+	cmd.Dir = "/"
+	cmd.Env = []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=/root",
+		"npm_config_cache=" + filepath.Join(harnessDir, ".npm"),
+		"npm_config_update_notifier=false",
+		"NO_PROXY=localhost,127.0.0.1", "no_proxy=localhost,127.0.0.1",
+	}
+	if proxyURL != "" {
+		cmd.Env = append(cmd.Env, "HTTPS_PROXY="+proxyURL, "HTTP_PROXY="+proxyURL, "https_proxy="+proxyURL, "http_proxy="+proxyURL)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: p.root}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("npm install failed: %v\n%s", err, lastLinesOf(string(out), 15))
+	}
+	if _, err := os.Stat(filepath.Join(p.root, tmp, "bin", h.Command)); err != nil {
+		return "", fmt.Errorf("the package installed no %s program", h.Command)
+	}
+	if err := os.Rename(filepath.Join(p.root, tmp), filepath.Join(p.root, dir)); err != nil {
+		return "", err
+	}
+	return bin, nil
+}
+
+// guestOnlyDir holds the files that stand in for h.GuestOnly paths.
+const guestOnlyDir = protocol.CacheDiskPath + "/guest-only"
+
+func (p *linuxPlatform) KeepGuestOnly(h protocol.Harness, u protocol.User) error {
+	for _, path := range h.GuestOnly {
+		backing := filepath.Join(p.root, guestOnlyDir, h.Name, pathSafe(path))
+		if err := os.MkdirAll(filepath.Dir(backing), 0o700); err != nil {
+			return err
+		}
+		if err := os.Chown(filepath.Dir(backing), u.UID, u.GID); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(backing, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		f.Close()
+		if err := os.Chown(backing, u.UID, u.GID); err != nil {
+			return err
+		}
+		if err := bindFile(backing, filepath.Join(p.root, path)); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// pathSafe turns a package spec or path into one file name.
+func pathSafe(s string) string {
+	return strings.NewReplacer("/", "%", "@", "_").Replace(strings.TrimPrefix(s, "/"))
+}
+
+func lastLinesOf(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }

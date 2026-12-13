@@ -282,7 +282,7 @@ of 14.9 s). Results up to the crash
 - [x] 4.4 `omac guest connect <host> <port>` and the SSH client config with
   `ProxyCommand` (omac copied into the root disk at `/usr/local/bin/omac`)
 - [x] 4.5 Docker daemon and client proxy config
-- [ ] 4.6 Harness install from its recipe onto the cache disk, version pinned
+- [x] 4.6 *(npm install --prefix under /var/cache/omac/harness/<package@version>, as root, through the proxy; progress shown on the Mac; the guest-only paths are bind-mounted from /var/cache/omac/guest-only)* Harness install from its recipe onto the cache disk, version pinned
   to the host version; guest-only login paths bind-mounted from the cache disk
 - [x] 4.7 PTY for the harness, power-off after exit
 
@@ -321,9 +321,9 @@ of 14.9 s). Results up to the crash
 
 ## 6. Harnesses (`internal/config/harness.go`)
 
-- [ ] 6.1 Linux install recipe for all six harnesses (from spike 1.9)
-- [ ] 6.2 Guest-only login paths per harness
-- [ ] 6.3 Clear error for a harness whose recipe fails, naming it
+- [x] 6.1 *(npm packages as pinned in internal/e2e; OpenCode picks opencode-ai for 1.x and @opencode/cli for 2.x; only OpenCode has run in a VM so far)* Linux install recipe for all six harnesses (from spike 1.9)
+- [x] 6.2 *(Claude Code: ~/.claude/.credentials.json, the Keychain login on macOS; the other harnesses keep logins in files that work on both sides, so they are shared)* Guest-only login paths per harness
+- [x] 6.3 Clear error for a harness whose recipe fails, naming it
 
 ## 7. Diagnostics
 
