@@ -256,9 +256,10 @@ of 14.9 s). Results up to the crash
 
 ## 3. File server (`internal/microvm/fsserver`, `omac sandbox fs-server`)
 
-- [ ] 3.1 *(spike: folders, read-only and read-write; single-file and
-  write-only exports missing)* 9P2000.L server over a stream: one export per grant, with the
-  grant's access level, including single-file and write-only exports
+- [x] 3.1 9P2000.L server over a stream: one export per grant, with the
+  grant's access level, including single-file exports (a synthetic folder
+  holding the file, opened once without following symlinks) and write-only
+  exports (no reads, listings or readlink)
 - [x] 3.2 *(spike)* Path resolution with fd-relative calls and `O_NOFOLLOW` /
   `O_NOFOLLOW_ANY`; symlinks returned unresolved; `..` never leaves an export
 - [x] 3.3 *(spike)* Checks against resolved grants, protected paths, protected names,
@@ -278,8 +279,8 @@ of 14.9 s). Results up to the crash
 - [x] 4.3 *(all but the serve port; services are named streams on one connection)* Relays to vsock for proxy, facade (TCP and Unix socket),
   `open_port`; listeners for `listen_port` and the serve port; proxy listener
   on the Docker bridge gateway
-- [ ] 4.4 `omac guest connect <host> <port>` and the SSH client config with
-  `ProxyCommand`
+- [x] 4.4 `omac guest connect <host> <port>` and the SSH client config with
+  `ProxyCommand` (omac copied into the root disk at `/usr/local/bin/omac`)
 - [x] 4.5 Docker daemon and client proxy config
 - [ ] 4.6 Harness install from its recipe onto the cache disk, version pinned
   to the host version; guest-only login paths bind-mounted from the cache disk
@@ -289,23 +290,35 @@ of 14.9 s). Results up to the crash
 
 - [x] 5.1 *(vfkit only, no interface yet; `host.Run`)* `Hypervisor` interface and `vfkit` implementation; the VM config
   builder has no way to add a network device or virtio-fs
-- [x] 5.2 *(profile done; settings are environment variables (OMAC_MICROVM_*) instead of a config block for now)* Launcher profile `microvm` (`internal/config/launcher.go`) and the
-  global-only `microvm:` config block with defaults and validation
-- [x] 5.3 *(folders only; single-file and write-only grants are refused or skipped with a notice)* Grant → export mapping; launcher plumbing grants (facade socket, PTY
-  folder, session temp) replaced as in design D4; error for `env-only`
-- [x] 5.4 *(refusals are logged, not yet audit events)* Per-service vsock endpoints with fixed host targets; refuse and audit
-  unknown ports
-- [ ] 5.5 Proxy: in microVM sessions accept `CONNECT host:N` for `N` in
+- [x] 5.2 Launcher profile `microvm` (`internal/config/launcher.go`) and the
+  global-only `sandbox.microvm` config block (image, cpus, memory_mib, vfkit,
+  cache_disk_gib, cache_conflict) with validation; `OMAC_MICROVM_*`
+  variables override per run
+- [x] 5.3 Grant → export mapping (union of grants as under Seatbelt; files
+  and write-only grants included); launcher plumbing grants (facade socket
+  and its folder, tool cache folder) not exported; error for `env-only`
+- [x] 5.4 Per-service vsock endpoints with fixed host targets; refuse and audit
+  unknown services
+- [x] 5.5 *(finding: the proxy already tunnels any port for an allowed host,
+  in both runtimes; the port is only logged. No microVM-only port rule was
+  added, so `allow_tcp_connect` needs nothing extra; in the VM each host
+  needs approval. Whether the proxy should restrict CONNECT ports at all is
+  a question for both runtimes)* Proxy: in microVM sessions accept `CONNECT host:N` for `N` in
   `allow_tcp_connect`, keep hard denies, audit each tunnel
-- [x] 5.6 *(clone and cleanup only; no cache disk, PID file or stale-VM cleanup yet)* Root disk clone, cache disk create/attach/lock, cleanup on every
-  exit path, PID file and stale-VM cleanup
-- [ ] 5.7 Generated Seatbelt profile for `vfkit` (from spike 1.5)
+- [x] 5.6 Root disk clone, cache disk create/attach/lock (flock, inherited by
+  vfkit), cleanup on every exit path, owner file per session and stale-VM
+  cleanup at the next launch
+- [x] 5.7 *(the allow-by-default shape from spike 1.5 with `/Users` and
+  `/Volumes` denied; a deny-by-default list is still open)* Generated Seatbelt profile for `vfkit` (from spike 1.5)
 - [x] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
-- [ ] 5.9 Serve mode: harness port forward; OpenCode Desktop entry unchanged
+- [x] 5.9 Serve mode: harness port forward (server ports also get
+  `--listen-port` for microvm launches; listen ports belong to the guest);
+  OpenCode Desktop entry unchanged
 - [ ] 5.10 Sandbox briefing variant and `sandbox/denied` answers for this
   runtime
-- [ ] 5.11 Audit events `microvm.start`, `microvm.stop`,
-  `microvm.vsock_refused`
+- [x] 5.11 Audit events `microvm.start`, `microvm.stop`,
+  `microvm.vsock_refused`, `microvm.file_denied` (reported by the confined
+  file server on its stderr, deduplicated and capped)
 
 ## 6. Harnesses (`internal/config/harness.go`)
 
@@ -321,19 +334,19 @@ of 14.9 s). Results up to the crash
 
 ## 8. Tests
 
-- [ ] 8.1 Unit: grant → export mapping table, including single-file and
+- [x] 8.1 Unit: grant → export mapping table, including single-file and
   write-only grants, and the `env-only` error
-- [ ] 8.2 Unit, file server: `.env`, `*.key`, `~/.ssh`, `filesystem.deny`
+- [x] 8.2 Unit, file server: `.env`, `*.key`, `~/.ssh`, `filesystem.deny`
   names in nested folders are denied; `override_deny` lifts them; `..` and
   symlink escapes fail; a symlink swapped in during a request does not escape
 - [ ] 8.3 Parity test: for a fixture tree and profile, the set of readable and
   writable paths is the same under `builtin` and through the file server.
   Guards against the two runtimes drifting apart
-- [ ] 8.4 Unit: vsock port table; no API takes a host address from the guest
+- [x] 8.4 *(host session tests: guest streams carry service names; unknown ones are refused and reported)* Unit: vsock port table; no API takes a host address from the guest
   except the proxy's `CONNECT`
 - [ ] 8.5 Unit, proxy: `CONNECT host:22` allowed only when 22 is in
   `allow_tcp_connect` and only for microVM sessions; metadata hosts denied
-- [ ] 8.6 Unit: image hash verification and cache disk conflict handling
+- [ ] 8.6 *(cache disk conflict handling done; no image download yet, so no hash check)* Unit: image hash verification and cache disk conflict handling
 - [x] 8.7 Guard: a test that fails if the VM config ever contains a network
   device or a virtio-fs share
 - [ ] 8.8 *(scripts/guest-image/e2e.sh covers this by hand on a Mac; not run yet)* Integration, macOS: boot, `id`, `sudo true`,

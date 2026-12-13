@@ -384,13 +384,17 @@ Global launcher config only:
 ```yaml
 sandbox:
   default_profile: microvm
-microvm:
-  cpus: 4                  # default: half the host's cores, at least 2
-  memory_mib: 4096         # default 4096
-  cache_disk_gib: 64       # maximum size of the sparse cache disk
-  cache_conflict: error    # error | temporary
-  vfkit_path: ""           # "" = look up on PATH
+  microvm:                 # under sandbox: global-only like the rest of it
+    image: ""              # "" = ~/.local/share/omac/microvm
+    cpus: 4                # default 4
+    memory_mib: 6144       # default 6144, at least 1024
+    cache_disk_gib: 64     # size of a new sparse cache disk
+    cache_conflict: error  # error | temporary
+    vfkit: ""              # "" = look up on PATH
 ```
+
+`OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and
+`OMAC_VFKIT` override a setting for one run.
 
 The sandbox profile format does not change. `network.enforcement: env-only`
 is a Linux-only setting and is a launch error here, naming the field.
