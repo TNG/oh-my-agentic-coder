@@ -10,6 +10,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,8 @@ type SessionConfig struct {
 	Listen func(network, addr string) (net.Listener, error)
 	Dial   func(network, addr string) (net.Conn, error)
 	Logf   func(format string, args ...any)
+	// Warn shows the user a problem the guest worked around.
+	Warn func(message string)
 	// Refused is told about every stream the guest opened for a service
 	// that has no target (for the audit trail).
 	Refused func(service string)
@@ -119,6 +122,11 @@ func RunSession(sess *mux.Session, cfg SessionConfig, term Terminal) (int, error
 			}
 			if m.Type != want {
 				return fmt.Errorf("guest sent %q, expected %q", m.Type, want)
+			}
+			if m.Message != "" && cfg.Warn != nil {
+				for _, line := range strings.Split(m.Message, "\n") {
+					cfg.Warn(line)
+				}
 			}
 			return nil
 		case <-time.After(cfg.SetupTimeout):

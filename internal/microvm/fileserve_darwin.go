@@ -36,6 +36,10 @@ func (stdio) Close() error { return nil }
 // a grant the server cannot open fails that one mount, not every mount.
 func ServeStdio(cfg FileServerConfig) error {
 	name, err := fsserver.ReadHeader(os.Stdin)
+	if errors.Is(err, io.EOF) {
+		// The guest gave up on the connection before naming an export.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

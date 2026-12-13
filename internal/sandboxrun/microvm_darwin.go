@@ -436,6 +436,9 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 			Targets:  targets,
 			Forwards: g.ListenPorts,
 			Logf:     logf,
+			Warn: func(message string) {
+				fmt.Fprintln(stderr, "omac sandbox: microvm:", message)
+			},
 			Refused: func(service string) {
 				logf("omac sandbox: microvm: refused a guest connection for %q", service)
 				auditor.Emit(audit.MicroVMVsockRefused(service))

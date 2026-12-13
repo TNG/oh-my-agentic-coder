@@ -31,7 +31,12 @@ func (p *fakePlatform) SetHostname(string) error                { return nil }
 func (p *fakePlatform) PrepareUser(protocol.User) error         { return nil }
 func (p *fakePlatform) StartDocker(string, protocol.User) error { return nil }
 func (p *fakePlatform) SetupProxyClients(string) error          { return nil }
-func (p *fakePlatform) MountCacheDisk(protocol.User) error      { return nil }
+func (p *fakePlatform) MountCacheDisk(protocol.User) error {
+	if p.failOn == "cache disk" {
+		return &guest.CacheDiskUnavailable{Reason: "no mkfs.ext4"}
+	}
+	return nil
+}
 func (p *fakePlatform) Mount(m protocol.Mount, _ string) error {
 	if m.Export == p.failOn {
 		return errors.New("refused by test")
@@ -323,5 +328,18 @@ func TestForwardedPortReachesGuest(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("session did not end")
+	}
+}
+
+func TestGuestWarningsReachTheUser(t *testing.T) {
+	r := newRig(t, &fakePlatform{failOn: "cache disk"})
+	r.cfg.Guest.CacheDisk = true
+	var warnings []string
+	r.cfg.Warn = func(m string) { warnings = append(warnings, m) }
+	if code, err := r.run(t, []string{"exit", "0"}, Terminal{}); err != nil || code != 0 {
+		t.Fatalf("RunSession = %d, %v", code, err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "no mkfs.ext4") {
+		t.Fatalf("warnings = %q", warnings)
 	}
 }

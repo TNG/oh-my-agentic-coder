@@ -70,7 +70,7 @@ func parsePort(s, prefix string) (int, bool) {
 // Message types on the control stream.
 const (
 	TypeConfig  = "config"  // host -> guest: Config
-	TypeReady   = "ready"   // guest -> host: Config applied
+	TypeReady   = "ready"   // guest -> host: Config applied; Message holds warnings, one per line
 	TypeStart   = "start"   // host -> guest: Start
 	TypeStarted = "started" // guest -> host
 	TypeResize  = "resize"  // host -> guest: Rows, Cols

@@ -51,6 +51,9 @@ func (p *fakePlatform) StartDocker(proxyURL string, u protocol.User) error {
 	return p.record("docker " + proxyURL)
 }
 func (p *fakePlatform) MountCacheDisk(u protocol.User) error {
+	if p.failOn == "cache disk unavailable" {
+		return &CacheDiskUnavailable{Reason: "no mkfs.ext4"}
+	}
 	return p.record("cache disk")
 }
 func (p *fakePlatform) SetupProxyClients(proxyURL string) error {
@@ -316,6 +319,24 @@ func TestHangingMountFailsTheSessionWithAMessage(t *testing.T) {
 	}
 	m, err := c.Receive()
 	if err != nil || m.Type != protocol.TypeError || !strings.Contains(m.Message, "file server") {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+func TestMissingCacheDiskIsAWarningNotAFailure(t *testing.T) {
+	r := startAgent(t, &fakePlatform{failOn: "cache disk unavailable"})
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	cfg := baseConfig()
+	cfg.CacheDisk = true
+	if err := c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeReady || !strings.Contains(m.Message, "no mkfs.ext4") {
 		t.Fatalf("got %+v, %v", m, err)
 	}
 }

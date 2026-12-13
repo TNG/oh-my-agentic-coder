@@ -29,6 +29,9 @@ func Init() {
 		powerOff()
 	}
 	agent := exec.Command("/proc/self/exe", "guest", "agent")
+	// Go preempts goroutines with signals, and a signal aborts a 9P mount
+	// that waits for the host's file server.
+	agent.Env = append(os.Environ(), "GODEBUG=asyncpreemptoff=1")
 	agent.Stdout, agent.Stderr = os.Stdout, os.Stderr
 	if err := agent.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "omac guest: start agent:", err)

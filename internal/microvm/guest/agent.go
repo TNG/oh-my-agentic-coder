@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/mux"
@@ -28,7 +29,9 @@ type Platform interface {
 	// proxy: SSH gets `omac guest connect` as its ProxyCommand.
 	SetupProxyClients(proxyURL string) error
 	// MountCacheDisk mounts the cache disk at protocol.CacheDiskPath,
-	// formatting a blank one, and gives u its tools folder.
+	// formatting a blank one, and gives u its tools folder. When it cannot
+	// (*CacheDiskUnavailable), the tools folder is on the root disk and
+	// the session goes on.
 	MountCacheDisk(u protocol.User) error
 	Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error)
 }
@@ -111,10 +114,11 @@ func (a *Agent) Run() (int, error) {
 		return fail(fmt.Errorf("expected config, got %q", m.Type))
 	}
 	cfg := *m.Config
-	if err := a.apply(cfg); err != nil {
+	warnings, err := a.apply(cfg)
+	if err != nil {
 		return fail(err)
 	}
-	if err := c.Send(protocol.Message{Type: protocol.TypeReady}); err != nil {
+	if err := c.Send(protocol.Message{Type: protocol.TypeReady, Message: strings.Join(warnings, "\n")}); err != nil {
 		return 1, err
 	}
 
@@ -208,74 +212,78 @@ func (a *Agent) followControl(c *protocol.Conn, proc Process) {
 }
 
 // apply sets the guest up as cfg describes.
-func (a *Agent) apply(cfg protocol.Config) error {
+func (a *Agent) apply(cfg protocol.Config) (warnings []string, err error) {
 	if cfg.Time > 0 {
 		if err := a.Platform.SetClock(cfg.Time); err != nil {
-			return fmt.Errorf("set clock: %w", err)
+			return nil, fmt.Errorf("set clock: %w", err)
 		}
 	}
 	if cfg.Hostname != "" {
 		if err := a.Platform.SetHostname(cfg.Hostname); err != nil {
-			return fmt.Errorf("set hostname: %w", err)
+			return nil, fmt.Errorf("set hostname: %w", err)
 		}
 	}
 	for _, m := range cfg.Mounts {
 		a.logf("mounting %s", m.Path)
 		if err := a.mount(m, cfg.Cache); err != nil {
-			return fmt.Errorf("mount %s at %s: %w", m.Export, m.Path, err)
+			return nil, fmt.Errorf("mount %s at %s: %w", m.Export, m.Path, err)
 		}
 	}
 	a.logf("preparing user %s", cfg.User.Name)
 	if err := a.Platform.PrepareUser(cfg.User); err != nil {
-		return fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
+		return nil, fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
 	}
 	if cfg.CacheDisk {
 		a.logf("mounting the cache disk")
-		if err := a.Platform.MountCacheDisk(cfg.User); err != nil {
-			return fmt.Errorf("cache disk: %w", err)
+		var unavailable *CacheDiskUnavailable
+		if err := a.Platform.MountCacheDisk(cfg.User); errors.As(err, &unavailable) {
+			a.logf("%v", err)
+			warnings = append(warnings, err.Error())
+		} else if err != nil {
+			return nil, fmt.Errorf("cache disk: %w", err)
 		}
 	}
 	if cfg.ProxyURL != "" {
 		if err := a.Platform.SetupProxyClients(cfg.ProxyURL); err != nil {
-			return fmt.Errorf("set up proxy clients: %w", err)
+			return nil, fmt.Errorf("set up proxy clients: %w", err)
 		}
 	}
 	if cfg.ProxyPort > 0 {
 		// Every guest address, so containers reach it at the bridge address.
 		if err := a.serveLocal("tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(cfg.ProxyPort)), protocol.ServiceProxy); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if cfg.FacadePort > 0 {
 		if err := a.serveLocal("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.FacadePort)), protocol.ServiceFacade); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if cfg.FacadeSocket != "" {
 		path := filepath.Join(a.Root, cfg.FacadeSocket)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
+			return nil, err
 		}
 		_ = os.Remove(path)
 		if err := a.serveLocal("unix", path, protocol.ServiceFacadeUnix); err != nil {
-			return err
+			return nil, err
 		}
 		if err := os.Chmod(path, 0o666); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, p := range cfg.OpenPorts {
 		if err := a.serveLocal("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)), protocol.OpenPortService(p)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if cfg.Docker {
 		a.logf("starting Docker")
 		if err := a.Platform.StartDocker(cfg.ProxyURL, cfg.User); err != nil {
-			return fmt.Errorf("start docker: %w", err)
+			return nil, fmt.Errorf("start docker: %w", err)
 		}
 	}
-	return nil
+	return warnings, nil
 }
 
 // serveLocal listens at addr in the guest and carries every connection to
@@ -330,4 +338,12 @@ func (a *Agent) mount(m protocol.Mount, cache string) error {
 	case <-time.After(timeout):
 		return fmt.Errorf("no answer from the host's file server within %v; see the file server's error on the Mac", timeout)
 	}
+}
+
+// CacheDiskUnavailable means the session runs without its cache disk:
+// the tool caches then live on the session's root disk and are lost.
+type CacheDiskUnavailable struct{ Reason string }
+
+func (e *CacheDiskUnavailable) Error() string {
+	return "no cache disk for this session (" + e.Reason + "); package caches are not kept"
 }

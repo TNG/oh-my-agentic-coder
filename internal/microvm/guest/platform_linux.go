@@ -43,14 +43,6 @@ func (p *linuxPlatform) SetHostname(name string) error {
 // Mount connects to the host's file server, names the export, and hands
 // the connection to the kernel's 9P client.
 func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
-	fd, err := vsockDial(protocol.FilesPort)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(fd)
-	if _, err := unix.Write(fd, []byte(m.Export+"\n")); err != nil {
-		return err
-	}
 	target := filepath.Join(p.root, m.Path)
 	mountAt := target
 	if m.File {
@@ -69,11 +61,38 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 	if m.ReadOnly {
 		flags |= unix.MS_RDONLY
 	}
-	data := fmt.Sprintf("trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=524288,cache=%s", fd, fd, cache)
-	if err := unix.Mount(m.Export, mountAt, "9p", flags, data); err != nil || !m.File {
+	if err := mount9P(m.Export, mountAt, flags, cache); err != nil || !m.File {
 		return err
 	}
 	return bindFile(filepath.Join(mountAt, filepath.Base(m.Path)), target)
+}
+
+// mount9P connects to the host's file server for export and mounts it.
+// A signal can interrupt the mount while the kernel waits for the
+// server; the connection is then in an unknown state, so a retry starts
+// over on a new one.
+func mount9P(export, at string, flags uintptr, cache string) error {
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		err = mount9POnce(export, at, flags, cache)
+		if !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
+	return err
+}
+
+func mount9POnce(export, at string, flags uintptr, cache string) error {
+	fd, err := vsockDial(protocol.FilesPort)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if _, err := unix.Write(fd, []byte(export+"\n")); err != nil {
+		return err
+	}
+	data := fmt.Sprintf("trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=524288,cache=%s", fd, fd, cache)
+	return unix.Mount(export, at, "9p", flags, data)
 }
 
 // bindFile mounts the file src over target, creating an empty target
@@ -520,7 +539,20 @@ func (p *linuxPlatform) MountCacheDisk(u protocol.User) error {
 		return err
 	}
 	if !formatted {
-		cmd := exec.Command("/sbin/mkfs.ext4", "-q", "-L", "omac-cache", cacheDevice)
+		mkfs := ""
+		for _, candidate := range []string{"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"} {
+			if _, err := os.Stat(filepath.Join(p.root, candidate)); err == nil {
+				mkfs = candidate
+				break
+			}
+		}
+		if mkfs == "" {
+			if err := p.toolsOnRootDisk(u); err != nil {
+				return err
+			}
+			return &CacheDiskUnavailable{Reason: "the VM image has no mkfs.ext4 to format it; rebuild the image with scripts/guest-image/build.sh"}
+		}
+		cmd := exec.Command(mkfs, "-q", "-L", "omac-cache", cacheDevice)
 		cmd.Dir = "/"
 		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
 		cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: p.root}
@@ -536,6 +568,12 @@ func (p *linuxPlatform) MountCacheDisk(u protocol.User) error {
 		return fmt.Errorf("mount: %w", err)
 	}
 	p.cacheMounted = true
+	return p.toolsOnRootDisk(u)
+}
+
+// toolsOnRootDisk creates the user's tools folder: on the cache disk once
+// it is mounted, else on the root disk.
+func (p *linuxPlatform) toolsOnRootDisk(u protocol.User) error {
 	tools := filepath.Join(p.root, protocol.CacheToolsPath)
 	if err := os.MkdirAll(tools, 0o755); err != nil {
 		return err
