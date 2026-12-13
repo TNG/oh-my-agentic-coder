@@ -40,7 +40,7 @@ type openCodeServicePin struct {
 
 // grant splices the pinned port into the sandbox argv as --open-port.
 func (p *openCodeServicePin) grant(argv []string) []string {
-	return injectOpenPort(argv, strconv.Itoa(p.Port))
+	return injectHarnessServerPort(argv, strconv.Itoa(p.Port))
 }
 
 // apply exports the pin into the sandbox runtime's environment.

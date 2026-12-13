@@ -11,7 +11,7 @@ With the `microvm` runtime, omac starts a small Linux virtual machine (VM) for e
 
 - **Files:** the VM sees only the folders your sandbox profile grants, plus the project folder, at the same paths as on your Mac. omac's own file server provides them. It runs under the same Seatbelt rules as the default runtime and applies `filesystem.deny` and the `.env` protection on top.
 - **Network:** the VM has no network card. All traffic goes through omac's proxy, so the usual allow/deny rules and approval dialogs apply.
-- **Ports and skills:** the VM reaches omac's facade (skills) and the ports listed with `open_ports`. Ports in `listen_ports` are forwarded from your Mac into the VM.
+- **Ports and skills:** the VM reaches omac's facade (skills) and the ports listed with `open_ports`. Ports in `listen_ports` are forwarded from your Mac into the VM, and a port in both lists belongs to the VM. `omac serve` uses this for the harness's server port, so OpenCode Desktop connects as usual.
 
 Example: the agent runs `sudo apt install postgresql` and `docker run redis`. Both happen inside the VM and disappear when the session ends. Changes to your project folder are written straight to your Mac.
 

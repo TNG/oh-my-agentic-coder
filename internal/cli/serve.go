@@ -799,7 +799,7 @@ func injectServerPortGrant(argv []string, h config.Harness, innerArgv []string) 
 	if port <= 0 {
 		return argv
 	}
-	return injectSandboxFlag(argv, "--open-port", strconv.Itoa(port))
+	return injectHarnessServerPort(argv, strconv.Itoa(port))
 }
 
 // servePassword returns the password argument for serverExposureWarning.
@@ -858,6 +858,33 @@ func serverExposureWarning(h config.Harness, innerArgv []string, getenv func(str
 // sandboxed inner command may connect to that loopback port.
 func injectOpenPort(argv []string, port string) []string {
 	return injectSandboxFlag(argv, "--open-port", port)
+}
+
+// injectHarnessServerPort grants a port a server inside the sandbox
+// listens on. The microvm runtime also needs --listen-port: there a
+// listen port belongs to the guest and is forwarded from the host, while
+// an open port alone is a host service the guest reaches.
+func injectHarnessServerPort(argv []string, port string) []string {
+	argv = injectOpenPort(argv, port)
+	if usesMicroVMRuntime(argv) {
+		argv = injectSandboxFlag(argv, "--listen-port", port)
+	}
+	return argv
+}
+
+// usesMicroVMRuntime reports whether a sandbox argv selects the microvm
+// runtime (the launcher's microvm profile passes --runtime microvm).
+func usesMicroVMRuntime(argv []string) bool {
+	for i, a := range argv {
+		if a == "--" {
+			return false
+		}
+		if a == "--runtime="+sandboxprofile.RuntimeMicroVM ||
+			(a == "--runtime" && i+1 < len(argv) && argv[i+1] == sandboxprofile.RuntimeMicroVM) {
+			return true
+		}
+	}
+	return false
 }
 
 // prepareSandboxDirs creates harness-declared runtime directories before grant

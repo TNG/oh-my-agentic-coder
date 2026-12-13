@@ -377,7 +377,7 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
 
-	openPorts := slices.DeleteFunc(slices.Clone(g.OpenPorts), func(port int) bool { return port == facadePort })
+	openPorts := hostPortsForGuest(g.OpenPorts, g.ListenPorts, facadePort)
 
 	guestCfg := protocol.Config{
 		Hostname:     "omac",
@@ -501,4 +501,13 @@ func cacheDiskPath(d *host.CacheDisk) string {
 		return ""
 	}
 	return d.Path
+}
+
+// hostPortsForGuest are the open ports the guest reaches on the host. A
+// port the sandbox listens on belongs to the guest (the host forwards it
+// in), and the facade has its own service.
+func hostPortsForGuest(open, listen []int, facadePort int) []int {
+	return slices.DeleteFunc(slices.Clone(open), func(port int) bool {
+		return port == facadePort || slices.Contains(listen, port)
+	})
 }

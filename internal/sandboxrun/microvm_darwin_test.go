@@ -294,3 +294,11 @@ func TestCacheDiskConflictFallsBackOnlyWhenConfigured(t *testing.T) {
 		d.Close()
 	}
 }
+
+func TestHostPortsForGuestLeaveListenPortsToTheGuest(t *testing.T) {
+	// 7000: facade; 4096: the harness server (open and listen); 5432: a host database.
+	got := hostPortsForGuest([]int{7000, 4096, 5432}, []int{4096}, 7000)
+	if !slices.Equal(got, []int{5432}) {
+		t.Fatalf("got %v", got)
+	}
+}
