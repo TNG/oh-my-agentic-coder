@@ -355,3 +355,18 @@ func TestMicroVMExportsLeaveOutProtectedPaths(t *testing.T) {
 		t.Fatalf("exports = %v, want only %s", got, other)
 	}
 }
+
+func TestHostPathAliasesCoverMacOSPrivateFolders(t *testing.T) {
+	if got := hostPathAliases("/private/tmp/omac-e2e-x/project"); !slices.Equal(got, []string{"/tmp/omac-e2e-x/project"}) {
+		t.Fatalf("got %v", got)
+	}
+	// /tmp is a symlink on macOS: the written form gains the resolved one.
+	dir, err := os.MkdirTemp("/tmp", "omac-alias")
+	if err != nil {
+		t.Skip("no /tmp here:", err)
+	}
+	defer os.RemoveAll(dir)
+	if got := hostPathAliases(dir); !slices.Contains(got, "/private"+dir) {
+		t.Fatalf("got %v", got)
+	}
+}

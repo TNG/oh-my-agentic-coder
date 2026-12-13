@@ -61,10 +61,34 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 	if m.ReadOnly {
 		flags |= unix.MS_RDONLY
 	}
-	if err := mount9P(m.Export, mountAt, flags, cache); err != nil || !m.File {
+	if err := mount9P(m.Export, mountAt, flags, cache); err != nil {
 		return err
 	}
-	return bindFile(filepath.Join(mountAt, filepath.Base(m.Path)), target)
+	if m.File {
+		if err := bindFile(filepath.Join(mountAt, filepath.Base(m.Path)), target); err != nil {
+			return err
+		}
+	}
+	for _, alias := range m.Aliases {
+		if err := bindAlias(target, filepath.Join(p.root, alias), m.File); err != nil {
+			return fmt.Errorf("show it at %s too: %w", alias, err)
+		}
+	}
+	return nil
+}
+
+// bindAlias shows target at alias as well, unless alias exists already.
+func bindAlias(target, alias string, file bool) error {
+	if _, err := os.Lstat(alias); err == nil {
+		return nil
+	}
+	if file {
+		return bindFile(target, alias)
+	}
+	if err := os.MkdirAll(alias, 0o755); err != nil {
+		return err
+	}
+	return unix.Mount(target, alias, "", unix.MS_BIND, "")
 }
 
 // mount9P connects to the host's file server for export and mounts it.
@@ -140,6 +164,14 @@ func (p *linuxPlatform) PrepareUser(u protocol.User) error {
 		}
 		line := fmt.Sprintf("%s:x:%d:%d::%s:/bin/bash\n", name, u.UID, u.GID, u.Home)
 		if err := appendFile(passwd, line); err != nil {
+			return err
+		}
+	}
+	// PAM's account check (sudo) rejects a user without a shadow entry.
+	// "*" allows no password login; sudo needs none.
+	shadow := filepath.Join(p.root, "etc/shadow")
+	if _, ok := lookupColon(shadow, 0, name); !ok {
+		if err := appendFile(shadow, name+":*:20000:0:99999:7:::\n"); err != nil {
 			return err
 		}
 	}

@@ -140,6 +140,10 @@ type Mount struct {
 	// Cache overrides Config.Cache for this mount. Write-only exports
 	// need "none": with caching, Linux opens files for reading too.
 	Cache string `json:"cache,omitempty"`
+	// Aliases are other names of Path on the host (macOS's /tmp is
+	// /private/tmp). The guest shows the mount at each alias that does not
+	// exist in the guest yet, so it never covers the guest's own files.
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 // User is the account the harness runs as: the host user's IDs and home.

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/memnet"
 )
@@ -86,5 +87,37 @@ func TestProxyURLFromEnvPrefersHTTPS(t *testing.T) {
 	env := map[string]string{"http_proxy": "http://a", "HTTPS_PROXY": "http://b"}
 	if got := ProxyURLFromEnv(func(k string) string { return env[k] }); got != "http://b" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// A proxy that ends the tunnel on a half-close must still deliver the far
+// side's greeting when stdin is empty (echo | omac guest connect ...).
+func TestConnectDoesNotHalfCloseOnEmptyInput(t *testing.T) {
+	n := memnet.New()
+	ln, err := n.Listen("tcp", "127.0.0.1:3128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		br := bufio.NewReader(c)
+		if _, err := http.ReadRequest(br); err != nil {
+			return
+		}
+		io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		time.Sleep(50 * time.Millisecond) // the far side answers a bit later
+		io.WriteString(c, "SSH-2.0-test\r\n")
+	}()
+	var out strings.Builder
+	if err := Connect("http://127.0.0.1:3128", "h", 22, strings.NewReader(""), &out, n.Dial); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "SSH-2.0-test\r\n" {
+		t.Fatalf("output %q", out.String())
 	}
 }

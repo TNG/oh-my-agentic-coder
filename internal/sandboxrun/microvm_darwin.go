@@ -347,7 +347,10 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 			}
 			roots = append(roots, root)
 		}
-		m := protocol.Mount{Export: e.Name, Path: e.HostPath, ReadOnly: e.Access == fsserver.ReadOnly, File: e.File}
+		m := protocol.Mount{
+			Export: e.Name, Path: e.HostPath, ReadOnly: e.Access == fsserver.ReadOnly, File: e.File,
+			Aliases: hostPathAliases(e.HostPath),
+		}
 		if e.Access == fsserver.WriteOnly {
 			m.Cache = "none"
 		}
@@ -547,4 +550,30 @@ func isProtected(path string, protected []string) bool {
 		}
 	}
 	return false
+}
+
+// hostPathAliases are the other names of path on the Mac: its
+// symlink-resolved form, and the short form of a path below macOS's
+// /private/tmp, /private/var or /private/etc, which programs reach as
+// /tmp, /var and /etc.
+func hostPathAliases(path string) []string {
+	forms := []string{path}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		forms = append(forms, resolved)
+	}
+	for _, f := range slices.Clone(forms) {
+		for _, top := range []string{"tmp", "var", "etc"} {
+			prefix := "/private/" + top
+			if f == prefix || strings.HasPrefix(f, prefix+"/") {
+				forms = append(forms, strings.TrimPrefix(f, "/private"))
+			}
+		}
+	}
+	var aliases []string
+	for _, f := range forms {
+		if f != path && !slices.Contains(aliases, f) {
+			aliases = append(aliases, f)
+		}
+	}
+	return aliases
 }

@@ -48,14 +48,10 @@ func Connect(proxyURL, host string, port int, in io.Reader, out io.Writer, dial 
 		return fmt.Errorf("omac's proxy refused %s: %s %s", target, resp.Status, strings.TrimSpace(string(body)))
 	}
 
-	// The tunnel ends when the far side closes; a blocked stdin read
-	// ends with the process.
-	go func() {
-		io.Copy(conn, in)
-		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-			cw.CloseWrite()
-		}
-	}()
+	// The tunnel ends when the far side closes it. The end of stdin is
+	// not passed on: the proxy ends the whole tunnel on a half-close,
+	// before the far side's answer arrives.
+	go io.Copy(conn, in)
 	_, err = io.Copy(out, br)
 	return err
 }
