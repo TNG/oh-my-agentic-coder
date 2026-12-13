@@ -246,3 +246,56 @@ func TestProtectedPathSetMidSessionReportWinsOverLaunchScan(t *testing.T) {
 		t.Errorf("IsProtected = %q, %v; want %q, true", rule, ok, sandboxdeny.RuleMidSession)
 	}
 }
+
+func setIgnorePathCase(t *testing.T, on bool) {
+	t.Helper()
+	old := ignorePathCase.Swap(on)
+	t.Cleanup(func() { ignorePathCase.Store(old) })
+}
+
+// A default macOS disk opens /proj/.ENV as /proj/.env, so the sandbox
+// denies both spellings.
+func TestProtectedPathSetIgnoresLetterCaseWhereTheDiskDoes(t *testing.T) {
+	prof := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{Deny: []string{"/Proj/Full/secret.txt"}}}
+	newSet := func() *ProtectedPathSet {
+		set := NewProtectedPathSet(prof)
+		set.AddLaunchScan(&ProtectedScan{Matches: []string{"/proj/.env"}, globs: []string{".env"}})
+		return set
+	}
+	otherSpellings := map[string]string{
+		"/proj/.ENV":            sandboxdeny.RuleProtectedName,
+		"/PROJ/.env/inside":     sandboxdeny.RuleProtectedName,
+		"/proj/full/SECRET.txt": "profile",
+	}
+
+	setIgnorePathCase(t, true)
+	set := newSet()
+	for path, wantRule := range otherSpellings {
+		if rule, ok := set.IsProtected(path); !ok || rule != wantRule {
+			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, wantRule)
+		}
+	}
+	if rule, ok := set.IsProtected("/proj/.envx"); ok {
+		t.Errorf("IsProtected(/proj/.envx) = %q, true; want not protected", rule)
+	}
+
+	setIgnorePathCase(t, false)
+	set = newSet()
+	for path := range otherSpellings {
+		if rule, ok := set.IsProtected(path); ok {
+			t.Errorf("case-sensitive disk: IsProtected(%q) = %q, true; want not protected", path, rule)
+		}
+	}
+}
+
+func TestProtectedPathSetNameRuleIgnoresLetterCaseOfTheFolder(t *testing.T) {
+	setDenyByName(t, true)
+	setIgnorePathCase(t, true)
+	scan := &ProtectedScan{ByNameRoots: []string{"/proj/big"}, globs: []string{".env"}}
+	set := NewProtectedPathSet(&sandboxprofile.Profile{})
+	set.AddLaunchScan(scan)
+
+	if rule, ok := set.IsProtected("/Proj/BIG/deep/.env"); !ok || rule != sandboxdeny.RuleProtectedName {
+		t.Errorf("IsProtected = %q, %v; want %q, true", rule, ok, sandboxdeny.RuleProtectedName)
+	}
+}

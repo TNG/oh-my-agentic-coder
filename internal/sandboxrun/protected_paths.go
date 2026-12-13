@@ -12,9 +12,11 @@ package sandboxrun
 import (
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -41,6 +43,20 @@ type ProtectedPathSet struct {
 	dynEntries []string
 	dynRules   []string
 	nameRules  []*regexp.Regexp
+}
+
+// ignorePathCase reports whether the disk treats /proj/.ENV and
+// /proj/.env as the same file, as a default macOS disk does. Tests
+// switch it to cover both behaviors on every platform.
+var ignorePathCase atomic.Bool
+
+func init() { ignorePathCase.Store(runtime.GOOS == "darwin") }
+
+func atOrBelow(path, entry string) bool {
+	if ignorePathCase.Load() {
+		path, entry = strings.ToLower(path), strings.ToLower(entry)
+	}
+	return path == entry || strings.HasPrefix(path, entry+string(filepath.Separator))
 }
 
 // NewProtectedPathSet derives the protected set from a resolved profile.
@@ -97,7 +113,11 @@ func (s *ProtectedPathSet) AddLaunchScan(scan *ProtectedScan) {
 			}
 			for _, expr := range exprs {
 				// (?s): the sandbox's "." also matches a newline in a name.
-				if re, err := regexp.Compile("(?s)" + expr); err == nil {
+				flags := "(?s)"
+				if ignorePathCase.Load() {
+					flags = "(?si)"
+				}
+				if re, err := regexp.Compile(flags + expr); err == nil {
 					nameRules = append(nameRules, re)
 				}
 			}
@@ -147,8 +167,7 @@ func (s *ProtectedPathSet) IsProtected(absPath string) (rule string, ok bool) {
 	// queries with the path it tried; we match lexically).
 	absPath = filepath.Clean(absPath)
 	for i, entry := range s.entries {
-		entry = filepath.Clean(entry)
-		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
+		if atOrBelow(absPath, filepath.Clean(entry)) {
 			return s.rules[i], true
 		}
 	}
@@ -164,7 +183,7 @@ func (s *ProtectedPathSet) IsProtected(absPath string) (rule string, ok bool) {
 	// The latest report about a path wins: a file reported mid-session is
 	// readable, whatever the launch scan found at that path.
 	for i, entry := range slices.Backward(s.dynEntries) {
-		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
+		if atOrBelow(absPath, entry) {
 			return s.dynRules[i], true
 		}
 	}
