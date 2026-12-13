@@ -121,3 +121,30 @@ func TestConnectDoesNotHalfCloseOnEmptyInput(t *testing.T) {
 		t.Fatalf("output %q", out.String())
 	}
 }
+
+// npm does not send credentials from a proxy URL; the install proxy adds
+// them, so the request reaches omac's proxy authenticated.
+func TestAuthProxyAddsTheCredentials(t *testing.T) {
+	n := memnet.New()
+	reqs := fakeProxy(t, n, false)
+	a := &Agent{Listen: n.Listen, Dial: n.Dial}
+	local, stop, err := a.authProxy("http://omac:secret@127.0.0.1:3128")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if strings.Contains(local, "secret") {
+		t.Fatalf("local proxy URL carries the token: %s", local)
+	}
+	var out strings.Builder
+	if err := Connect(local, "registry.npmjs.org", 443, strings.NewReader("hello\n"), &out, n.Dial); err != nil {
+		t.Fatal(err)
+	}
+	req := <-reqs
+	if user, pass, ok := parseProxyAuth(req.Header.Get("Proxy-Authorization")); !ok || user != "omac" || pass != "secret" {
+		t.Fatalf("credentials at omac's proxy: %q %q %v", user, pass, ok)
+	}
+	if req.Host != "registry.npmjs.org:443" || out.String() != "HELLO\n" {
+		t.Fatalf("host %q, tunnel output %q", req.Host, out.String())
+	}
+}

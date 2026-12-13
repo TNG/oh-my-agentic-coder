@@ -23,21 +23,29 @@ var versionPattern = regexp.MustCompile(`\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\b`)
 // "2.1.197 (Claude Code)", "codex-cli 0.142.5".
 func parseVersion(out string) string { return versionPattern.FindString(out) }
 
-// hostVersion runs `<program> --version` on the Mac.
-func hostVersion(program string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+// hostVersion runs `<program> --version` on the Mac. It returns "" and
+// why when the output holds no version.
+func hostVersion(program string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, program, "--version").Output()
-	if err != nil {
-		return ""
+	cmd := exec.CommandContext(ctx, program, "--version")
+	cmd.Stdin = nil
+	out, err := cmd.CombinedOutput()
+	if v := parseVersion(string(out)); v != "" {
+		return v, nil
 	}
-	return parseVersion(string(out))
+	if err == nil {
+		err = fmt.Errorf("no version in its output %q", strings.TrimSpace(string(out)))
+	} else if len(out) > 0 {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return "", err
 }
 
 // guestHarness is what the guest installs for the inner command: the
 // harness's npm package at the Mac's version, and its guest-only paths.
 // It returns nil for an inner command that is not a harness.
-func guestHarness(innerArgv []string, home string, version func(string) string, warn io.Writer) (*protocol.Harness, error) {
+func guestHarness(innerArgv []string, home string, version func(string) (string, error), warn io.Writer) (*protocol.Harness, error) {
 	name := harnessName(innerArgv)
 	if name == "" {
 		return nil, nil
@@ -46,12 +54,12 @@ func guestHarness(innerArgv []string, home string, version func(string) string, 
 	if h.LinuxInstall == nil {
 		return nil, fmt.Errorf("%s cannot run in the microvm runtime yet: it has no Linux install recipe", h.Name)
 	}
-	v := version(innerArgv[0])
+	v, verr := version(innerArgv[0])
 	spec := h.LinuxInstall.NPMPackage(v)
 	if v != "" {
 		spec += "@" + v
 	} else {
-		fmt.Fprintf(warn, "omac sandbox: microvm: could not tell the version of %s on this Mac; the VM gets the latest %s\n", innerArgv[0], spec)
+		fmt.Fprintf(warn, "omac sandbox: microvm: could not tell the version of %s on this Mac (%v); the VM gets the latest %s\n", innerArgv[0], verr, spec)
 	}
 	g := &protocol.Harness{Name: h.Name, Package: spec, Command: filepath.Base(innerArgv[0])}
 	for _, p := range h.LinuxInstall.GuestOnlyPaths {

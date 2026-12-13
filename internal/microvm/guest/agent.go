@@ -296,7 +296,16 @@ func (a *Agent) apply(cfg protocol.Config, progress func(string)) (warnings []st
 		}
 	}
 	if h := cfg.Harness; h != nil {
-		bin, err := a.Platform.InstallHarness(*h, cfg.ProxyURL, progress)
+		installProxy := ""
+		if cfg.ProxyURL != "" {
+			local, stop, err := a.authProxy(cfg.ProxyURL)
+			if err != nil {
+				return nil, fmt.Errorf("proxy for the install: %w", err)
+			}
+			defer stop()
+			installProxy = local
+		}
+		bin, err := a.Platform.InstallHarness(*h, installProxy, progress)
 		if err != nil {
 			return nil, fmt.Errorf("install %s (%s) in the VM: %w", h.Name, h.Package, err)
 		}

@@ -3,6 +3,7 @@
 package sandboxrun
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,7 +27,7 @@ func TestParseVersion(t *testing.T) {
 }
 
 func TestGuestHarnessPinsTheMacVersion(t *testing.T) {
-	version := func(string) string { return "2.1.197" }
+	version := func(string) (string, error) { return "2.1.197", nil }
 	h, err := guestHarness([]string{"/opt/homebrew/bin/claude", "--resume"}, "/Users/me", version, io.Discard)
 	if err != nil || h == nil {
 		t.Fatalf("got %+v, %v", h, err)
@@ -39,8 +40,8 @@ func TestGuestHarnessPinsTheMacVersion(t *testing.T) {
 	}
 
 	var warn strings.Builder
-	h, _ = guestHarness([]string{"opencode"}, "/Users/me", func(string) string { return "" }, &warn)
-	if h.Package != "@opencode/cli" || !strings.Contains(warn.String(), "latest") {
+	h, _ = guestHarness([]string{"opencode"}, "/Users/me", func(string) (string, error) { return "", errors.New("exit status 1") }, &warn)
+	if h.Package != "@opencode/cli" || !strings.Contains(warn.String(), "latest") || !strings.Contains(warn.String(), "exit status 1") {
 		t.Fatalf("unknown version: %+v, %q", h, warn.String())
 	}
 
