@@ -53,6 +53,9 @@ type Agent struct {
 	Log    io.Writer
 	// StreamTimeout bounds the wait for the host's control and tty streams.
 	StreamTimeout time.Duration
+	// MountTimeout bounds each mount (default 30s). A mount whose file
+	// server failed on the host can block forever in the kernel.
+	MountTimeout time.Duration
 }
 
 func (a *Agent) logf(format string, args ...any) {
@@ -217,14 +220,17 @@ func (a *Agent) apply(cfg protocol.Config) error {
 		}
 	}
 	for _, m := range cfg.Mounts {
-		if err := a.Platform.Mount(m, cfg.Cache); err != nil {
+		a.logf("mounting %s", m.Path)
+		if err := a.mount(m, cfg.Cache); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", m.Export, m.Path, err)
 		}
 	}
+	a.logf("preparing user %s", cfg.User.Name)
 	if err := a.Platform.PrepareUser(cfg.User); err != nil {
 		return fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
 	}
 	if cfg.CacheDisk {
+		a.logf("mounting the cache disk")
 		if err := a.Platform.MountCacheDisk(cfg.User); err != nil {
 			return fmt.Errorf("cache disk: %w", err)
 		}
@@ -264,6 +270,7 @@ func (a *Agent) apply(cfg protocol.Config) error {
 		}
 	}
 	if cfg.Docker {
+		a.logf("starting Docker")
 		if err := a.Platform.StartDocker(cfg.ProxyURL, cfg.User); err != nil {
 			return fmt.Errorf("start docker: %w", err)
 		}
@@ -305,4 +312,22 @@ func relay(a, b io.ReadWriter) {
 	go func() { io.Copy(a, b); done <- struct{}{} }()
 	go func() { io.Copy(b, a); done <- struct{}{} }()
 	<-done
+}
+
+// mount runs Platform.Mount with a time limit. On timeout the mount call
+// stays blocked in the background, but the session fails with a message
+// instead of hanging.
+func (a *Agent) mount(m protocol.Mount, cache string) error {
+	timeout := a.MountTimeout
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	done := make(chan error, 1)
+	go func() { done <- a.Platform.Mount(m, cache) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(timeout):
+		return fmt.Errorf("no answer from the host's file server within %v; see the file server's error on the Mac", timeout)
+	}
 }

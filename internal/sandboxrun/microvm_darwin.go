@@ -143,8 +143,10 @@ func checkMicroVMProfile(p *sandboxprofile.Profile, learn bool) error {
 // inside an exported folder becomes its own export only when it adds
 // access. Folders come first, parents before children; single files
 // last, mounted over them. Paths that are neither a folder nor a
-// regular file (sockets) are returned as skipped.
-func microVMExports(p *sandboxprofile.Profile, workdir string, plumbing []string) ([]fsserver.Export, []string, error) {
+// regular file (sockets) are returned as skipped. Grants at or below a
+// protected path are left out, as Seatbelt hides them; protected paths
+// below an export are hidden by the file server.
+func microVMExports(p *sandboxprofile.Profile, workdir string, plumbing, protected []string) ([]fsserver.Export, []string, error) {
 	type rights struct{ read, write bool }
 	granted := map[string]rights{}
 	add := func(raw []string, r rights) error {
@@ -153,7 +155,7 @@ func microVMExports(p *sandboxprofile.Profile, workdir string, plumbing []string
 			return err
 		}
 		for _, path := range paths {
-			if slices.Contains(plumbing, path) {
+			if slices.Contains(plumbing, path) || isProtected(path, protected) {
 				continue
 			}
 			cur := granted[path]
@@ -328,7 +330,7 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	if cacheDir != "" {
 		plumbing = append(plumbing, cacheDir)
 	}
-	exports, skipped, err := microVMExports(p, g.Workdir, plumbing)
+	exports, skipped, err := microVMExports(p, g.Workdir, plumbing, g.ProtectedPaths)
 	if err != nil {
 		return 1, err
 	}
@@ -527,4 +529,19 @@ func cacheDiskLock(d *host.CacheDisk) []*os.File {
 		return nil
 	}
 	return []*os.File{d.LockFile()}
+}
+
+// isProtected reports whether path, in its written or symlink-resolved
+// form, is at or below one of protected.
+func isProtected(path string, protected []string) bool {
+	for _, form := range pathForms(path) {
+		for _, prot := range protected {
+			for _, pf := range pathForms(prot) {
+				if form == pf || strings.HasPrefix(form, strings.TrimSuffix(pf, "/")+"/") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

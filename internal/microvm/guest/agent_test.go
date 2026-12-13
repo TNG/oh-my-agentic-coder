@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +39,9 @@ func (p *fakePlatform) record(call string) error {
 func (p *fakePlatform) SetClock(s int64) error     { return p.record(fmt.Sprintf("clock %d", s)) }
 func (p *fakePlatform) SetHostname(h string) error { return p.record("hostname " + h) }
 func (p *fakePlatform) Mount(m protocol.Mount, cache string) error {
+	if m.Export == "hangs" {
+		select {}
+	}
 	return p.record(fmt.Sprintf("mount %s %s ro=%v cache=%s", m.Export, m.Path, m.ReadOnly, cache))
 }
 func (p *fakePlatform) PrepareUser(u protocol.User) error {
@@ -96,6 +100,11 @@ type testRig struct {
 
 func startAgent(t *testing.T, plat *fakePlatform) *testRig {
 	t.Helper()
+	return startAgentWith(t, plat, func(*Agent) {})
+}
+
+func startAgentWith(t *testing.T, plat *fakePlatform, adjust func(*Agent)) *testRig {
+	t.Helper()
 	a, b := net.Pipe()
 	r := &testRig{host: mux.Server(a), net: memnet.New(), plat: plat, done: make(chan struct{})}
 	agent := &Agent{
@@ -106,6 +115,7 @@ func startAgent(t *testing.T, plat *fakePlatform) *testRig {
 		Dial:          r.net.Dial,
 		StreamTimeout: 2 * time.Second,
 	}
+	adjust(agent)
 	t.Cleanup(func() { r.host.Close(); agent.Session.Close() })
 	go func() {
 		r.code, r.err = agent.Run()
@@ -289,5 +299,23 @@ func TestSetupFailureIsReported(t *testing.T) {
 	<-r.done
 	if r.err == nil {
 		t.Fatal("Run succeeded although the mount failed")
+	}
+}
+
+func TestHangingMountFailsTheSessionWithAMessage(t *testing.T) {
+	r := startAgentWith(t, &fakePlatform{}, func(a *Agent) { a.MountTimeout = 100 * time.Millisecond })
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	cfg := baseConfig()
+	cfg.Mounts = []protocol.Mount{{Export: "hangs", Path: "/Users/me/app"}}
+	if err := c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeError || !strings.Contains(m.Message, "file server") {
+		t.Fatalf("got %+v, %v", m, err)
 	}
 }

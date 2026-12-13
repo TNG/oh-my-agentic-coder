@@ -60,7 +60,7 @@ func TestMicroVMExportsTakeOnlyTheProfilesGrants(t *testing.T) {
 			Write: []string{logs},
 		},
 	}
-	exports, skipped, err := microVMExports(p, work, []string{sock, sockDir})
+	exports, skipped, err := microVMExports(p, work, []string{sock, sockDir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestMicroVMExportsUnionWithEnclosingFolders(t *testing.T) {
 		Read:  []string{ro, roChildRO, rwChildRO, rwFile},
 		Write: []string{roChildWO},
 	}}
-	exports, _, err := microVMExports(p, base, nil)
+	exports, _, err := microVMExports(p, base, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestMicroVMExportsSkipSpecialFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{Allow: []string{pipe}}}
-	exports, skipped, err := microVMExports(p, base, nil)
+	exports, skipped, err := microVMExports(p, base, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,5 +332,26 @@ func TestVfkitConfinementDeniesNetworkAndUserFolders(t *testing.T) {
 	}
 	if strings.Contains(profile, "microvm-cache\"))") {
 		t.Errorf("the whole cache folder is allowed, not just this disk:\n%s", profile)
+	}
+}
+
+// A protected folder (OpenCode Desktop's data, say) stays hidden even
+// when the profile grants it, as under Seatbelt.
+func TestMicroVMExportsLeaveOutProtectedPaths(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	desktop := filepath.Join(base, "Library", "Application Support", "ai.opencode.desktop")
+	inside := filepath.Join(desktop, "sub")
+	other := filepath.Join(base, "other")
+	for _, d := range []string{inside, other} {
+		os.MkdirAll(d, 0o755)
+	}
+	p := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{Allow: []string{desktop, inside, other}}}
+	exports, _, err := microVMExports(p, base, nil, []string{desktop})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := exportsOf(t, exports)
+	if len(got) != 1 || got[other] != "rw" {
+		t.Fatalf("exports = %v, want only %s", got, other)
 	}
 }

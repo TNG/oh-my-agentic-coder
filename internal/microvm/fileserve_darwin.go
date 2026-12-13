@@ -31,8 +31,24 @@ func (stdio) Close() error { return nil }
 
 // ServeStdio serves one guest connection on stdin and stdout. It runs
 // in the confined child, which has no other way to reach the guest.
+//
+// It opens only the export the guest names in the connection header, so
+// a grant the server cannot open fails that one mount, not every mount.
 func ServeStdio(cfg FileServerConfig) error {
-	s, err := fsserver.New(cfg.Exports, cfg.Policy)
+	name, err := fsserver.ReadHeader(os.Stdin)
+	if err != nil {
+		return err
+	}
+	var selected []fsserver.Export
+	for _, e := range cfg.Exports {
+		if e.Name == name {
+			selected = append(selected, e)
+		}
+	}
+	if len(selected) == 0 {
+		return fmt.Errorf("the guest asked for unknown export %q", name)
+	}
+	s, err := fsserver.New(selected, cfg.Policy)
 	if err != nil {
 		return err
 	}
@@ -40,7 +56,7 @@ func ServeStdio(cfg FileServerConfig) error {
 	s.OnDenied(func(path string, write bool) {
 		os.Stderr.Write(DenialLine(Denial{Path: path, Write: write}))
 	})
-	return s.ServeConn(stdio{os.Stdin, os.Stdout})
+	return s.ServeExport(name, stdio{os.Stdin, os.Stdout})
 }
 
 // ChildCommand prepares the confined file-server process for one guest

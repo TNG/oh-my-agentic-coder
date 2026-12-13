@@ -126,11 +126,17 @@ func (s *Server) OnDenied(f func(hostPath string, write bool)) {
 // ServeConn reads the export header and serves 9P on conn until the
 // guest disconnects.
 func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
-	name, err := readHeader(conn)
+	name, err := ReadHeader(conn)
 	if err != nil {
 		conn.Close()
 		return err
 	}
+	return s.ServeExport(name, conn)
+}
+
+// ServeExport serves 9P for export name on conn, whose header has been
+// read already (see ReadHeader).
+func (s *Server) ServeExport(name string, conn io.ReadWriteCloser) error {
 	s.mu.Lock()
 	var attacher p9.Attacher
 	if ex := s.exports[name]; ex != nil {
@@ -150,8 +156,9 @@ func (s *Server) ServeConn(conn io.ReadWriteCloser) error {
 	return p9.NewServer(attacher, opts...).Handle(conn, conn)
 }
 
-// readHeader reads byte by byte so no 9P bytes are consumed with it.
-func readHeader(r io.Reader) (string, error) {
+// ReadHeader reads a connection's header, the export name, byte by byte
+// so no 9P bytes are consumed with it.
+func ReadHeader(r io.Reader) (string, error) {
 	var buf []byte
 	one := make([]byte, 1)
 	for len(buf) < maxHeader {
