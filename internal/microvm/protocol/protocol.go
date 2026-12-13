@@ -116,7 +116,18 @@ type Config struct {
 	User      User  `json:"user"`
 	// Docker starts a Docker daemon configured for the proxy.
 	Docker bool `json:"docker,omitempty"`
+	// CacheDisk mounts the second disk at CacheDiskPath, formatting it
+	// first if it is blank. It holds package caches (the host points the
+	// cache variables at CacheToolsPath) and Docker's data.
+	CacheDisk bool `json:"cache_disk,omitempty"`
 }
+
+// Where the cache disk is mounted in the guest, and the user's folder on
+// it that the tool cache variables name.
+const (
+	CacheDiskPath  = "/var/cache/omac"
+	CacheToolsPath = CacheDiskPath + "/tools"
+)
 
 // Mount is one export of the host's file server.
 type Mount struct {

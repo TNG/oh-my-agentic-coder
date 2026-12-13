@@ -116,7 +116,20 @@ type MicroVMConfig struct {
 	MemoryMiB int    `yaml:"memory_mib" json:"memory_mib"`
 	// Vfkit is the vfkit program (default: vfkit from PATH).
 	Vfkit string `yaml:"vfkit" json:"vfkit"`
+	// CacheDiskGiB is the size of a new cache disk (default 64); the disk
+	// is sparse and only uses what the guest writes.
+	CacheDiskGiB int `yaml:"cache_disk_gib" json:"cache_disk_gib"`
+	// CacheConflict says what a session does when another one holds its
+	// cache disk: "error" (default) or "temporary" (a fresh disk that is
+	// deleted afterwards).
+	CacheConflict string `yaml:"cache_conflict" json:"cache_conflict"`
 }
+
+// Values of MicroVMConfig.CacheConflict.
+const (
+	CacheConflictError     = "error"
+	CacheConflictTemporary = "temporary"
+)
 
 // MinMicroVMMemoryMiB is the least memory the guest boots and runs a
 // harness with.
@@ -128,6 +141,14 @@ func (m MicroVMConfig) validate() error {
 	}
 	if m.MemoryMiB != 0 && m.MemoryMiB < MinMicroVMMemoryMiB {
 		return fmt.Errorf("sandbox.microvm.memory_mib must be at least %d (or 0 for the default), got %d", MinMicroVMMemoryMiB, m.MemoryMiB)
+	}
+	if m.CacheDiskGiB < 0 || (m.CacheDiskGiB > 0 && m.CacheDiskGiB < 4) {
+		return fmt.Errorf("sandbox.microvm.cache_disk_gib must be at least 4 (or 0 for the default), got %d", m.CacheDiskGiB)
+	}
+	switch m.CacheConflict {
+	case "", CacheConflictError, CacheConflictTemporary:
+	default:
+		return fmt.Errorf("sandbox.microvm.cache_conflict must be %q or %q, got %q", CacheConflictError, CacheConflictTemporary, m.CacheConflict)
 	}
 	if m.Image != "" && !isHomeOrAbsolute(m.Image) {
 		return fmt.Errorf("sandbox.microvm.image must be an absolute path or start with ~/, got %q", m.Image)

@@ -4,6 +4,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestVfkitArgsHaveNoNetworkDeviceOrSharedFolder(t *testing.T) {
-	args, err := vfkitArgs(VMConfig{Kernel: "/k/Image", Initramfs: "/k/initramfs", CPUs: 4, MemoryMiB: 6144}, "/tmp/omac-vm-1")
+	args, err := vfkitArgs(VMConfig{Kernel: "/k/Image", Initramfs: "/k/initramfs", CacheDisk: "/c/cache.img", CPUs: 4, MemoryMiB: 6144}, "/tmp/omac-vm-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +27,7 @@ func TestVfkitArgsHaveNoNetworkDeviceOrSharedFolder(t *testing.T) {
 	for _, want := range []string{
 		"--cpus 4", "--memory 6144",
 		`linux,kernel=/k/Image,initrd=/k/initramfs,cmdline="console=hvc0 -- guest init"`,
-		"virtio-blk,path=/tmp/omac-vm-1/root.img",
+		"virtio-blk,path=/tmp/omac-vm-1/root.img --device virtio-blk,path=/c/cache.img",
 		"virtio-vsock,port=1024,socketURL=/tmp/omac-vm-1/files.sock",
 		"virtio-vsock,port=1025,socketURL=/tmp/omac-vm-1/session.sock",
 		"virtio-rng",
@@ -97,5 +98,33 @@ func TestDiagnosticsShowsLastLines(t *testing.T) {
 	got := diagnostics(console, filepath.Join(dir, "missing.log"))
 	if strings.Contains(got, "line \n") || !strings.Contains(got, lines[29]) || strings.Contains(got, "vfkit ---") {
 		t.Fatalf("diagnostics:\n%s", got)
+	}
+}
+
+func TestCacheDiskIsCreatedSparseAndLockedForOneSession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "scope", "cache.img")
+	d, err := OpenCacheDisk(path, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() != 64<<30 {
+		t.Fatalf("disk: %v, %v", fi, err)
+	}
+	_, err = OpenCacheDisk(path, 64)
+	var inUse *CacheDiskInUseError
+	if !errors.As(err, &inUse) || inUse.PID != os.Getpid() {
+		t.Fatalf("second open: %v", err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d2, err := OpenCacheDisk(path, 8)
+	if err != nil {
+		t.Fatalf("open after release: %v", err)
+	}
+	defer d2.Close()
+	if fi, _ := os.Stat(path); fi.Size() != 64<<30 {
+		t.Fatalf("reopening resized the disk to %d", fi.Size())
 	}
 }

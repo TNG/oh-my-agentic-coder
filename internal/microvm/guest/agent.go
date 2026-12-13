@@ -27,6 +27,9 @@ type Platform interface {
 	// SetupProxyClients makes tools without HTTP proxy support use the
 	// proxy: SSH gets `omac guest connect` as its ProxyCommand.
 	SetupProxyClients(proxyURL string) error
+	// MountCacheDisk mounts the cache disk at protocol.CacheDiskPath,
+	// formatting a blank one, and gives u its tools folder.
+	MountCacheDisk(u protocol.User) error
 	Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error)
 }
 
@@ -220,6 +223,11 @@ func (a *Agent) apply(cfg protocol.Config) error {
 	}
 	if err := a.Platform.PrepareUser(cfg.User); err != nil {
 		return fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
+	}
+	if cfg.CacheDisk {
+		if err := a.Platform.MountCacheDisk(cfg.User); err != nil {
+			return fmt.Errorf("cache disk: %w", err)
+		}
 	}
 	if cfg.ProxyURL != "" {
 		if err := a.Platform.SetupProxyClients(cfg.ProxyURL); err != nil {

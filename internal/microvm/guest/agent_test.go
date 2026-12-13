@@ -46,6 +46,9 @@ func (p *fakePlatform) PrepareUser(u protocol.User) error {
 func (p *fakePlatform) StartDocker(proxyURL string, u protocol.User) error {
 	return p.record("docker " + proxyURL)
 }
+func (p *fakePlatform) MountCacheDisk(u protocol.User) error {
+	return p.record("cache disk")
+}
 func (p *fakePlatform) SetupProxyClients(proxyURL string) error {
 	return p.record("proxy clients " + proxyURL)
 }

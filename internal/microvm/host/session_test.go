@@ -31,6 +31,7 @@ func (p *fakePlatform) SetHostname(string) error                { return nil }
 func (p *fakePlatform) PrepareUser(protocol.User) error         { return nil }
 func (p *fakePlatform) StartDocker(string, protocol.User) error { return nil }
 func (p *fakePlatform) SetupProxyClients(string) error          { return nil }
+func (p *fakePlatform) MountCacheDisk(protocol.User) error      { return nil }
 func (p *fakePlatform) Mount(m protocol.Mount, _ string) error {
 	if m.Export == p.failOn {
 		return errors.New("refused by test")

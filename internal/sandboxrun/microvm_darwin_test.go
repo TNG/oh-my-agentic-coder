@@ -3,6 +3,7 @@
 package sandboxrun
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -157,7 +158,7 @@ func TestGuestEnvReplacesHostOnlyVariables(t *testing.T) {
 	env := guestEnv([]string{
 		"PATH=/opt/homebrew/bin:/usr/bin", "TMPDIR=/var/folders/x/T/", "HOME=/Users/me",
 		"OPENCODE_PTY_SOCKET_DIR=/tmp/omac-pty-1", "HTTPS_PROXY=http://omac:t@127.0.0.1:5000",
-	})
+	}, "")
 	joined := strings.Join(env, "\n")
 	for _, want := range []string{"PATH=" + guestPath, "TMPDIR=/tmp", "HOME=/Users/me", "HTTPS_PROXY=http://omac:t@127.0.0.1:5000", "TERM=xterm-256color"} {
 		if !strings.Contains(joined, want) {
@@ -201,7 +202,9 @@ func TestMicroVMSettingsPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := microVMSettings{ImageDir: filepath.Join(home, ".local/share/omac/microvm"), CPUs: 4, MemoryMiB: 6144, Vfkit: "vfkit"}
+	cacheDisks := filepath.Join(home, ".local/share/omac/microvm-cache")
+	want := microVMSettings{ImageDir: filepath.Join(home, ".local/share/omac/microvm"), CPUs: 4, MemoryMiB: 6144, Vfkit: "vfkit",
+		CacheDiskGiB: 64, CacheConflict: "error", CacheDisksDir: cacheDisks}
 	if s != want {
 		t.Fatalf("defaults = %+v, want %+v", s, want)
 	}
@@ -214,7 +217,8 @@ func TestMicroVMSettingsPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = microVMSettings{ImageDir: filepath.Join(home, "vm"), CPUs: 8, MemoryMiB: 2048, Vfkit: "vfkit"}
+	want = microVMSettings{ImageDir: filepath.Join(home, "vm"), CPUs: 8, MemoryMiB: 2048, Vfkit: "vfkit",
+		CacheDiskGiB: 64, CacheConflict: "error", CacheDisksDir: cacheDisks}
 	if s != want {
 		t.Fatalf("config with env override = %+v, want %+v", s, want)
 	}
@@ -240,5 +244,53 @@ func TestFileServerConfinementLetsTheServerReadWriteOnlyFolders(t *testing.T) {
 	}
 	if len(g.WritePaths) != 1 || len(g.AllowPaths) != 0 {
 		t.Fatalf("the caller's grants changed: %+v", g)
+	}
+}
+
+func TestGuestEnvMovesTheToolCacheToTheCacheDisk(t *testing.T) {
+	cache := "/Users/me/.cache/omac/abc"
+	env := guestEnv([]string{
+		"OMAC_CACHE_DIR=" + cache, "GOCACHE=" + cache + "/go-build", "UV_TOOL_BIN_DIR=" + cache + "/uv/bin",
+		"OTHER=" + cache + "x/not-below",
+	}, cache)
+	joined := strings.Join(env, "\n")
+	for _, want := range []string{
+		"OMAC_CACHE_DIR=/var/cache/omac/tools", "GOCACHE=/var/cache/omac/tools/go-build",
+		"PATH=" + guestPath + ":/var/cache/omac/tools/uv/bin", "OTHER=" + cache + "x/not-below",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestToolCacheDirFromEnvironment(t *testing.T) {
+	if dir, persistent := toolCacheDir([]string{"OMAC_CACHE_DIR=/c", "OMAC_CACHE_MODE=persistent"}); dir != "/c" || !persistent {
+		t.Fatalf("got %q %v", dir, persistent)
+	}
+	if _, persistent := toolCacheDir([]string{"OMAC_CACHE_DIR=/c", "OMAC_CACHE_MODE=ephemeral"}); persistent {
+		t.Fatal("ephemeral cache treated as persistent")
+	}
+}
+
+func TestCacheDiskConflictFallsBackOnlyWhenConfigured(t *testing.T) {
+	s := microVMSettings{CacheDisksDir: t.TempDir(), CacheDiskGiB: 4, CacheConflict: "error"}
+	first, err := openMicroVMCacheDisk(s, "/c", true, io.Discard)
+	if err != nil || first == nil {
+		t.Fatalf("first: %v, %v", first, err)
+	}
+	defer first.Close()
+	if _, err := openMicroVMCacheDisk(s, "/c", true, io.Discard); err == nil {
+		t.Fatal("second session got the same disk")
+	}
+	s.CacheConflict = "temporary"
+	var notice strings.Builder
+	if d, err := openMicroVMCacheDisk(s, "/c", true, &notice); err != nil || d != nil || !strings.Contains(notice.String(), "temporary") {
+		t.Fatalf("temporary fallback: %v, %v, %q", d, err, notice.String())
+	}
+	if d, err := openMicroVMCacheDisk(s, "/other-scope", true, io.Discard); err != nil || d == nil || d.Path == first.Path {
+		t.Fatalf("another scope: %v, %v", d, err)
+	} else {
+		d.Close()
 	}
 }

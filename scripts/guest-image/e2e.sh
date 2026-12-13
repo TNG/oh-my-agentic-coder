@@ -14,6 +14,11 @@ command -v vfkit >/dev/null || die "vfkit not found; brew install vfkit"
 
 WORK="$(mktemp -d /tmp/omac-e2e-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
+# Keep the test's cache disks out of the real data folder.
+export OMAC_MICROVM_IMAGE="${OMAC_MICROVM_IMAGE:-${XDG_DATA_HOME:-$HOME/.local/share}/omac/microvm}"
+export XDG_DATA_HOME="$WORK/data"
+CACHE="$WORK/cache"
+mkdir -p "$CACHE"
 OMAC="$WORK/omac"
 GOFLAGS=-buildvcs=false go build -o "$OMAC" ./cmd/omac || die "build failed"
 scripts/guest-image/build.sh --initramfs-only >/dev/null || die "initramfs build failed"
@@ -30,8 +35,10 @@ check() {
   if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; failures=$((failures + 1)); fi
 }
 
+# Each run gets a persistent tool cache, as omac start passes one.
 vm() {
-  (cd "$PROJECT" && "$OMAC" sandbox run --runtime microvm --profile default -- "$@") </dev/null
+  (cd "$PROJECT" && OMAC_CACHE_DIR="$CACHE" OMAC_CACHE_MODE=persistent \
+    "$OMAC" sandbox run --runtime microvm --profile default --allow "$CACHE" -- "$@") </dev/null
 }
 
 check "the harness runs in Linux" '[[ "$(vm uname -s)" == Linux ]]'
@@ -47,6 +54,8 @@ check "there is no direct network route" \
 check "SSH tunnels through the proxy (approve github.com)" \
   '[[ "$(vm sh -c "echo | omac guest connect github.com 22 | head -c 7")" == SSH-2.0 ]]'
 check "sudo works inside the VM" 'vm sudo -n true'
+check "the tool cache survives the session on the cache disk, not on the Mac" \
+  'vm sh -c "echo kept >\$OMAC_CACHE_DIR/marker" && [[ "$(vm sh -c "cat \$OMAC_CACHE_DIR/marker")" == kept ]] && [[ ! -e "$CACHE/marker" ]]'
 check "a file edited on the host is seen in the VM" \
   'vm sh -c "cat $PROJECT/in.txt; sleep 5; cat $PROJECT/in.txt" >"$WORK/seen" &
    for _ in $(seq 120); do grep -q hello "$WORK/seen" 2>/dev/null && break; sleep 0.5; done

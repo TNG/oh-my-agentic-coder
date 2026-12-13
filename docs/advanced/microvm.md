@@ -51,9 +51,17 @@ sandbox:
     cpus: 4                             # processor cores of the VM
     memory_mib: 6144                    # memory of the VM in MiB, at least 1024
     vfkit: vfkit                        # the vfkit program: a name looked up on PATH, or a path
+    cache_disk_gib: 64                  # size of a new cache disk (see below), at least 4
+    cache_conflict: error               # when another session uses the cache disk: error or temporary
 ```
 
-All four are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
+All settings are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
+
+## Cache disk
+
+Each VM gets a second disk that outlives the session: one per tool cache scope (`cache.scope`, see [Cache](./cache.md)), stored in `~/.local/share/omac/microvm-cache`. It holds package caches (npm, Go, pip, cargo, uv: the variables that point at omac's tool cache point at this disk inside the VM) and Docker's images and containers. The disk is sparse: it uses only the space the VM has written, up to `cache_disk_gib`.
+
+Only one VM at a time can use a cache disk. A second session in the same scope stops with an error naming the other session's process, or, with `cache_conflict: temporary`, gets a fresh disk that is deleted at the end. With `--ephemeral-cache`, the cache disk is temporary too. To start over, delete the files in `~/.local/share/omac/microvm-cache` while no session runs.
 
 ## SSH and other TCP connections
 
@@ -81,4 +89,4 @@ Besides the usual events, the [audit trail](../configuration.md#audit-trail) rec
 - In a write-only folder (`filesystem.write`) the agent can create and write files but not read or list them. The default runtime enforces this twice, with Seatbelt and with the file server's own check. In the VM it is enforced only by the file server's own check, because the file server must read the folder to find paths in it.
 - The agent runs on Linux. Tools from your Mac (Homebrew, the macOS keychain) are not available inside the VM, only what the image contains or the agent installs.
 - Docker in the VM has no network address translation, so containers reach the internet only through the proxy, which Docker is configured to use.
-- Each session starts from a fresh copy of the image disk; nothing the agent installs survives the session.
+- Each session starts from a fresh copy of the image disk: system packages the agent installs with `sudo apt` do not survive the session. Package caches and Docker data on the cache disk do.

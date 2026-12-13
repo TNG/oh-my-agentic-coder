@@ -30,6 +30,10 @@ type VMConfig struct {
 	// The guest bundle: a kernel, an initramfs holding omac's Linux build
 	// as /init, and the root disk image, cloned for this session.
 	Kernel, Initramfs, RootImage string
+	// CacheDisk is the persistent cache disk image, attached as the second
+	// disk; empty uses a temporary one of CacheDiskGiB (default 64).
+	CacheDisk    string
+	CacheDiskGiB int
 	// VfkitPath is the vfkit binary; empty looks it up on PATH.
 	VfkitPath string
 	CPUs      uint
@@ -73,6 +77,16 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 	root := filepath.Join(dir, "root.img")
 	if err := cloneFile(cfg.RootImage, root); err != nil {
 		return 1, fmt.Errorf("root disk: %w", err)
+	}
+	if cfg.CacheDisk == "" {
+		size := cfg.CacheDiskGiB
+		if size == 0 {
+			size = 64
+		}
+		cfg.CacheDisk = filepath.Join(dir, "cache.img")
+		if err := createSparse(cfg.CacheDisk, size); err != nil {
+			return 1, fmt.Errorf("cache disk: %w", err)
+		}
 	}
 
 	filesLn, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "files.sock"), Net: "unix"})
@@ -156,7 +170,7 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 // vfkitArgs builds vfkit's command line. The kernel passes everything
 // after "--" to /init, which is omac.
 func vfkitArgs(cfg VMConfig, dir string) ([]string, error) {
-	for _, p := range []string{cfg.Kernel, cfg.Initramfs, dir} {
+	for _, p := range []string{cfg.Kernel, cfg.Initramfs, cfg.CacheDisk, dir} {
 		if strings.ContainsAny(p, `,"`) {
 			return nil, fmt.Errorf("path %q contains a comma or quote, which vfkit's options cannot hold", p)
 		}
@@ -177,6 +191,7 @@ func vfkitArgs(cfg VMConfig, dir string) ([]string, error) {
 		"--device", "virtio-serial,logFilePath=" + filepath.Join(dir, "console.log"),
 		"--device", "virtio-rng",
 		"--device", "virtio-blk,path=" + filepath.Join(dir, "root.img"),
+		"--device", "virtio-blk,path=" + cfg.CacheDisk,
 		"--device", fmt.Sprintf("virtio-vsock,port=%d,socketURL=%s", protocol.FilesPort, filepath.Join(dir, "files.sock")),
 		"--device", fmt.Sprintf("virtio-vsock,port=%d,socketURL=%s", protocol.SessionPort, filepath.Join(dir, "session.sock")),
 	}, nil

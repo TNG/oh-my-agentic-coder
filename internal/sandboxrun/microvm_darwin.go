@@ -4,7 +4,10 @@ package sandboxrun
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -25,6 +28,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/microvm/protocol"
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
 // Guest bundle files, in the image folder (see resolveMicroVMSettings).
@@ -37,10 +41,14 @@ const (
 
 // microVMSettings are the runtime's resolved settings.
 type microVMSettings struct {
-	ImageDir  string
-	CPUs      uint
-	MemoryMiB uint64
-	Vfkit     string
+	ImageDir      string
+	CPUs          uint
+	MemoryMiB     uint64
+	Vfkit         string
+	CacheDiskGiB  int
+	CacheConflict string
+	// CacheDisksDir holds the persistent cache disks, one per cache scope.
+	CacheDisksDir string
 }
 
 // resolveMicroVMSettings applies, per setting, the OMAC_MICROVM_*
@@ -62,13 +70,23 @@ func resolveMicroVMSettings(workdir string) (microVMSettings, error) {
 		}
 		return p
 	}
-	s := microVMSettings{ImageDir: expand(c.Image), CPUs: 4, MemoryMiB: 6144, Vfkit: expand(c.Vfkit)}
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	s := microVMSettings{
+		ImageDir: expand(c.Image), CPUs: 4, MemoryMiB: 6144, Vfkit: expand(c.Vfkit),
+		CacheDiskGiB: 64, CacheConflict: config.CacheConflictError,
+		CacheDisksDir: filepath.Join(data, "omac", "microvm-cache"),
+	}
 	if s.ImageDir == "" {
-		data := os.Getenv("XDG_DATA_HOME")
-		if data == "" {
-			data = filepath.Join(home, ".local", "share")
-		}
 		s.ImageDir = filepath.Join(data, "omac", "microvm")
+	}
+	if c.CacheDiskGiB > 0 {
+		s.CacheDiskGiB = c.CacheDiskGiB
+	}
+	if c.CacheConflict != "" {
+		s.CacheConflict = c.CacheConflict
 	}
 	if c.CPUs > 0 {
 		s.CPUs = uint(c.CPUs)
@@ -251,20 +269,32 @@ func facadeTargets(env []string) (tcpAddr string, port int, socket string) {
 
 // guestEnv adapts the harness environment for Linux: the guest's own PATH
 // and temp folder, no host-only socket folders.
-func guestEnv(env []string) []string {
+//
+// Variables naming the host's tool cache folder (cacheDir) name the same
+// place on the guest's cache disk instead, so Linux builds never land in
+// the Mac's cache.
+func guestEnv(env []string, cacheDir string) []string {
 	out := make([]string, 0, len(env)+2)
 	hasTerm := false
+	path := guestPath
 	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
+		name, value, _ := strings.Cut(kv, "=")
 		switch name {
 		case "PATH", "TMPDIR", "OPENCODE_PTY_SOCKET_DIR":
 			continue
 		case "TERM":
 			hasTerm = true
 		}
+		if cacheDir != "" && (value == cacheDir || strings.HasPrefix(value, cacheDir+"/")) {
+			value = protocol.CacheToolsPath + strings.TrimPrefix(value, cacheDir)
+			kv = name + "=" + value
+			if name == "UV_TOOL_BIN_DIR" {
+				path += ":" + value
+			}
+		}
 		out = append(out, kv)
 	}
-	out = append(out, "PATH="+guestPath, "TMPDIR=/tmp")
+	out = append(out, "PATH="+path, "TMPDIR=/tmp")
 	if !hasTerm {
 		out = append(out, "TERM=xterm-256color")
 	}
@@ -293,6 +323,10 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 	var plumbing []string
 	if facadeSocket != "" {
 		plumbing = []string{facadeSocket, filepath.Dir(facadeSocket)}
+	}
+	cacheDir, persistentCache := toolCacheDir(env)
+	if cacheDir != "" {
+		plumbing = append(plumbing, cacheDir)
 	}
 	exports, skipped, err := microVMExports(p, g.Workdir, plumbing)
 	if err != nil {
@@ -355,6 +389,14 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		FacadePort:   facadePort,
 		FacadeSocket: facadeSocket,
 	}
+	guestCfg.CacheDisk = true
+	cacheDisk, err := openMicroVMCacheDisk(settings, cacheDir, persistentCache, stderr)
+	if err != nil {
+		return 1, err
+	}
+	if cacheDisk != nil {
+		defer cacheDisk.Close()
+	}
 	targets := host.Targets{Facade: facadeAddr, FacadeUnix: facadeSocket, OpenPorts: openPorts}
 	if proxy != nil {
 		guestCfg.ProxyPort = proxy.Port()
@@ -370,13 +412,15 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		Initramfs:      bundle[guestInitramfs],
 		RootImage:      bundle[guestRootDisk],
 		VfkitPath:      settings.Vfkit,
+		CacheDisk:      cacheDiskPath(cacheDisk),
+		CacheDiskGiB:   settings.CacheDiskGiB,
 		CPUs:           settings.CPUs,
 		MemoryMiB:      settings.MemoryMiB,
 		FileServerArgv: fsArgv,
 		FileServerDir:  fsDir,
 		Session: host.SessionConfig{
 			Guest:    guestCfg,
-			Start:    protocol.Start{Argv: argv, Env: guestEnv(env), Dir: g.Workdir},
+			Start:    protocol.Start{Argv: argv, Env: guestEnv(env, cacheDir), Dir: g.Workdir},
 			Targets:  targets,
 			Forwards: g.ListenPorts,
 			Logf:     logf,
@@ -416,4 +460,45 @@ func describeExports(exports []fsserver.Export) []string {
 		out = append(out, e.HostPath+" ("+access+")")
 	}
 	return out
+}
+
+// toolCacheDir is the host's tool cache folder from the harness
+// environment, and whether it persists across sessions.
+func toolCacheDir(env []string) (dir string, persistent bool) {
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		switch name {
+		case "OMAC_CACHE_DIR":
+			dir = value
+		case "OMAC_CACHE_MODE":
+			persistent = value == string(toolcache.ModePersistent)
+		}
+	}
+	return dir, persistent && dir != ""
+}
+
+// openMicroVMCacheDisk locks the persistent cache disk of the tool cache
+// scope. It returns nil, for a temporary disk, when the cache is not
+// persistent or, with cache_conflict: temporary, when another session
+// holds the disk.
+func openMicroVMCacheDisk(s microVMSettings, cacheDir string, persistent bool, stderr io.Writer) (*host.CacheDisk, error) {
+	if !persistent {
+		return nil, nil
+	}
+	sum := sha256.Sum256([]byte(cacheDir))
+	path := filepath.Join(s.CacheDisksDir, hex.EncodeToString(sum[:8])+".img")
+	d, err := host.OpenCacheDisk(path, s.CacheDiskGiB)
+	var inUse *host.CacheDiskInUseError
+	if errors.As(err, &inUse) && s.CacheConflict == config.CacheConflictTemporary {
+		fmt.Fprintf(stderr, "omac sandbox: microvm: %v; using a temporary cache disk for this session\n", err)
+		return nil, nil
+	}
+	return d, err
+}
+
+func cacheDiskPath(d *host.CacheDisk) string {
+	if d == nil {
+		return ""
+	}
+	return d.Path
 }

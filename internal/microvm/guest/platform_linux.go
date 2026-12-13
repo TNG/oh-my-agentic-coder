@@ -27,6 +27,8 @@ import (
 // is chrooted there.
 type linuxPlatform struct {
 	root string
+	// cacheMounted is set once the cache disk is mounted.
+	cacheMounted bool
 }
 
 func (p *linuxPlatform) SetClock(s int64) error {
@@ -210,6 +212,9 @@ func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
 		return nil
 	}
 	daemon := map[string]any{"iptables": false, "ip6tables": false}
+	if p.cacheMounted {
+		daemon["data-root"] = protocol.CacheDiskPath + "/docker"
+	}
 	client := map[string]any{}
 	if proxyURL != "" {
 		daemon["proxies"] = map[string]string{
@@ -500,4 +505,53 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	return out.Close()
+}
+
+const (
+	cacheDevice = "/dev/vdb"
+	// ext4's superblock starts at byte 1024; its magic is at offset 56.
+	ext4MagicOffset = 1024 + 56
+	ext4Magic       = 0xEF53
+)
+
+func (p *linuxPlatform) MountCacheDisk(u protocol.User) error {
+	formatted, err := hasExt4(cacheDevice)
+	if err != nil {
+		return err
+	}
+	if !formatted {
+		cmd := exec.Command("/sbin/mkfs.ext4", "-q", "-L", "omac-cache", cacheDevice)
+		cmd.Dir = "/"
+		cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: p.root}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("format: %v: %s", err, out)
+		}
+	}
+	target := filepath.Join(p.root, protocol.CacheDiskPath)
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return err
+	}
+	if err := unix.Mount(cacheDevice, target, "ext4", unix.MS_NOATIME, ""); err != nil {
+		return fmt.Errorf("mount: %w", err)
+	}
+	p.cacheMounted = true
+	tools := filepath.Join(p.root, protocol.CacheToolsPath)
+	if err := os.MkdirAll(tools, 0o755); err != nil {
+		return err
+	}
+	return os.Chown(tools, u.UID, u.GID)
+}
+
+func hasExt4(device string) (bool, error) {
+	f, err := os.Open(device)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	b := make([]byte, 2)
+	if _, err := f.ReadAt(b, ext4MagicOffset); err != nil {
+		return false, err
+	}
+	return uint16(b[0])|uint16(b[1])<<8 == ext4Magic, nil
 }

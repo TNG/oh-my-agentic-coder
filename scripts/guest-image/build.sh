@@ -112,7 +112,7 @@ ARG OPENCODE_PACKAGE
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
-      ca-certificates curl git sudo bash less procps iproute2 \
+      ca-certificates curl git sudo bash less procps iproute2 e2fsprogs \
       openssh-client netcat-openbsd nodejs npm \
       docker.io docker-cli iptables \
  && rm -rf /var/lib/apt/lists/* \

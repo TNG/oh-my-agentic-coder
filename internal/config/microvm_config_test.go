@@ -16,12 +16,14 @@ sandbox:
     cpus: 6
     memory_mib: 8192
     vfkit: /opt/homebrew/bin/vfkit
+    cache_disk_gib: 32
+    cache_conflict: temporary
 `)
 	lc, _, err := LoadLauncher(t.TempDir())
 	if err != nil {
 		t.Fatalf("LoadLauncher: %v", err)
 	}
-	want := MicroVMConfig{Image: "~/vm", CPUs: 6, MemoryMiB: 8192, Vfkit: "/opt/homebrew/bin/vfkit"}
+	want := MicroVMConfig{Image: "~/vm", CPUs: 6, MemoryMiB: 8192, Vfkit: "/opt/homebrew/bin/vfkit", CacheDiskGiB: 32, CacheConflict: "temporary"}
 	if lc.Sandbox.MicroVM != want {
 		t.Fatalf("MicroVM = %+v, want %+v", lc.Sandbox.MicroVM, want)
 	}
@@ -52,6 +54,8 @@ func TestMicroVMConfigRejectsInvalidValues(t *testing.T) {
 		{"memory_mib: 256", "memory_mib"},
 		{"image: vm/images", "image"},
 		{"vfkit: bin/vfkit", "vfkit"},
+		{"cache_disk_gib: 1", "cache_disk_gib"},
+		{"cache_conflict: share", "cache_conflict"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			home := t.TempDir()
