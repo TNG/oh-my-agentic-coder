@@ -55,6 +55,14 @@ sandbox:
 
 All four are optional; the values above are the defaults. For a single run, the environment variables `OMAC_MICROVM_IMAGE`, `OMAC_MICROVM_CPUS`, `OMAC_MICROVM_MEMORY_MIB` and `OMAC_VFKIT` override them, for example `OMAC_MICROVM_CPUS=8 omac start opencode`.
 
+## SSH and other TCP connections
+
+Programs that do not support an HTTP proxy cannot reach the network from the VM on their own. SSH, and with it `git` over SSH, is set up to use omac's proxy: the VM's SSH configuration runs `omac guest connect %h %p` as its `ProxyCommand`. The proxy's host rules and approval dialogs apply, so the first connection to a new host asks you.
+
+Example: `git clone git@github.com:org/repo.git` in the VM asks you to approve `github.com`, then works with the SSH keys the agent can see.
+
+Other programs that accept a proxy command can use `omac guest connect <host> <port>` the same way. This also differs from the default runtime for `network.allow_tcp_connect`: there, the listed ports are open to every host without asking, while in the VM each host needs approval.
+
 ## Audit trail
 
 Besides the usual events, the [audit trail](../configuration.md#audit-trail) records:
@@ -68,7 +76,7 @@ Besides the usual events, the [audit trail](../configuration.md#audit-trail) rec
 
 ## Limitations
 
-- The runtime refuses to start with these profile settings, and names each one: `--learn`, `network.enforcement: env-only` and `network.allow_tcp_connect`.
+- The runtime refuses to start with `--learn` or `network.enforcement: env-only`, and says why.
 - A single file granted on its own is shared as that file. If a program on your Mac replaces the file during the session (many editors save this way), the VM keeps seeing the old one until the next session.
 - In a write-only folder (`filesystem.write`) the agent can create and write files but not read or list them. The default runtime enforces this twice, with Seatbelt and with the file server's own check. In the VM it is enforced only by the file server's own check, because the file server must read the folder to find paths in it.
 - The agent runs on Linux. Tools from your Mac (Homebrew, the macOS keychain) are not available inside the VM, only what the image contains or the agent installs.

@@ -24,6 +24,9 @@ type Platform interface {
 	Mount(m protocol.Mount, cache string) error
 	PrepareUser(u protocol.User) error
 	StartDocker(proxyURL string, u protocol.User) error
+	// SetupProxyClients makes tools without HTTP proxy support use the
+	// proxy: SSH gets `omac guest connect` as its ProxyCommand.
+	SetupProxyClients(proxyURL string) error
 	Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error)
 }
 
@@ -217,6 +220,11 @@ func (a *Agent) apply(cfg protocol.Config) error {
 	}
 	if err := a.Platform.PrepareUser(cfg.User); err != nil {
 		return fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
+	}
+	if cfg.ProxyURL != "" {
+		if err := a.Platform.SetupProxyClients(cfg.ProxyURL); err != nil {
+			return fmt.Errorf("set up proxy clients: %w", err)
+		}
 	}
 	if cfg.ProxyPort > 0 {
 		// Every guest address, so containers reach it at the bridge address.

@@ -103,16 +103,13 @@ func resolveMicroVMSettings(workdir string) (microVMSettings, error) {
 }
 
 // checkMicroVMProfile rejects settings the microVM runtime cannot honor.
-func checkMicroVMProfile(p *sandboxprofile.Profile, g *Grants, learn bool) error {
+func checkMicroVMProfile(p *sandboxprofile.Profile, learn bool) error {
 	var problems []string
 	if learn {
 		problems = append(problems, "--learn records host file access and has no meaning in a VM")
 	}
 	if p.Network.EffectiveEnforcement() == sandboxprofile.EnforceEnvOnly {
 		problems = append(problems, `network.enforcement "env-only" is a Linux fallback; the VM has no network device at all`)
-	}
-	if len(g.AllowTCPConnect) > 0 {
-		problems = append(problems, "network.allow_tcp_connect is not supported yet (planned: tunnels through the proxy)")
 	}
 	if len(problems) == 0 {
 		return nil

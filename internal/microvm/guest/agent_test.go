@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -44,6 +45,9 @@ func (p *fakePlatform) PrepareUser(u protocol.User) error {
 }
 func (p *fakePlatform) StartDocker(proxyURL string, u protocol.User) error {
 	return p.record("docker " + proxyURL)
+}
+func (p *fakePlatform) SetupProxyClients(proxyURL string) error {
+	return p.record("proxy clients " + proxyURL)
 }
 
 func (p *fakePlatform) Start(s protocol.Start, u protocol.User, tty io.ReadWriter) (Process, error) {
@@ -164,6 +168,19 @@ func TestSessionRunsHarnessAndReportsExit(t *testing.T) {
 	want := []string{"clock 1700000000", "hostname omac", "mount ws /Users/me/app ro=false cache=mmap", "user me 501", "start harness"}
 	if fmt.Sprint(plat.calls) != fmt.Sprint(want) {
 		t.Fatalf("calls = %v, want %v", plat.calls, want)
+	}
+}
+
+func TestProxyClientsAreSetUpWhenThereIsAProxy(t *testing.T) {
+	plat := &fakePlatform{}
+	r := startAgent(t, plat)
+	cfg := baseConfig()
+	cfg.ProxyURL = "http://omac:t@127.0.0.1:3128"
+	configure(t, r, cfg)
+	plat.mu.Lock()
+	defer plat.mu.Unlock()
+	if !slices.Contains(plat.calls, "proxy clients http://omac:t@127.0.0.1:3128") {
+		t.Fatalf("calls = %v", plat.calls)
 	}
 }
 

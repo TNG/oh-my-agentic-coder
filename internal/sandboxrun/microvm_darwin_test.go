@@ -175,16 +175,16 @@ func TestCheckMicroVMProfileNamesUnsupportedSettings(t *testing.T) {
 	p := &sandboxprofile.Profile{
 		Network: sandboxprofile.Network{Enforcement: sandboxprofile.EnforceEnvOnly},
 	}
-	err := checkMicroVMProfile(p, &Grants{AllowTCPConnect: []int{22}}, true)
+	err := checkMicroVMProfile(p, true)
 	if err == nil {
 		t.Fatal("unsupported settings accepted")
 	}
-	for _, want := range []string{"--learn", "env-only", "allow_tcp_connect"} {
+	for _, want := range []string{"--learn", "env-only"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error lacks %q: %v", want, err)
 		}
 	}
-	if err := checkMicroVMProfile(&sandboxprofile.Profile{}, &Grants{}, false); err != nil {
+	if err := checkMicroVMProfile(&sandboxprofile.Profile{}, false); err != nil {
 		t.Fatalf("plain profile refused: %v", err)
 	}
 }

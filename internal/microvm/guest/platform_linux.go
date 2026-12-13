@@ -457,3 +457,47 @@ func (p *linuxProcess) Wait() (int, error) {
 	}
 	return exit.ExitCode(), nil
 }
+
+// guestOmac is where the guest's root disk gets a copy of omac, for
+// commands the harness runs (the initramfs is not visible to it).
+const guestOmac = "/usr/local/bin/omac"
+
+// sshProxyConfig sends every SSH connection through omac's proxy.
+// Debian's ssh_config includes ssh_config.d first, so this applies
+// unless the user's own config names another ProxyCommand.
+const sshProxyConfig = `# Written by omac: the VM has no network device, so SSH reaches hosts
+# through omac's proxy, which applies the sandbox profile's host rules.
+Host *
+    ProxyCommand ` + guestOmac + ` guest connect %h %p
+`
+
+func (p *linuxPlatform) SetupProxyClients(string) error {
+	if err := copyFile("/proc/self/exe", filepath.Join(p.root, guestOmac), 0o755); err != nil {
+		return err
+	}
+	dir := filepath.Join(p.root, "etc/ssh/ssh_config.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "00-omac-proxy.conf"), []byte(sshProxyConfig), 0o644)
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}

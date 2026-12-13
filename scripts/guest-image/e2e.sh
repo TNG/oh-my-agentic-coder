@@ -44,6 +44,8 @@ check "HTTPS works through omac's proxy (approve example.com)" \
   'vm curl -fsS -o /dev/null --max-time 60 https://example.com'
 check "there is no direct network route" \
   '! vm env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy curl -fsS -o /dev/null --max-time 5 https://example.com'
+check "SSH tunnels through the proxy (approve github.com)" \
+  '[[ "$(vm sh -c "echo | omac guest connect github.com 22 | head -c 7")" == SSH-2.0 ]]'
 check "sudo works inside the VM" 'vm sudo -n true'
 check "a file edited on the host is seen in the VM" \
   'vm sh -c "cat $PROJECT/in.txt; sleep 5; cat $PROJECT/in.txt" >"$WORK/seen" &

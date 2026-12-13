@@ -135,7 +135,7 @@ func Run(opts Options) int {
 	}
 	microVM := opts.Flags.Runtime == sandboxprofile.RuntimeMicroVM
 	if microVM {
-		if err := checkMicroVMProfile(merged, grants, opts.Flags.Learn); err != nil {
+		if err := checkMicroVMProfile(merged, opts.Flags.Learn); err != nil {
 			return fail("%v", err)
 		}
 	}
