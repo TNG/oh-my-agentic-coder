@@ -390,6 +390,7 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		FacadeSocket: facadeSocket,
 	}
 	guestCfg.CacheDisk = true
+	host.CleanupStaleSessions()
 	cacheDisk, err := openMicroVMCacheDisk(settings, cacheDir, persistentCache, stderr)
 	if err != nil {
 		return 1, err
@@ -420,6 +421,7 @@ func runMicroVM(opts Options, p *sandboxprofile.Profile, g *Grants, env []string
 		RootImage:      bundle[guestRootDisk],
 		VfkitPath:      settings.Vfkit,
 		VfkitCommand:   vfkitCommand,
+		InheritFiles:   cacheDiskLock(cacheDisk),
 		CacheDisk:      cacheDiskPath(cacheDisk),
 		CacheDiskGiB:   settings.CacheDiskGiB,
 		CPUs:           settings.CPUs,
@@ -518,4 +520,11 @@ func hostPortsForGuest(open, listen []int, facadePort int) []int {
 	return slices.DeleteFunc(slices.Clone(open), func(port int) bool {
 		return port == facadePort || slices.Contains(listen, port)
 	})
+}
+
+func cacheDiskLock(d *host.CacheDisk) []*os.File {
+	if d == nil {
+		return nil
+	}
+	return []*os.File{d.LockFile()}
 }

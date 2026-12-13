@@ -5,6 +5,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,5 +127,46 @@ func TestCacheDiskIsCreatedSparseAndLockedForOneSession(t *testing.T) {
 	defer d2.Close()
 	if fi, _ := os.Stat(path); fi.Size() != 64<<30 {
 		t.Fatalf("reopening resized the disk to %d", fi.Size())
+	}
+}
+
+func TestStaleSessionIsCleanedUpOnlyWhenItsOmacIsGone(t *testing.T) {
+	base := t.TempDir()
+	mk := func(name string, omacPID, vfkitPID int) string {
+		dir := filepath.Join(base, name)
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, ownerFile), []byte(fmt.Sprintf("%d %d\n", omacPID, vfkitPID)), 0o600)
+		return dir
+	}
+	live := mk("live", 100, 101)
+	dead := mk("dead", 200, 201)
+	reused := mk("reused", 300, 301)
+	alive := func(pid int) bool { return pid == 100 || pid == 101 || pid == 201 || pid == 301 }
+	name := func(pid int) string {
+		if pid == 301 {
+			return "Safari" // the PID now belongs to another program
+		}
+		return "vfkit"
+	}
+	var killed []int
+	for _, dir := range []string{live, dead, reused} {
+		cleanupStaleSession(dir, alive, name, func(pid int) { killed = append(killed, pid) })
+	}
+	if !slices.Equal(killed, []int{201}) {
+		t.Fatalf("killed %v, want only the orphaned vfkit 201", killed)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Fatal("removed a running session's folder")
+	}
+	for _, dir := range []string{dead, reused} {
+		if _, err := os.Stat(dir); err == nil {
+			t.Fatalf("left %s behind", dir)
+		}
+	}
+}
+
+func TestProcessNameOfThisTest(t *testing.T) {
+	if got := processName(os.Getpid()); got == "" {
+		t.Fatal("no name for this process")
 	}
 }

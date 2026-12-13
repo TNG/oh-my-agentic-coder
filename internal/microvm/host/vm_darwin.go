@@ -35,6 +35,9 @@ type VMConfig struct {
 	// disk; empty uses a temporary one of CacheDiskGiB (default 64).
 	CacheDisk    string
 	CacheDiskGiB int
+	// InheritFiles are passed to vfkit, which keeps them open for as long
+	// as the VM runs: the cache disk's lock outlives a killed omac.
+	InheritFiles []*os.File
 	// VfkitPath is the vfkit binary; empty looks it up on PATH.
 	VfkitPath string
 	// VfkitCommand, when set, replaces VfkitPath as the command that starts
@@ -130,8 +133,12 @@ func Run(ctx context.Context, cfg VMConfig) (int, error) {
 	}
 	vm := exec.Command(command[0], command[1:]...)
 	vm.Stdout, vm.Stderr = vmLog, vmLog
+	vm.ExtraFiles = cfg.InheritFiles
 	if err := vm.Start(); err != nil {
 		return 1, fmt.Errorf("start vfkit: %w", err)
+	}
+	if err := writeOwner(dir, vm.Process.Pid); err != nil {
+		fmt.Fprintln(cfg.Stderr, "omac microvm: record the session owner:", err)
 	}
 	vmExited := make(chan struct{})
 	go func() { vm.Wait(); close(vmExited) }()

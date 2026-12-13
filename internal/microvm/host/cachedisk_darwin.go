@@ -62,6 +62,9 @@ func OpenCacheDisk(path string, sizeGiB int) (*CacheDisk, error) {
 	return &CacheDisk{Path: path, lock: lock}, nil
 }
 
+// LockFile is the open lock; whoever holds it open holds the disk.
+func (d *CacheDisk) LockFile() *os.File { return d.lock }
+
 // Close releases the lock.
 func (d *CacheDisk) Close() error {
 	d.lock.Truncate(0)
