@@ -241,15 +241,15 @@ func (a *Agent) apply(cfg protocol.Config, progress func(string)) (warnings []st
 			return nil, fmt.Errorf("set hostname: %w", err)
 		}
 	}
+	a.logf("preparing user %s", cfg.User.Name)
+	if err := a.Platform.PrepareUser(cfg.User); err != nil {
+		return nil, fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
+	}
 	for _, m := range cfg.Mounts {
 		a.logf("mounting %s", m.Path)
 		if err := a.mount(m, cfg.Cache); err != nil {
 			return nil, fmt.Errorf("mount %s at %s: %w", m.Export, m.Path, err)
 		}
-	}
-	a.logf("preparing user %s", cfg.User.Name)
-	if err := a.Platform.PrepareUser(cfg.User); err != nil {
-		return nil, fmt.Errorf("prepare user %s: %w", cfg.User.Name, err)
 	}
 	if cfg.CacheDisk {
 		a.logf("mounting the cache disk")

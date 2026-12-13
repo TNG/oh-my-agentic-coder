@@ -27,6 +27,9 @@ import (
 // is chrooted there.
 type linuxPlatform struct {
 	root string
+	// user owns the folders the guest creates for mount points (set by
+	// PrepareUser, which runs before the mounts).
+	user protocol.User
 	// cacheMounted is set once the cache disk is mounted.
 	cacheMounted bool
 }
@@ -47,8 +50,10 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 	mountAt := target
 	if m.File {
 		mountAt = filepath.Join(p.root, "run/omac/files", m.Export)
-	}
-	if err := os.MkdirAll(mountAt, 0o755); err != nil {
+		if err := os.MkdirAll(mountAt, 0o755); err != nil {
+			return err
+		}
+	} else if err := p.mkdirs(mountAt); err != nil {
 		return err
 	}
 	if m.Cache != "" {
@@ -65,12 +70,12 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 		return err
 	}
 	if m.File {
-		if err := bindFile(filepath.Join(mountAt, filepath.Base(m.Path)), target); err != nil {
+		if err := p.bindFile(filepath.Join(mountAt, filepath.Base(m.Path)), target); err != nil {
 			return err
 		}
 	}
 	for _, alias := range m.Aliases {
-		if err := bindAlias(target, filepath.Join(p.root, alias), m.File); err != nil {
+		if err := p.bindAlias(target, filepath.Join(p.root, alias), m.File); err != nil {
 			return fmt.Errorf("show it at %s too: %w", alias, err)
 		}
 	}
@@ -78,14 +83,14 @@ func (p *linuxPlatform) Mount(m protocol.Mount, cache string) error {
 }
 
 // bindAlias shows target at alias as well, unless alias exists already.
-func bindAlias(target, alias string, file bool) error {
+func (p *linuxPlatform) bindAlias(target, alias string, file bool) error {
 	if _, err := os.Lstat(alias); err == nil {
 		return nil
 	}
 	if file {
-		return bindFile(target, alias)
+		return p.bindFile(target, alias)
 	}
-	if err := os.MkdirAll(alias, 0o755); err != nil {
+	if err := p.mkdirs(alias); err != nil {
 		return err
 	}
 	return unix.Mount(target, alias, "", unix.MS_BIND, "")
@@ -121,9 +126,9 @@ func mount9POnce(export, at string, flags uintptr, cache string) error {
 
 // bindFile mounts the file src over target, creating an empty target
 // (and its folders) in the guest when the path does not exist there yet.
-func bindFile(src, target string) error {
+func (p *linuxPlatform) bindFile(src, target string) error {
 	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := p.mkdirs(filepath.Dir(target)); err != nil {
 			return err
 		}
 		f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -151,6 +156,7 @@ func vsockDial(port uint32) (int, error) {
 // passwordless sudo and membership in the docker group, and creates its
 // home folder.
 func (p *linuxPlatform) PrepareUser(u protocol.User) error {
+	p.user = u
 	if u.UID == 0 {
 		return nil
 	}
@@ -726,7 +732,7 @@ func (p *linuxPlatform) KeepGuestOnly(h protocol.Harness, u protocol.User) error
 		if err := os.Chown(backing, u.UID, u.GID); err != nil {
 			return err
 		}
-		if err := bindFile(backing, filepath.Join(p.root, path)); err != nil {
+		if err := p.bindFile(backing, filepath.Join(p.root, path)); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
@@ -744,4 +750,32 @@ func lastLinesOf(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// mkdirs creates path's missing folders for a mount point. They mirror
+// folders the user owns on the Mac (a home subfolder, a temp folder), so
+// the user owns them in the guest too and the harness can create files
+// next to its mounts; a folder directly below / (such as /Users) stays
+// root's.
+func (p *linuxPlatform) mkdirs(path string) error {
+	rel, err := filepath.Rel(p.root, path)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("%s is outside the guest root", path)
+	}
+	cur := p.root
+	for i, part := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		if _, err := os.Lstat(cur); err == nil {
+			continue
+		}
+		if err := os.Mkdir(cur, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if i > 0 {
+			if err := os.Lchown(cur, p.user.UID, p.user.GID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

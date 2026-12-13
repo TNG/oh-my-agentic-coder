@@ -194,7 +194,8 @@ func TestSessionRunsHarnessAndReportsExit(t *testing.T) {
 	if r.err != nil || r.code != 3 {
 		t.Fatalf("Run = %d, %v", r.code, r.err)
 	}
-	want := []string{"clock 1700000000", "hostname omac", "mount ws /Users/me/app ro=false cache=mmap", "user me 501", "start harness"}
+	// The user comes before the mounts: it owns the folders made for them.
+	want := []string{"clock 1700000000", "hostname omac", "user me 501", "mount ws /Users/me/app ro=false cache=mmap", "start harness"}
 	if fmt.Sprint(plat.calls) != fmt.Sprint(want) {
 		t.Fatalf("calls = %v, want %v", plat.calls, want)
 	}
