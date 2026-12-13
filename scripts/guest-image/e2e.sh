@@ -51,8 +51,11 @@ check "HTTPS works through omac's proxy (approve example.com)" \
   'vm curl -fsS -o /dev/null --max-time 60 https://example.com'
 check "there is no direct network route" \
   '! vm env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy curl -fsS -o /dev/null --max-time 5 https://example.com'
-check "SSH tunnels through the proxy (approve github.com)" \
-  '[[ "$(vm sh -c "echo | omac guest connect github.com 22 | head -c 7")" == SSH-2.0 ]]'
+# GitHub answers an unknown key with "Permission denied (publickey)": that
+# proves ssh reached it through the proxy. Other output is shown.
+check "SSH reaches GitHub through the proxy (approve github.com)" \
+  'out="$(vm ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -T git@github.com 2>&1)";
+   [[ "$out" == *"Permission denied"* || "$out" == *"successfully authenticated"* ]] || { echo "$out"; false; }'
 check "sudo works inside the VM" 'vm sudo -n true'
 check "the tool cache survives the session on the cache disk, not on the Mac" \
   'vm sh -c "echo kept >\$OMAC_CACHE_DIR/marker" && [[ "$(vm sh -c "cat \$OMAC_CACHE_DIR/marker")" == kept ]] && [[ ! -e "$CACHE/marker" ]]'

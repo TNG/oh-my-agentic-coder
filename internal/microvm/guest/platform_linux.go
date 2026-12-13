@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -298,8 +299,43 @@ func (p *linuxPlatform) StartDocker(proxyURL string, u protocol.User) error {
 		logf.Close()
 		return err
 	}
-	go func() { cmd.Wait(); logf.Close() }()
-	return nil
+	exited := make(chan struct{})
+	go func() { cmd.Wait(); logf.Close(); close(exited) }()
+	return p.waitForDocker(exited, 20*time.Second)
+}
+
+// waitForDocker waits until dockerd accepts connections, so the harness
+// can use Docker from its first command. A dockerd that exits or does
+// not come up is reported, with the end of its log, but does not stop
+// the session.
+func (p *linuxPlatform) waitForDocker(exited <-chan struct{}, timeout time.Duration) error {
+	sock := filepath.Join(p.root, "run/docker.sock")
+	logPath := filepath.Join(p.root, "var/log/omac-dockerd.log")
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if c, err := net.Dial("unix", sock); err == nil {
+			c.Close()
+			return nil
+		}
+		select {
+		case <-exited:
+			return &DockerUnavailable{Reason: "dockerd exited:\n" + lastLines(logPath, 15)}
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return &DockerUnavailable{Reason: fmt.Sprintf("dockerd did not accept connections within %v:\n%s", timeout, lastLines(logPath, 15))}
+}
+
+func lastLines(path string, n int) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "(no log: " + err.Error() + ")"
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // bridgeURL is proxyURL with its host replaced by the Docker bridge

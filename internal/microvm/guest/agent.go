@@ -279,7 +279,11 @@ func (a *Agent) apply(cfg protocol.Config) (warnings []string, err error) {
 	}
 	if cfg.Docker {
 		a.logf("starting Docker")
-		if err := a.Platform.StartDocker(cfg.ProxyURL, cfg.User); err != nil {
+		var unavailable *DockerUnavailable
+		if err := a.Platform.StartDocker(cfg.ProxyURL, cfg.User); errors.As(err, &unavailable) {
+			a.logf("%v", err)
+			warnings = append(warnings, err.Error())
+		} else if err != nil {
 			return nil, fmt.Errorf("start docker: %w", err)
 		}
 	}
@@ -346,4 +350,11 @@ type CacheDiskUnavailable struct{ Reason string }
 
 func (e *CacheDiskUnavailable) Error() string {
 	return "no cache disk for this session (" + e.Reason + "); package caches are not kept"
+}
+
+// DockerUnavailable means the session runs without Docker.
+type DockerUnavailable struct{ Reason string }
+
+func (e *DockerUnavailable) Error() string {
+	return "Docker is not available in this session: " + e.Reason
 }

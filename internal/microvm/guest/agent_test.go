@@ -48,6 +48,9 @@ func (p *fakePlatform) PrepareUser(u protocol.User) error {
 	return p.record(fmt.Sprintf("user %s %d", u.Name, u.UID))
 }
 func (p *fakePlatform) StartDocker(proxyURL string, u protocol.User) error {
+	if p.failOn == "docker unavailable" {
+		return &DockerUnavailable{Reason: "dockerd exited: no cgroups"}
+	}
 	return p.record("docker " + proxyURL)
 }
 func (p *fakePlatform) MountCacheDisk(u protocol.User) error {
@@ -337,6 +340,24 @@ func TestMissingCacheDiskIsAWarningNotAFailure(t *testing.T) {
 	}
 	m, err := c.Receive()
 	if err != nil || m.Type != protocol.TypeReady || !strings.Contains(m.Message, "no mkfs.ext4") {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+func TestDockerThatDoesNotStartIsAWarning(t *testing.T) {
+	r := startAgent(t, &fakePlatform{failOn: "docker unavailable"})
+	ctrl, err := r.host.Open(protocol.ServiceControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := protocol.NewConn(ctrl)
+	cfg := baseConfig()
+	cfg.Docker = true
+	if err := c.Send(protocol.Message{Type: protocol.TypeConfig, Config: &cfg}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.Receive()
+	if err != nil || m.Type != protocol.TypeReady || !strings.Contains(m.Message, "no cgroups") {
 		t.Fatalf("got %+v, %v", m, err)
 	}
 }
