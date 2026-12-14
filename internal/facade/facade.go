@@ -138,13 +138,12 @@ func routeKey(namespace, mount string) string {
 // Why both:
 //
 //   - Unix socket: lower overhead, file-permission-gated; works in
-//     unsandboxed runs and in sandboxes where AF_UNIX is purely
-//     filesystem-governed.
-//   - TCP loopback: transport-robust on macOS, where Seatbelt network
-//     deny rules classify AF_UNIX `connect(2)` as `network-outbound`
-//     and block it. There is no documented way to override that for a
-//     single Unix-socket path. `--open-port` whitelists a TCP port
-//     instead.
+//     unsandboxed runs and under every sandbox that grants the socket
+//     path (Linux bwrap is filesystem-governed; the builtin macOS
+//     profile emits an explicit network-outbound grant for it).
+//   - TCP loopback: needs no filesystem grant at all, only the
+//     sandbox's `--open-port` allowance — the safe default for
+//     sandboxes whose network rules would otherwise deny AF_UNIX.
 type Facade struct {
 	SocketPath    string // Unix socket path; "" disables Unix listener.
 	TCPAddr       string // bind addr for TCP listener (e.g. "127.0.0.1:0"); "" disables TCP.

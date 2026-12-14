@@ -710,8 +710,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// 7. Open both listeners (Unix socket + ephemeral 127.0.0.1 TCP) and
 	//    mount routes. We always bind both so clients can pick whichever
 	//    transport their environment permits — see internal/facade for
-	//    the rationale (proxy-mode Seatbelt blocks AF_UNIX connect on
-	//    macOS, and `--open-port` is the documented escape hatch).
+	//    the rationale (TCP needs no filesystem grant; sandboxes whose
+	//    network rules deny AF_UNIX without a path grant leave only the
+	//    `--open-port` transport).
 	f := facade.New(
 		socketPath,
 		"127.0.0.1:0",

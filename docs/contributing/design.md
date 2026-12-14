@@ -30,7 +30,7 @@ Credentials in env vars, `.opencode/` files, or shell configs are readable by an
 
 ### Two transports: TCP loopback and Unix socket
 
-The facade binds two transports: a loopback TCP port (`OMAC_<SKILL>_BASE`) and a Unix socket (`OMAC_SOCKET`). Skills should always use TCP — it works under every sandboxing mode, including on macOS, where Seatbelt's `(deny network*)` rule blocks `connect(2)` on a Unix socket. The socket is the original transport, kept for compatibility; there is no case where a skill needs to prefer it.
+The facade binds two transports: a loopback TCP port (`OMAC_<SKILL>_BASE`) and a Unix socket (`OMAC_SOCKET`). Skills should always use TCP — it works under every sandboxing mode and needs no filesystem grant. The Unix socket also works under the built-in sandbox, which grants the bridge socket path explicitly; TCP stays the default because it does not depend on that grant.
 
 ```
 curl -sS "${OMAC_SLACK_BASE}/api/chat.postMessage" -d '...'

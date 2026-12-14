@@ -4,15 +4,17 @@
 # transports:
 #
 #   1. TCP loopback ($OMAC_ECHO_BASE = http://127.0.0.1:<port>/echo) —
-#      this is the form that works under macOS Seatbelt network deny
-#      rules thanks to --open-port in the launcher profile. NB: the
-#      value has no trailing slash; callers append "/<route>" themselves.
+#      this is the transport-robust form: works under every sandboxing
+#      mode and needs no filesystem grant, only the --open-port
+#      allowance in the launcher profile. NB: the value has no trailing
+#      slash; callers append "/<route>" themselves.
 #
 #   2. Unix socket ($OMAC_ECHO_SOCKET_BASE = http+unix://...) — the
-#      lower-overhead form. Works in --no-sandbox runs and on Linux.
-#      On macOS under a network deny, Seatbelt blocks AF_UNIX
-#      connect(2), so this path is expected to fail there; we test it
-#      anyway so the failure is visible and explicit.
+#      lower-overhead form. Works in --no-sandbox runs and under every
+#      sandbox that grants the socket path (the builtin profile does).
+#      Under a sandbox that denies AF_UNIX without such a grant, e.g.
+#      macOS Seatbelt network-deny profiles, this path fails there; we
+#      test it anyway so the failure is visible and explicit.
 set -euo pipefail
 
 echo "=============================================================="

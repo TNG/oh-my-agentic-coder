@@ -129,8 +129,9 @@ How your shell environment is handled depends on the sandbox:
   `OPENCODE_SERVER_PASSWORD` in
   [`environment.allow_vars`](../configuration.md#sandbox-grants).
   `OMAC_SERVE_PASSWORD` needs omac's native sandbox (the default
-  `builtin` profile); with a non-native sandbox profile, omac stops
-  with an error. omac also stops, instead of
+  `builtin` profile); with a non-native sandbox profile — the
+  `no-sandbox-debug` shell or a custom entry under `sandbox.profiles` —
+  omac stops with an error. omac also stops, instead of
   starting the server without the password, if `environment.deny_vars` in
   your sandbox profile (the list of variables the sandbox never passes on, in
   the same file as `allow_vars`) matches `OPENCODE_SERVER_PASSWORD`, either
