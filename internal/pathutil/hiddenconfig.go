@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// HiddenConfigDirsEnv is set in every sandbox session. It lists each
+// HiddenConfigDirsEnv is set by omac sandbox run. It lists each
 // spelling of omac's config folder that the sandbox hides, separated by
 // os.PathListSeparator, and is empty when it hides none. Setting it even
 // when empty replaces a value inherited from an outer session.
@@ -17,7 +17,7 @@ const HiddenConfigDirsEnv = "OMAC_HIDDEN_CONFIG_DIRS"
 // that protects the given paths: the spellings of the config folder
 // (ConfigDir and LegacyConfigDir) that lie under one of them. It lists both
 // because the session may see a different XDG_CONFIG_HOME than the host.
-// It returns "" when the sandbox hides neither.
+// It returns "" when the sandbox protects neither spelling or ConfigDir cannot be resolved.
 func HiddenConfigDirsValue(protected []string) string {
 	var hidden []string
 	for _, dir := range configDirSpellings() {

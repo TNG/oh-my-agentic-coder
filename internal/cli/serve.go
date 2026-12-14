@@ -942,8 +942,8 @@ var emptyAllowVarsWarnDelay = 2 * time.Second
 func forwardHarnessEnv(env *Env, argv []string, harness config.Harness, plan sandboxPlan) []string {
 	if denied := planDeniedBaseVars(plan); len(denied) > 0 {
 		fmt.Fprintf(env.Stderr, "omac: sandbox profile %q denies operational base var(s): %s.\n", plan.PolicyRef, strings.Join(denied, ", "))
-		fmt.Fprintln(env.Stderr, "      deny_vars wins over everything, so these are stripped even though the harness")
-		fmt.Fprintln(env.Stderr, `      needs them to run. Remove them from deny_vars unless intended ("omac doctor").`)
+		fmt.Fprintln(env.Stderr, "      deny_vars can strip variables the harness needs to run. The hidden-config marker is exempt.")
+		fmt.Fprintln(env.Stderr, `      Remove these entries from deny_vars unless intended ("omac doctor").`)
 	}
 	if planAllowVarsEmpty(plan) {
 		fmt.Fprintf(env.Stderr, "omac: sandbox profile %q has an empty environment.allow_vars.\n", plan.PolicyRef)

@@ -38,7 +38,7 @@ func TestRunTellsTheChildWhetherTheConfigFolderIsHidden(t *testing.T) {
 				t.Fatal(err)
 			}
 			profile := `{"workdir":{"access":"readwrite"},"network":{"mode":"blocked"},` +
-				`"environment":{"allow_vars":["PATH"]},"filesystem":` + filesystem + `}`
+				`"environment":{"allow_vars":["PATH"],"deny_vars":["OMAC_*"]},"filesystem":` + filesystem + `}`
 			if err := os.WriteFile(filepath.Join(profileDir, "hidden.json"), []byte(profile), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -54,18 +54,22 @@ func TestRunTellsTheChildWhetherTheConfigFolderIsHidden(t *testing.T) {
 				t.Fatalf("Run exit code %d\n%s", code, stderr.String())
 			}
 
-			want := pathutil.HiddenConfigDirsEnv + "="
+			want := ""
 			if tc.wantHidden {
-				want += configDir
+				want = configDir
 			}
 			got := "<unset>"
 			for _, kv := range *env {
-				if strings.HasPrefix(kv, pathutil.HiddenConfigDirsEnv+"=") {
-					got = kv
+				if value, found := strings.CutPrefix(kv, pathutil.HiddenConfigDirsEnv+"="); found {
+					got = value
 				}
 			}
 			if got != want {
-				t.Errorf("child env entry = %q, want %q", got, want)
+				t.Fatalf("child config marker = %q, want %q", got, want)
+			}
+			t.Setenv(pathutil.HiddenConfigDirsEnv, got)
+			if dir, hidden := pathutil.SessionHiddenConfigDir(); dir != want || hidden != tc.wantHidden {
+				t.Errorf("SessionHiddenConfigDir() = (%q, %t), want (%q, %t)", dir, hidden, want, tc.wantHidden)
 			}
 		})
 	}

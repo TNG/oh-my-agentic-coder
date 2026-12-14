@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // ServePasswordEnv is consumed by serve before it launches host sidecars.
@@ -189,10 +191,9 @@ func EffectiveAllowVars(profileAllow []string) []string {
 	return out
 }
 
-// DeniedBaseVars returns the BaseAllowVars entries that denyVars would
-// remove. Denying a base var is permitted (deny_vars always wins — see
-// FilterEnv) but is almost never intended: the base is the operational
-// minimum a sandboxed process needs to run. Callers (launch path, doctor)
+// DeniedBaseVars returns the BaseAllowVars entries that overlap denyVars.
+// Denying a base var can strip part of the operational minimum a sandboxed
+// process needs to run. Callers (launch path, doctor)
 // use this to warn rather than block. Matching is pattern-overlap so a
 // prefix deny (e.g. "LC_*", or a bare "*") flags the base entries it
 // shadows.
@@ -264,11 +265,9 @@ func EnvVarMatches(key string, pats []string) bool {
 }
 
 // EnvDenied reports whether a profile's environment.deny_vars removes the
-// variable name from the child environment. FilterEnv applies deny_vars last,
-// over inherited and injected variables alike, so a denied name never
-// reaches the child whatever allow_vars says.
+// variable name from the child environment. The hidden-config marker is exempt.
 func EnvDenied(name string, denyVars []string) bool {
-	return EnvVarMatches(name, denyVars)
+	return name != pathutil.HiddenConfigDirsEnv && EnvVarMatches(name, denyVars)
 }
 
 // patternsOverlap reports whether two allow/deny patterns can match a
@@ -309,15 +308,8 @@ func envVarAllowed(key string, allowVars []string) bool {
 //     allow_vars ["*"] and when injected,
 //  2. apply the optional allow_vars allowlist,
 //  3. overlay injected vars (which win over inherited values),
-//  4. LAST, drop everything matching denyVars.
-//
-// deny_vars is applied last, over the whole result, so it wins over the
-// allowlist, over "*", AND over the injected overlay: a profile can drop
-// an injected var (e.g. HTTP_PROXY or a tool-cache path) just as it drops
-// an inherited one. This is deliberately powerful — denying the proxy or
-// cache injections can break networking or cache isolation — so it is the
-// profile author's explicit choice (the launch path and `omac doctor`
-// warn when deny_vars removes a base operational var; see DeniedBaseVars).
+//  4. apply deny_vars to both inherited and injected values, except for the
+//     hidden-config marker, which the child needs even under broad denies.
 //
 // environ entries are "KEY=VALUE" as from os.Environ().
 func FilterEnv(environ []string, allowVars, denyVars []string, injected map[string]string) []string {

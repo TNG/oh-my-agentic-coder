@@ -538,10 +538,8 @@ func doctorSandboxProfileWarnings(env *Env, lc config.LauncherConfig) {
 		}
 		if denied := sandboxprofile.DeniedBaseVars(p.Environment.DenyVars); len(denied) > 0 {
 			fmt.Fprintf(env.Stdout, "  [warn] sandbox profile %q denies operational base var(s): %s\n", profName, strings.Join(denied, ", "))
-			fmt.Fprintln(env.Stdout, "         impact:      deny_vars wins over everything (allowlist, \"*\", and omac's injected")
-			fmt.Fprintln(env.Stdout, "                      overlay), so these are stripped. They are the operational minimum a")
-			fmt.Fprintln(env.Stdout, "                      sandboxed harness needs (HOME/PATH/TERM/…); removing them will likely")
-			fmt.Fprintln(env.Stdout, "                      break it.")
+			fmt.Fprintln(env.Stdout, "         impact:      deny_vars can strip variables a sandboxed harness needs to run")
+			fmt.Fprintln(env.Stdout, "                      (HOME/PATH/TERM/…). The hidden-config marker is exempt.")
 			fmt.Fprintln(env.Stdout, "         remediation: drop these entries from environment.deny_vars unless the removal is")
 			fmt.Fprintln(env.Stdout, "                      deliberate.")
 		}
