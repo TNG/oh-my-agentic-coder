@@ -282,16 +282,10 @@ back to the informational dialog and a desktop notification.
 The session's own scratch folder does not get these warnings. omac
 creates it when the session starts (`$TMPDIR/omac-sandbox-tmp-<n>` on the
 host), exports it to the agent as `TMPDIR`, and deletes it when the
-session ends, so a clone or a test setup that uses the temporary folder
-writes there. No other program normally knows the random name, so a
-protected file in it is one this session wrote. A process of your user can
-still reach the folder when it knows the path, for example another sandbox
-on macOS, where `/var/folders` is writable by default; it can only write
-content it already has, so the warning would not have prevented a read.
-omac still records every detection in the audit log and in
-`GET /sandbox/denied`, and skips only the dialog and the session-end line.
-Files outside the folder warn as before. In `omac serve`, all inner
-sessions of one serve process share a single scratch folder.
+session ends. Detections there still reach the audit log; only the dialog
+and the session-end line are skipped. Accepted gap: another process of
+your user that knows the path can write into the folder, for example
+another sandbox on macOS, where `/var/folders` is writable by default.
 
 The 10-second scan pauses while a decision dialog is open; a protected
 file created then is caught on the next tick after it closes, except one

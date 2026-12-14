@@ -34,20 +34,11 @@ every session that runs a test setup.
 ## Why the exemption is safe
 
 The directory is created for this launch with a random name, exported as
-`TMPDIR` into the sandbox, and removed when the session ends. No other
-program normally knows the name, so a protected file in it is one this
-session wrote.
-
-A same-user process can reach the directory when it knows the path. On
-macOS another sandbox can list and write under `/var/folders`, the
-directory's parent, because the platform baseline grants that write. Such
-a process can only write content it already has, so the warning would not
-have prevented a read. The exemption drops a notice that cannot protect a
-secret, not a protection.
-
-The record stays complete: the audit log still gets one
-`protected-file-watch` event per path, and `GET /sandbox/denied` still
-answers for it.
+`TMPDIR` into the sandbox, and removed when the session ends. The record
+stays complete: the audit log still gets one `protected-file-watch` event
+per path, and `GET /sandbox/denied` still answers for it. The full
+argument, including the same-user process that can reach the directory,
+is under "Security argument" in the design.
 
 ## Scope
 

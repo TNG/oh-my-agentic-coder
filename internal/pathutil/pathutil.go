@@ -43,9 +43,8 @@ func Under(root, path string) bool {
 	return UnderCanonical(Canonical(root), Canonical(path))
 }
 
-// UnderCanonical is Under for two paths that are already canonical. It never
-// resolves symlinks, so a root that a later process replaced with a symlink
-// cannot widen the match.
+// UnderCanonical is Under for two paths that are already canonical. It
+// compares them as given and resolves no symlinks.
 func UnderCanonical(root, path string) bool {
 	if root == "" || path == "" {
 		return false

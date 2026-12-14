@@ -76,12 +76,9 @@ type protectedWatch struct {
 	// folder choices from this path alone, so nothing the agent can write
 	// (for example a .git file) can widen the scope of an exception.
 	workdir string
-	// sessionScratch is the directory omac created for this session and
-	// exported to the sandbox as TMPDIR, in its canonical form from launch.
-	// Detections below it are audited and tagged but not reported: the
-	// session writes its own temporary files there, so the warning would
-	// name content it produced. Resolved once, so replacing the directory
-	// with a symlink later cannot widen the match.
+	// sessionScratch is this session's scratch directory in canonical form,
+	// resolved once at launch. Detections below it are audited but not
+	// reported.
 	sessionScratch string
 }
 
@@ -115,11 +112,6 @@ var scanAskFor = func(env *Env, profilePath string) sandboxrun.ScanAsk {
 // argv is the expanded sandbox argv: its flags are parsed and merged
 // onto the policy profile exactly like the sandbox child does, so the
 // watcher scans the same roots the child masks.
-//
-// sessionScratch is the directory omac created for this session and
-// exported as TMPDIR. The watch does not report detections below it; see
-// the field comment. A native watch requires it: the launcher creates the
-// directory before it starts the watch.
 //
 // Returns a nil watch and argv unchanged when there is nothing to mirror
 // (non-native launcher, argv not a `omac sandbox run`); callers skip
@@ -208,8 +200,7 @@ func (w *protectedWatch) handle(paths []string, checker *sandboxrun.ProtectedPat
 
 // observe tags and audit-logs every detection, then returns the paths the
 // user has not already dismissed. Auditing stays complete even for ignored
-// files and for the session scratch directory: the exception suppresses the
-// notice, not the security record.
+// files: the exception suppresses the notice, not the security record.
 func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPathSet, a audit.Auditor) []string {
 	fresh := make([]string, 0, len(paths))
 	for _, path := range paths {
@@ -223,7 +214,7 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 			a.Emit(audit.ControlMutation("protected-file-watch", stripControlChars(path), "created mid-session; readable until restart"))
 		}
 		canonical := pathutil.Canonical(path)
-		if w.inSessionScratch(canonical) {
+		if pathutil.UnderCanonical(w.sessionScratch, canonical) {
 			continue
 		}
 		if w.ignored[path] || w.ignored[canonical] || (w.prefs != nil &&
@@ -233,12 +224,6 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 		fresh = append(fresh, path)
 	}
 	return fresh
-}
-
-// inSessionScratch reports whether a canonical path lies in the directory
-// omac created for this session and exported as TMPDIR.
-func (w *protectedWatch) inSessionScratch(canonical string) bool {
-	return pathutil.UnderCanonical(w.sessionScratch, canonical)
 }
 
 // exceptionKind is the scope of a dialog choice.
