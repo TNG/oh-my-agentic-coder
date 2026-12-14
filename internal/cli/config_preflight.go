@@ -150,14 +150,9 @@ func shellQuote(s string) string {
 
 // asksForHelp reports whether the subcommand's own arguments request its
 // help text, which must stay reachable when the config check would refuse.
+// A leading "help" reaches the command's own Usage instead; see Command.
 // Arguments after "--" belong to the inner command.
-func asksForHelp(command string, args []string) bool {
-	if len(args) > 0 && args[0] == "help" {
-		switch command {
-		case "approvals", "cache", "desktop", "plugin", "sandbox":
-			return true
-		}
-	}
+func asksForHelp(args []string) bool {
 	for _, arg := range args {
 		switch arg {
 		case "--":

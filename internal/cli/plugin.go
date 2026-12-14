@@ -62,7 +62,7 @@ func runPlugin(args []string, env *Env) int {
 	switch action {
 	case "install":
 		return runPluginInstall(rest, env)
-	case "-h", "--help", "help":
+	case "-h", "--help":
 		printPluginUsage(env.Stdout)
 		return ExitOK
 	default:

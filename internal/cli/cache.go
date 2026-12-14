@@ -24,7 +24,7 @@ func runCache(args []string, env *Env) int {
 	switch verb {
 	case "clear":
 		return runCacheClear(rest, env)
-	case "--help", "-h", "help":
+	case "--help", "-h":
 		printCacheUsage(env)
 		return ExitOK
 	default:

@@ -39,6 +39,7 @@ func TestSandboxAllowedInSession(t *testing.T) {
 		{verb: "stage2", want: true},
 		{verb: "run"},
 		{verb: "new-verb"},
+		// "help" is answered by Command.Usage before Run asks the predicate.
 		{verb: "help"},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
@@ -46,6 +47,31 @@ func TestSandboxAllowedInSession(t *testing.T) {
 				t.Errorf("allowedInSession = %t, want %t", got, tc.want)
 			}
 		})
+	}
+}
+
+// A bare "help" reaches Command.Usage, so the command table is the single
+// place that knows which commands have that verb. Pin both the set and the
+// behaviour, in a session that would refuse the command without it.
+func TestHelpVerbFollowsTheCommandTable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(t.TempDir())
+	t.Setenv(pathutil.HiddenConfigDirsEnv, filepath.Join(home, ".config", "omac"))
+
+	var withUsage []string
+	for name, cmd := range commands() {
+		if cmd.Usage == nil {
+			continue
+		}
+		withUsage = append(withUsage, name)
+		if code := Run([]string{name, "help"}, "test"); code != ExitOK {
+			t.Errorf("omac %s help: exit code = %d, want %d", name, code, ExitOK)
+		}
+	}
+	slices.Sort(withUsage)
+	if want := []string{"approvals", "cache", "desktop", "plugin", "sandbox"}; !slices.Equal(withUsage, want) {
+		t.Errorf("commands declaring a help verb = %v, want %v", withUsage, want)
 	}
 }
 

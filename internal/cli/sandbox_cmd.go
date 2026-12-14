@@ -31,7 +31,7 @@ func runSandbox(args []string, env *Env) int {
 		err := sandboxrun.RunStage2(rest)
 		fmt.Fprintln(env.Stderr, "omac sandbox stage2:", err)
 		return ExitSandboxAbnormal
-	case "--help", "-h", "help":
+	case "--help", "-h":
 		printSandboxUsage(env)
 		return ExitOK
 	default:

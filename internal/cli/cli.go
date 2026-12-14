@@ -37,6 +37,10 @@ type Command struct {
 	// InSession reports whether these arguments are allowed in a sandbox
 	// session that hides omac's config folder. Nil denies by default.
 	InSession func(args []string) bool
+	// Usage prints the command's help text. Run calls it for a leading
+	// "help" argument before it refuses anything, so Nil means "help" is an
+	// ordinary argument.
+	Usage func(env *Env)
 }
 
 func (cmd Command) allowedInSession(args []string) bool {
@@ -101,7 +105,11 @@ func Run(args []string, version string) int {
 		printUsage(env.Stderr)
 		return ExitMisuse
 	}
-	if !asksForHelp(name, rest) {
+	if len(rest) > 0 && rest[0] == "help" && cmd.Usage != nil {
+		cmd.Usage(env)
+		return ExitOK
+	}
+	if !asksForHelp(rest) {
 		if !cmd.allowedInSession(rest) {
 			invocation := name
 			if name == "sandbox" && len(rest) > 0 {
@@ -164,16 +172,42 @@ func commands() map[string]Command {
 		"resume":     {Name: "resume", Short: "Pick a recent session for this workdir and launch it. " + harnessHint, Run: runResume},
 		"serve":      {Name: "serve", Short: "Long-lived multi-directory server. " + harnessHint, Run: runServe},
 		"setup":      {Name: "setup", Short: "Provision omac's built-in skills into installed harnesses' skills dirs.", Run: runSetup},
-		"plugin":     {Name: "plugin", Short: "Install client-side harness bridge plugins (e.g. opencode-desktop).", Run: runPlugin},
-		"sandbox":    {Name: "sandbox", Short: "Built-in kernel sandbox (run|stage2).", Run: runSandbox, InSession: sandboxAllowedInSession},
-		"doctor":     {Name: "doctor", Short: "Run sanity checks.", Run: runDoctor},
-		"diagnose":   {Name: "diagnose", Short: "Explain why a run failed: blocked connections + config clashes.", Run: runDiagnose},
-		"update":     {Name: "update", Short: "Check GitHub for a newer release and install it.", Run: runUpdate},
-		"manifest":   {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest, InSession: alwaysAllowedInSession},
-		"approvals":  {Name: "approvals", Short: "List and revoke stored sidecar endpoint approvals.", Run: runApprovals},
-		"cache":      {Name: "cache", Short: "Manage the tool cache (clear [--all]).", Run: runCache},
-		"desktop":    {Name: "desktop", Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).", Run: runDesktop},
-		"version":    {Name: "version", Short: "Print version.", Run: runVersion, InSession: alwaysAllowedInSession},
+		"plugin": {
+			Name:  "plugin",
+			Short: "Install client-side harness bridge plugins (e.g. opencode-desktop).",
+			Run:   runPlugin,
+			Usage: func(env *Env) { printPluginUsage(env.Stdout) },
+		},
+		"sandbox": {
+			Name:      "sandbox",
+			Short:     "Built-in kernel sandbox (run|stage2).",
+			Run:       runSandbox,
+			InSession: sandboxAllowedInSession,
+			Usage:     printSandboxUsage,
+		},
+		"doctor":   {Name: "doctor", Short: "Run sanity checks.", Run: runDoctor},
+		"diagnose": {Name: "diagnose", Short: "Explain why a run failed: blocked connections + config clashes.", Run: runDiagnose},
+		"update":   {Name: "update", Short: "Check GitHub for a newer release and install it.", Run: runUpdate},
+		"manifest": {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest, InSession: alwaysAllowedInSession},
+		"approvals": {
+			Name:  "approvals",
+			Short: "List and revoke stored sidecar endpoint approvals.",
+			Run:   runApprovals,
+			Usage: func(env *Env) { printApprovalsUsage(env.Stdout) },
+		},
+		"cache": {
+			Name:  "cache",
+			Short: "Manage the tool cache (clear [--all]).",
+			Run:   runCache,
+			Usage: printCacheUsage,
+		},
+		"desktop": {
+			Name:  "desktop",
+			Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).",
+			Run:   runDesktop,
+			Usage: func(env *Env) { printDesktopUsage(env.Stdout) },
+		},
+		"version": {Name: "version", Short: "Print version.", Run: runVersion, InSession: alwaysAllowedInSession},
 	}
 }
 
