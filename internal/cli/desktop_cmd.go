@@ -22,7 +22,7 @@ func runDesktop(args []string, env *Env) int {
 	switch verb {
 	case "cleanup":
 		return runDesktopCleanup(rest, env)
-	case "--help", "-h", "help":
+	case "--help", "-h":
 		printDesktopUsage(env.Stdout)
 		return ExitOK
 	default:

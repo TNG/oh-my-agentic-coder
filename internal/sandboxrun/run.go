@@ -19,6 +19,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/netprompt/hostmap"
 	"github.com/TNG/oh-my-agentic-coder/internal/netprompt/origin"
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -175,9 +176,9 @@ func Run(opts Options) int {
 		warnSocketsClosedByBwrapProtection(stderr, grants, builtInProtected)
 	}
 
-	// Injected child env. The validated cache redirect is recreated here
-	// and proxy vars are added before the backend builds its rules.
-	injected := cacheEnv
+	injected := maps.Clone(cacheEnv)
+	// Only this launcher sets the marker; other backends must guard config-reading commands themselves.
+	injected[pathutil.HiddenConfigDirsEnv] = pathutil.HiddenConfigDirsValue(grants.ProtectedPaths)
 
 	// Audit sink for network decisions. This subprocess is separate from
 	// the parent omac, so it opens its own append-only handle to the same

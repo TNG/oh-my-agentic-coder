@@ -5,6 +5,8 @@ description: Commonly used omac subcommands and flags
 
 This page covers the most commonly used subcommands and flags. Run `omac --help` for a list of all subcommands, and `omac <subcommand> --help` for the full flag list of any subcommand.
 
+If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configuration, most commands exit 4 and ask you to rerun them from a host terminal. `version`, `manifest`, `sandbox stage2`, and help requests are exempt. Only `omac sandbox run` sets this diagnostic hint; it is not a security boundary.
+
 ## Global flags
 
 | Flag | Description |
@@ -164,7 +166,7 @@ omac secrets import <skill> --from <file>      # set multiple secrets from a KEY
 
 ### omac approvals
 
-A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these from a host terminal, outside the sandbox:
+A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these outside the session:
 
 ```bash
 omac approvals list         # each stored answer: id, skill, route, project, date

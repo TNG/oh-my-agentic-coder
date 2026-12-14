@@ -40,7 +40,7 @@ func runApprovals(args []string, env *Env) int {
 		printApprovalsUsage(env.Stderr)
 		return ExitMisuse
 	}
-	if args[0] == "help" || wantsHelp(args) {
+	if wantsHelp(args) {
 		printApprovalsUsage(env.Stdout)
 		return ExitOK
 	}
