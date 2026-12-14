@@ -545,7 +545,7 @@ func TestProjectExceptionCoversNewWorktreeAndKeepsAudit(t *testing.T) {
 func TestObserveSilencesSessionScratch(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	scratch := t.TempDir()
-	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: scratch}
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: pathutil.Canonical(scratch)}
 	auditor := &recordingAuditor{}
 	checker := sandboxrun.UnrestrictedProtectedPathSet()
 
@@ -582,9 +582,30 @@ func TestObserveScratchSymlinkEscapingItStillWarns(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: scratch}
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: pathutil.Canonical(scratch)}
 	if fresh := w.observe([]string{link}, nil, nil); !slices.Equal(fresh, []string{link}) {
 		t.Fatalf("fresh = %v, want the link to a path outside the scratch dir", fresh)
+	}
+}
+
+// TestObserveReplacedScratchRootDoesNotWiden pins that the root is resolved
+// once at launch. An agent can replace its scratch directory with a symlink
+// (its parent is writable on macOS); the exemption must not follow that link
+// to a broader tree.
+func TestObserveReplacedScratchRootDoesNotWiden(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := pathutil.Canonical(t.TempDir())
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: scratch}
+	workdir := t.TempDir()
+	if err := os.RemoveAll(scratch); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(workdir, scratch); err != nil {
+		t.Skipf("symlink not available: %v", err)
+	}
+	path := writeProtectedFile(t, workdir, ".env")
+	if fresh := w.observe([]string{path}, nil, nil); !slices.Equal(fresh, []string{path}) {
+		t.Fatalf("fresh = %v, want the path under the link target reported", fresh)
 	}
 }
 
@@ -596,7 +617,7 @@ func TestHandleScratchBatchNeitherAsksNorReports(t *testing.T) {
 	w := newReportableWatch()
 	w.ignored = map[string]bool{}
 	w.ctx = context.Background()
-	w.sessionScratch = scratch
+	w.sessionScratch = pathutil.Canonical(scratch)
 	w.choose = func(context.Context, string, string, []string) (string, error) {
 		t.Fatal("a scratch detection must not open the dialog")
 		return "", nil
@@ -725,8 +746,8 @@ func TestStartProtectedWatchInjectsDecision(t *testing.T) {
 		t.Fatalf("startProtectedWatch: %v", err)
 	}
 	defer reportText(w)
-	if w.sessionScratch != scratch {
-		t.Errorf("sessionScratch = %q, want %q", w.sessionScratch, scratch)
+	if w.sessionScratch != pathutil.Canonical(scratch) {
+		t.Errorf("sessionScratch = %q, want the canonical %q", w.sessionScratch, pathutil.Canonical(scratch))
 	}
 	if *calls != 1 {
 		t.Errorf("ask calls = %d, want 1", *calls)

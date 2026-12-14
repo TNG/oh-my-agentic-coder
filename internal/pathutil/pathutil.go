@@ -40,8 +40,13 @@ func Canonical(path string) string {
 // canonicalised, and the separator boundary keeps /repo-other from matching a
 // root of /repo.
 func Under(root, path string) bool {
-	root = Canonical(root)
-	path = Canonical(path)
+	return UnderCanonical(Canonical(root), Canonical(path))
+}
+
+// UnderCanonical is Under for two paths that are already canonical. It never
+// resolves symlinks, so a root that a later process replaced with a symlink
+// cannot widen the match.
+func UnderCanonical(root, path string) bool {
 	if root == "" || path == "" {
 		return false
 	}

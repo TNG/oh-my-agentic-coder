@@ -77,9 +77,11 @@ type protectedWatch struct {
 	// (for example a .git file) can widen the scope of an exception.
 	workdir string
 	// sessionScratch is the directory omac created for this session and
-	// exported to the sandbox as TMPDIR. Detections below it are audited and
-	// tagged but not reported: the session writes its own temporary files
-	// there, so the warning would name content it produced.
+	// exported to the sandbox as TMPDIR, in its canonical form from launch.
+	// Detections below it are audited and tagged but not reported: the
+	// session writes its own temporary files there, so the warning would
+	// name content it produced. Resolved once, so replacing the directory
+	// with a symlink later cannot widen the match.
 	sessionScratch string
 }
 
@@ -159,7 +161,7 @@ func startProtectedWatch(env *Env, a audit.Auditor, checker *sandboxrun.Protecte
 		prefs:          store,
 		ignored:        map[string]bool{},
 		workdir:        workdir,
-		sessionScratch: sessionScratch,
+		sessionScratch: pathutil.Canonical(sessionScratch),
 	}
 	if loadNotice != "" {
 		w.recordNotice(loadNotice)
@@ -236,7 +238,7 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 // inSessionScratch reports whether a canonical path lies in the directory
 // omac created for this session and exported as TMPDIR.
 func (w *protectedWatch) inSessionScratch(canonical string) bool {
-	return w.sessionScratch != "" && pathutil.Under(w.sessionScratch, canonical)
+	return pathutil.UnderCanonical(w.sessionScratch, canonical)
 }
 
 // exceptionKind is the scope of a dialog choice.

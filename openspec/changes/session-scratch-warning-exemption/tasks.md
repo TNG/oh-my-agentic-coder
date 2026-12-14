@@ -11,6 +11,8 @@ One pull request, `fix(cli): stop warning about protected files in the session s
 - [x] 1.3 An empty scratch path keeps the previous behavior.
 - [x] 1.4 Refuse a native launch that passes no scratch directory, so a call
       site cannot lose the exemption by dropping the argument.
+- [x] 1.5 Resolve the scratch directory once at launch and compare lexically,
+      so replacing it with a symlink cannot widen the exemption.
 
 ## 2. Call sites
 
@@ -31,6 +33,8 @@ One pull request, `fix(cli): stop warning about protected files in the session s
 - [x] 3.6 A symlink inside the directory that points outside it still warns.
 - [x] 3.7 Walk `handle` and `report`: no dialog, no popup, no session-end line.
 - [x] 3.8 A native launch without a scratch directory is refused.
+- [x] 3.9 Replacing the directory with a symlink to a broader tree does not
+      silence warnings there.
 
 ## 4. Docs
 

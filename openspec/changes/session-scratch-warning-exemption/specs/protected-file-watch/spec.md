@@ -47,6 +47,14 @@ form.
   file outside it
 - **THEN** the path is reported, because containment follows the target
 
+#### Scenario: The directory is replaced with a link to a broader tree
+
+- **WHEN** a process with write access to the parent replaces the scratch
+  directory with a symlink to another folder
+- **AND** a protected file appears in that folder
+- **THEN** the path is reported, because the root was resolved once at
+  launch and is compared without resolving it again
+
 #### Scenario: Another process of the same user writes there
 
 - **WHEN** a same-user process that knows the path writes a protected file
