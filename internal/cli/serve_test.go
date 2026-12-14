@@ -1406,7 +1406,9 @@ func TestCheckGlobalDriftDeregistersVanishedSkill(t *testing.T) {
 	if code := s.checkGlobalDrift(); code != ExitOK {
 		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
 	}
-	assertContains(t, stderr(), "gone: "+filepath.Join(dir, "omac.yaml")+" not found; registration removed")
+	assertContains(t, stderr(),
+		"gone: "+filepath.Join(dir, "omac.yaml")+" not found; registration removed",
+		"If the folder comes back, register it again: omac register gone --harness opencode --global")
 	after, err := registry.LoadGlobal()
 	if err != nil {
 		t.Fatal(err)

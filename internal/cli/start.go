@@ -1180,9 +1180,10 @@ func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global 
 		return false
 	}
 	for _, e := range pruned {
+		dir := skillDirOf(env.Workdir, e)
 		fmt.Fprintf(env.Stderr,
-			"[info] %s: %s not found; registration removed. Its stored secrets and settings were kept.\n",
-			e.Name, filepath.Join(skillDirOf(env.Workdir, e), config.MetaFileName))
+			"[info] %s: %s not found; registration removed. Its stored secrets and settings were kept. If the folder comes back, register it again: %s\n",
+			e.Name, filepath.Join(dir, config.MetaFileName), skillCopyOf(e, dir, env.Workdir).registerCmd())
 	}
 	return true
 }
@@ -1203,16 +1204,6 @@ func skillDirOf(workdir string, e registry.Entry) string {
 func skillFolderGone(absDir string) bool {
 	_, err := os.Stat(filepath.Join(absDir, config.MetaFileName))
 	return errors.Is(err, os.ErrNotExist)
-}
-
-// deregisterCmd is the command that removes name's registration. A
-// user-global skill needs --global: without it, deregister does not find
-// entries recorded for a harness.
-func deregisterCmd(name string, global bool) string {
-	if global {
-		return "omac deregister --global " + name
-	}
-	return "omac deregister " + name
 }
 
 // autoDeregisterMissing removes the registry entries whose skill folder is

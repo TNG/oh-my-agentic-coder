@@ -109,7 +109,7 @@ func runList(args []string, env *Env) int {
 		// NOT list it as a live skill — that was the source of "deleted
 		// the .opencode dir but the skill still shows up".
 		if metaErr != nil || m.Sidecar == nil {
-			stale = append(stale, staleEntry{name: e.Name, scope: scope, dir: absDir})
+			stale = append(stale, staleEntry{name: e.Name, scope: scope, dir: absDir, copy: skillCopyOf(e, absDir, env.Workdir)})
 			if !*showAll {
 				continue
 			}
@@ -155,7 +155,7 @@ func runList(args []string, env *Env) int {
 		fmt.Fprintf(env.Stderr, "\nomac list: %d stale registration(s) whose skill directory no longer exists:\n", len(stale))
 		for _, s := range stale {
 			fmt.Fprintf(env.Stderr, "  %s (%s, was %s) — remove with: %s\n",
-				s.name, s.scope, s.dir, deregisterCmd(s.name, s.scope == "global"))
+				s.name, s.scope, s.dir, s.copy.deregisterCmd())
 		}
 		fmt.Fprintln(env.Stderr, "  or run `omac deregister --prune` to remove all stale registrations at once.")
 	}
@@ -167,4 +167,5 @@ type staleEntry struct {
 	name  string
 	scope string // "workdir" | "global"
 	dir   string
+	copy  skillCopy
 }

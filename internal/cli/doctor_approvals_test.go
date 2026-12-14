@@ -88,8 +88,10 @@ func TestDoctorSpawnGateAllClear(t *testing.T) {
 	if err := skilltrust.Approve("fine", bundleHashOf(t, d), d); err != nil {
 		t.Fatal(err)
 	}
+	// A registered skill whose folder is gone is not counted as approved.
 	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
-		{Name: "fine", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "fine")}}}
+		{Name: "fine", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "fine")},
+		{Name: "deleted", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "deleted")}}}
 	if err := registry.Save(workdir, reg); err != nil {
 		t.Fatal(err)
 	}
@@ -189,8 +191,8 @@ func TestDoctorReportsVanishedSkillOnce(t *testing.T) {
 	drain()
 	out := outBuf.String()
 	for _, want := range []string{
-		"the next omac start removes the registration, or run: omac deregister local\n",
-		"the next omac start or omac serve removes the registration, or run: omac deregister --global global\n",
+		"the next omac start removes the registration, or run: omac deregister --harness opencode local\n",
+		"the next omac start or omac serve removes the registration, or run: omac deregister --harness opencode --global global\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor output missing %q:\n%s", want, out)
@@ -203,5 +205,45 @@ func TestDoctorReportsVanishedSkillOnce(t *testing.T) {
 	}
 	if code != ExitOK {
 		t.Errorf("exit = %d, want ExitOK: the next launch removes the registration", code)
+	}
+}
+
+// With one skill name registered for two harnesses and one copy deleted, the
+// deregister command doctor prints removes the deleted copy, not the live one.
+func TestDoctorDeregisterHintKeepsOtherHarnessCopy(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	live := filepath.Join(workdir, ".claude", "skills", "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, live, "dup")
+	if err := registry.Save(workdir, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: filepath.Join(".claude", "skills", "dup")},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "dup")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = workdir
+	_ = runDoctor([]string{}, env)
+	drain()
+	out := outBuf.String()
+	_, hint, found := strings.Cut(out, "or run: omac deregister ")
+	if !found {
+		t.Fatalf("doctor printed no deregister hint:\n%s", out)
+	}
+	hint, _, _ = strings.Cut(hint, "\n")
+
+	env, _ = captureEnv(t, workdir)
+	if code := runDeregister(strings.Fields(hint), env); code != ExitOK {
+		t.Fatalf("omac deregister %s: exit = %d", hint, code)
+	}
+	reg, err := registry.Load(workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Registered) != 1 || reg.Registered[0].Harness != "claude-code" {
+		t.Errorf("after omac deregister %s, registry = %+v, want only the live claude-code entry", hint, reg.Registered)
 	}
 }

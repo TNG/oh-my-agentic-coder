@@ -126,7 +126,7 @@ func runDoctor(args []string, env *Env) int {
 				remover = "omac start or omac serve"
 			}
 			fmt.Fprintf(env.Stdout, "  [warn] %s: %s not found; the next %s removes the registration, or run: %s\n",
-				e.Name, filepath.Join(absDir, config.MetaFileName), remover, deregisterCmd(e.Name, global))
+				e.Name, filepath.Join(absDir, config.MetaFileName), remover, skillCopyOf(e, absDir, env.Workdir).deregisterCmd())
 			continue
 		}
 		armed, problems := resolver.Load(e, absDir, cfgStore)

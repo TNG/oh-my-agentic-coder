@@ -114,6 +114,20 @@ func (c skillCopy) registerCmd(extra ...string) string {
 	return registerCmd(c.Name, append(flags, extra...)...)
 }
 
+// deregisterCmd is the `omac deregister` invocation that removes exactly this
+// copy's registration. Without --harness, deregister removes the first entry
+// of that name in any harness, which can be a live copy of another harness.
+func (c skillCopy) deregisterCmd() string {
+	cmd := "omac deregister"
+	if c.Harness != "" {
+		cmd += " --harness " + c.Harness
+	}
+	if c.Global {
+		cmd += " --global"
+	}
+	return cmd + " " + c.Name
+}
+
 // String renders the copy for a refusal line: the quoted name, then the
 // harness, scope and directory when they are known, so a user with the same
 // name registered twice can see which one is meant.

@@ -356,3 +356,40 @@ func TestAutoDeregisterMissing_DecidesOnReloadedRegistry(t *testing.T) {
 		t.Errorf("caller's registry = %+v, want it updated to the saved one", stale.Registered)
 	}
 }
+
+// omac start removes the registrations of deleted workdir-local and
+// user-global skills and starts.
+func TestStartDeregistersVanishedSkills(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "local", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "local")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	globalDir := filepath.Join(t.TempDir(), "global")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "global", Harness: "opencode", SkillDir: globalDir},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := launchSkills(t, wd)
+	if code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out,
+		"local: "+filepath.Join(wd, ".opencode", "skills", "local", "omac.yaml")+" not found; registration removed",
+		"global: "+filepath.Join(globalDir, "omac.yaml")+" not found; registration removed")
+	workdirReg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalReg, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(workdirReg.Registered)+len(globalReg.Registered) != 0 {
+		t.Errorf("registrations left: workdir %+v, global %+v", workdirReg.Registered, globalReg.Registered)
+	}
+}
