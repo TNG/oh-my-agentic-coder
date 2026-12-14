@@ -23,6 +23,8 @@ import (
 	"sort"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // SchemaVersion is the current on-disk format version.
@@ -102,19 +104,14 @@ func Path(workdir string) string {
 	return filepath.Join(workdir, ".opencode", "skill-config.yaml")
 }
 
-// GlobalDir returns the directory holding user-global skill config. It
-// honors $XDG_CONFIG_HOME (falling back to $HOME/.config) with an
-// "omac" leaf, matching the launcher config's global location. An
-// empty string means no global directory could be resolved.
+// GlobalDir returns omac's config directory (pathutil.ConfigDir), or "" when
+// it cannot be resolved.
 func GlobalDir() string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "omac")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	dir, err := pathutil.ConfigDir()
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "omac")
+	return dir
 }
 
 // GlobalPath returns the user-global skill-config file path, or "" when
@@ -176,7 +173,7 @@ func Save(workdir string, s *Store) error {
 func SaveGlobal(s *Store) error {
 	dir := GlobalDir()
 	if dir == "" {
-		return fmt.Errorf("skill-config: no global config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return fmt.Errorf("skill-config: no global config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return saveTo(dir, filepath.Join(dir, "skill-config.yaml"), s)
 }

@@ -42,6 +42,7 @@ jobs:
   model:
     name: Resolve model
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       gateway: ${{ steps.probe.outputs.model }}
       fallback: ${{ steps.probe.outputs.fallback }}
@@ -80,6 +81,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     concurrency:
       group: e2e-readme-onboarding-${{ matrix.os }}
       cancel-in-progress: false

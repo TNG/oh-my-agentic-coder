@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
 // writeAuditFixture writes a JSONL audit trail at the default path under the
@@ -16,6 +18,13 @@ import (
 func writeAuditFixture(t *testing.T, lines ...string) {
 	t.Helper()
 	path, _ := audit.DefaultPath()
+	writeAuditTrailAt(t, path, lines...)
+}
+
+// writeAuditTrailAt writes a JSONL audit trail at an explicit path, for
+// trails omac no longer reads (the pre-redirect location).
+func writeAuditTrailAt(t *testing.T, path string, lines ...string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +119,84 @@ func TestDiagnoseNoTrailIsGraceful(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "no audit trail yet") {
 		t.Fatalf("missing friendly no-trail note:\n%s", out.String())
+	}
+}
+
+// XDG_STATE_HOME redirects omac's logs to a fresh directory; when the
+// pre-redirect trail and sandbox log still exist, diagnose must point at
+// them instead of only claiming there is no trail yet.
+func TestDiagnosePointsAtPreRedirectLogs(t *testing.T) {
+	isolateHome(t)
+	legacyTrail, _ := audit.HomeDefaultPath()
+	writeAuditTrailAt(t, legacyTrail, `{}`)
+	legacyLog, err := sandboxrun.LegacyDiagLogPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(legacyLog), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyLog, []byte("2026-07-18 10:00:01 INFO  net   DENY tracker.example:443 (deny_domain)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, out, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose(nil, env)
+	drain()
+
+	if code != ExitOK {
+		t.Fatalf("code=%d, want ExitOK", code)
+	}
+	got := out.String()
+	for _, want := range []string{legacyTrail, legacyLog} {
+		if !strings.Contains(got, want) {
+			t.Errorf("diagnose output lacks the pre-redirect path %q:\n%s", want, got)
+		}
+	}
+}
+
+// A configured audit.path moves the trail; when that file does not exist
+// yet but runs from before the move still sit at the platform default,
+// diagnose must give the generic no-trail note, not blame an
+// XDG_STATE_HOME redirect the user never set.
+func TestDiagnoseCustomAuditPathGetsNoRedirectNote(t *testing.T) {
+	isolateHome(t)
+	// Unset the redirect so the default and the pre-redirect location are
+	// the same path — the layout whose surviving trail used to trigger the
+	// wrong XDG claim next to a custom path.
+	t.Setenv("XDG_STATE_HOME", "")
+	legacyTrail, _ := audit.HomeDefaultPath()
+	writeAuditTrailAt(t, legacyTrail, `{}`)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customTrail := filepath.Join(t.TempDir(), "moved", "audit.jsonl")
+	configPath := filepath.Join(home, ".config", "omac", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	configText := fmt.Sprintf("audit:\n  enabled: true\n  path: %q\n", customTrail)
+	if err := os.WriteFile(configPath, []byte(configText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	env, out, _, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	code := runDiagnose(nil, env)
+	drain()
+
+	if code != ExitOK {
+		t.Fatalf("code=%d, want ExitOK\n%s", code, out.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "no audit trail yet") {
+		t.Errorf("missing the generic no-trail note:\n%s", got)
+	}
+	if strings.Contains(got, "XDG_STATE_HOME redirects") {
+		t.Errorf("diagnose blames an XDG_STATE_HOME redirect for a trail that a configured audit.path moved:\n%s", got)
 	}
 }
 
@@ -251,5 +338,27 @@ func TestDiagnoseJSONRunAllOmitsExitCode(t *testing.T) {
 	}
 	if got.ExitCode != nil {
 		t.Fatalf("want exit_code omitted under --run all, got %d", *got.ExitCode)
+	}
+}
+
+// A stat error other than "does not exist" must not count as a missing
+// current log: the note would point at the legacy path although the current
+// log may be there, only unreadable. A regular file where the current log's
+// directory should be produces ENOTDIR, a non-NotExist error, without
+// relying on file permissions.
+func TestPreRedirectPathIgnoresNonNotExistError(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "legacy.jsonl")
+	if err := os.WriteFile(legacy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notADir := filepath.Join(dir, "not-a-dir")
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(notADir, "audit.jsonl")
+
+	if got, ok := preRedirectPath(current, legacy); ok {
+		t.Fatalf("preRedirectPath(%q, %q) = %q, true; want false for a stat error that is not NotExist", current, legacy, got)
 	}
 }

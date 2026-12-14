@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/github/license/TNG/oh-my-agentic-coder)](./LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/TNG/oh-my-agentic-coder)](./go.mod)
 
-[![Platforms](https://img.shields.io/badge/platforms-Ubuntu%2024.04%20%7C%20macOS%2015%20%7C%20WSL2-blue)](#supported-osharnesses)
+[![Platforms](https://img.shields.io/badge/platforms-Ubuntu%2026.04%20%7C%20macOS%2026%20%7C%20WSL2-blue)](#supported-osharnesses)
 [![Harnesses](https://img.shields.io/badge/harnesses-opencode%20v1%20%7C%20claude--code%20%7C%20copilot-blue)](#supported-osharnesses)
 [![Experimental harnesses](https://img.shields.io/badge/experimental-opencode%20v2%20%7C%20codex%20%7C%20pi%20%7C%20codewhale-orange)](#supported-osharnesses)
 
@@ -30,13 +30,13 @@ Please use the internal [omac-tng-installer repo](https://bitbucket.int.tngtech.
 
 | Harness                        | OS                           |
 |--------------------------------|------------------------------|
-| **OpenCode v1 CLI** and **Desktop** | Linux Ubuntu 24.04, macOS 15 |
-| **Claude Code**                | Linux Ubuntu 24.04, macOS 15 |
-| **Copilot**                    | Linux Ubuntu 24.04, macOS 15 |
-| **OpenCode v2** (experimental) | Linux Ubuntu 24.04, macOS 15 |
-| **Codex** (experimental)       | Linux Ubuntu 24.04           |
-| **Pi** (experimental)          | Linux Ubuntu 24.04, macOS 15 |
-| **CodeWhale** (experimental)   | Linux Ubuntu 24.04, macOS 15 |
+| **OpenCode v1 CLI** and **Desktop** | Linux Ubuntu 26.04, macOS 26 |
+| **Claude Code**                | Linux Ubuntu 26.04, macOS 26 |
+| **Copilot**                    | Linux Ubuntu 26.04, macOS 26 |
+| **OpenCode v2** (experimental) | Linux Ubuntu 26.04, macOS 26 |
+| **Codex** (experimental)       | Linux Ubuntu 26.04 |
+| **Pi** (experimental)          | Linux Ubuntu 26.04, macOS 26 |
+| **CodeWhale** (experimental)   | Linux Ubuntu 26.04, macOS 26 |
 
 Windows is supported only via WSL2 (Ubuntu 24.04).
 
@@ -51,9 +51,11 @@ The same pages are also readable as plain markdown in the
 
 ## Reporting bugs
 
-Found a bug? Please open a GitHub issue at
-<https://github.com/TNG/oh-my-agentic-coder/issues>. See
-[Reporting a bug](./docs/troubleshooting.md#reporting-a-bug) for the full guide.
+Found a bug? Please open a GitHub issue with the
+[bug report form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=bug.yml).
+See [Reporting a bug](./docs/troubleshooting.md#reporting-a-bug) for the full guide.
+For a feature request or other work, use the
+[feature or task form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=feature.yml).
 
 ## Contributing
 

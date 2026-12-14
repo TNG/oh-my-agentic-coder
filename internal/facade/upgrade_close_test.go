@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // dialWS opens a WebSocket through the facade at addr and completes the
@@ -94,6 +96,7 @@ func (b *busyWS) requireOpen(t *testing.T, what string) {
 // of its own echo upstream, with an idle time far longer than any test.
 func startTwoRouteFacade(t *testing.T) *Facade {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	a, b := startWSUpstream(t, false), startWSUpstream(t, false)
 	f := New("", "127.0.0.1:0", []Route{
 		{Mount: "skill", UpstreamPort: a.port, State: RouteReady, Owner: "skill"},

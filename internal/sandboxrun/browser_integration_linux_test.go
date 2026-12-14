@@ -31,7 +31,9 @@ import (
 func findChromiumForTest() string {
 	home, err := os.UserHomeDir()
 	if err == nil {
-		matches, _ := filepath.Glob(filepath.Join(home, ".cache", "ms-playwright", "chromium-*", "chrome-linux", "chrome"))
+		// chrome-linux*: the folder name depends on the Playwright version
+		// and architecture (chrome-linux, chrome-linux64, chrome-linux-arm64).
+		matches, _ := filepath.Glob(filepath.Join(home, ".cache", "ms-playwright", "chromium-*", "chrome-linux*", "chrome"))
 		if len(matches) > 0 {
 			best := matches[0]
 			for _, m := range matches[1:] {
@@ -71,9 +73,13 @@ func findChromiumForTest() string {
 // browser grant set (binary read + open_port) is sufficient for
 // a headless local-page fetch — no internet, no npm, no Playwright runner.
 //
-// Skips when no Chromium binary is available (CI default runners do not
-// install one). Does NOT use skipOrFailCI: a missing browser is expected
-// outside dedicated jobs.
+// Chromium runs with --no-sandbox, as Playwright starts it by default: on
+// Ubuntu 26.04 the AppArmor profile Ubuntu ships for bwrap removes every
+// capability inside the sandbox, so Chromium's own sandbox cannot start
+// there (it cannot start outside omac either).
+//
+// Skips when no Chromium binary is available. Does NOT use skipOrFailCI:
+// a missing browser is expected on developer machines and in containers.
 func TestIntegrationBrowserHeadlessLocalPage(t *testing.T) {
 	requireBwrap(t)
 	if !LandlockNetSupported() {
@@ -115,6 +121,7 @@ func TestIntegrationBrowserHeadlessLocalPage(t *testing.T) {
 	inner := []string{
 		chrome,
 		"--headless=new",
+		"--no-sandbox",
 		"--disable-gpu",
 		"--no-first-run",
 		"--disable-component-update",
@@ -136,5 +143,21 @@ func TestIntegrationBrowserHeadlessLocalPage(t *testing.T) {
 	}
 	if !strings.Contains(string(out), marker) {
 		t.Errorf("marker %q not found in chromium output:\n%s", marker, out)
+	}
+}
+
+func TestFindChromiumForTestFindsPlaywrightArm64Build(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	chrome := filepath.Join(home, ".cache", "ms-playwright", "chromium-1255", "chrome-linux-arm64", "chrome")
+	if err := os.MkdirAll(filepath.Dir(chrome), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chrome, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := findChromiumForTest(); got != chrome {
+		t.Errorf("findChromiumForTest() = %q, want %q", got, chrome)
 	}
 }

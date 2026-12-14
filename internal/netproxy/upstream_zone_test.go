@@ -13,11 +13,14 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // The upstream parses real CONNECTs, so raw %zones cannot pass unnoticed as
 // they do with a transport sentinel or a fixture that only splits the line.
 func TestUpstreamZonedAddressWire(t *testing.T) {
+	testenv.RequireLoopback(t)
 	for _, ip := range []string{
 		"64:ff9b::808:808", // Unzoned transport control.
 		"64:ff9b::808:808%0",

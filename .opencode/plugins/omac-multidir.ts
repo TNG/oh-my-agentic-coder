@@ -276,8 +276,8 @@ async function createBridge(
         const miss = (sk.missing ?? []).map(sanitizeField).join(", ")
         const cmds = secretsHint(sk.name, sk.missing ?? [])
         const cmdSuffix = cmds
-          ? `**You (the user) must run this in your own terminal** — it prompts for a ` +
-            `masked value the agent cannot type:\n  \`${cmds}\`\n  ` +
+          ? `**You (the user) must run this from a host terminal outside the omac session.** ` +
+            `It prompts for a masked value:\n  \`${cmds}\`\n  ` +
             `That command auto-reloads the running omac serve, so the skill becomes ` +
             `available right after; no restart and no manual reload needed.`
           : `**You (the user) must run \`omac register\` from a host terminal to approve this skill.**`

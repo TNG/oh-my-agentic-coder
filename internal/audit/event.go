@@ -108,7 +108,7 @@ type Event struct {
 	Result string `json:"result,omitempty"` // ok|error summary
 
 	// --- route.state ---
-	State string `json:"state,omitempty"` // pending-credentials|broken|skipped-unregistered
+	State string `json:"state,omitempty"` // pending-credentials|broken|skipped-unregistered|earlier-approval
 }
 
 // bptr / iptr / sptr are small helpers for the pointer-typed optional

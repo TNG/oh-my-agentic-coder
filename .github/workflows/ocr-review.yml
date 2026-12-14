@@ -2,8 +2,13 @@
 name: OCR review
 
 on:
-  # Use the trusted base workflow and files, never executable PR-head content.
-  pull_request_target:
+  # Plain pull_request: fork PRs get no secrets and are skipped below anyway,
+  # and since 2026-12-02 GitHub blocks pull_request_target on public
+  # repositories that have no Actions event policy of their own. The job thus
+  # runs the PR's own copy of this file and of the model probe with the
+  # gateway secret; acceptable only because everyone who reaches it has push
+  # access here and could edit the workflow anyway.
+  pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -31,7 +36,7 @@ jobs:
       SKAINET_INTERNAL: https://api.trustedtokens.eu/v1
       SKAINET_TOKEN: ${{ secrets.TRUSTEDTOKENS_TOKEN }}
     steps:
-      - name: Checkout trusted base
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false

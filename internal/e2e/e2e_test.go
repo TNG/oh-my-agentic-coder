@@ -47,7 +47,6 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -836,32 +835,24 @@ func runAgent(t *testing.T, h harnessConfig, omacBin, home, workdir, prompt stri
 	cmd.Dir = workdir
 	cmd.Env = append(buildAgentEnv(t, h, home), "PWD="+workdir)
 	cmd.Stdin = strings.NewReader("")
-	// The sandboxed harness is a grandchild that inherits the output pipes;
-	// WaitDelay bounds the pipe drain after cancel so a stalled model stream
-	// fails at runTimeout instead of the go-test deadline.
-	cmd.WaitDelay = 30 * time.Second
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 
 	t.Logf("running: omac %s (prompt: %q)", h.Name, truncate(prompt, 80))
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	profPath := filepath.Join(home, ".config", "omac", "sandbox-profiles", "default.json")
 	env := buildAgentEnv(t, h, home)
 	if ctx.Err() == context.DeadlineExceeded {
-		writeSessionArtifacts(t, h, "echo-rest", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+		writeSessionArtifacts(t, h, "echo-rest", home, workdir, prompt, stdout, stderr, env, profPath)
 		t.Fatalf("agent did not exit within %v\nSTDOUT (last 200 lines):\n%s\nSTDERR (last 200 lines):\n%s",
-			runTimeout, tailLines(stdout.String(), 200), tailLines(stderr.String(), 200))
+			runTimeout, tailLines(stdout, 200), tailLines(stderr, 200))
 	}
 	if err != nil {
 		dumpSidecarLogs(t, workdir, home)
-		writeSessionArtifacts(t, h, "echo-rest", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+		writeSessionArtifacts(t, h, "echo-rest", home, workdir, prompt, stdout, stderr, env, profPath)
 		t.Fatalf("omac start failed: %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			err, stdout.String(), stderr.String())
+			err, stdout, stderr)
 	}
-	writeSessionArtifacts(t, h, "echo-rest", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
-	return stdout.String()
+	writeSessionArtifacts(t, h, "echo-rest", home, workdir, prompt, stdout, stderr, env, profPath)
+	return stdout
 }
 
 // runAuditAgent starts omac with the harness and the AUDIT_SECRET env
@@ -887,32 +878,26 @@ func runAuditAgent(t *testing.T, h harnessConfig, omacBin, home, workdir, prompt
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	// Same as runAgent: bound the pipe drain after cancel.
-	cmd.WaitDelay = 30 * time.Second
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
 
 	t.Logf("running: omac %s (prompt: %q)", h.Name, truncate(prompt, 80))
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	profPath := filepath.Join(home, ".config", "omac", "sandbox-profiles", "default.json")
 	if ctx.Err() == context.DeadlineExceeded {
-		writeSessionArtifacts(t, h, "security-audit", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+		writeSessionArtifacts(t, h, "security-audit", home, workdir, prompt, stdout, stderr, env, profPath)
 		t.Fatalf("agent did not exit within %v\nSTDOUT (last 200 lines):\n%s\nSTDERR (last 200 lines):\n%s",
-			runTimeout, tailLines(stdout.String(), 200), tailLines(stderr.String(), 200))
+			runTimeout, tailLines(stdout, 200), tailLines(stderr, 200))
 	}
 	if err != nil {
 		dumpSidecarLogs(t, workdir, home)
-		writeSessionArtifacts(t, h, "security-audit", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+		writeSessionArtifacts(t, h, "security-audit", home, workdir, prompt, stdout, stderr, env, profPath)
 		t.Fatalf("omac start failed: %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			err, stdout.String(), stderr.String())
+			err, stdout, stderr)
 	}
-	writeSessionArtifacts(t, h, "security-audit", home, workdir, prompt, stdout.String(), stderr.String(), env, profPath)
+	writeSessionArtifacts(t, h, "security-audit", home, workdir, prompt, stdout, stderr, env, profPath)
 	// Audit assertions need both stdout (agent's response) and stderr
 	// (where opencode --print-logs sends tool output, including the
 	// audit.sh probe results). Return the combined output.
-	return stdout.String() + "\n" + stderr.String()
+	return stdout + "\n" + stderr
 }
 
 // buildAgentEnv constructs the environment for the omac start subprocess.

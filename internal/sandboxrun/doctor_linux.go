@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -36,13 +37,20 @@ func DoctorNotes() []string {
 			"[warn] Landlock ABI %d < %d (kernel < 6.7): network.enforcement is already \"env-only\" — advisory filtering active",
 			abi, landlockNetABI)}
 	}
+	return oldKernelNotes(abi, kernelVersionString(), osinfo.Detect())
+}
+
+// oldKernelNotes is doctor's advice for a kernel that cannot enforce the
+// network policy. The kernel facts are parameters so the text can be tested
+// on any kernel.
+func oldKernelNotes(abi int, kernel string, host osinfo.OS) []string {
 	return []string{
 		fmt.Sprintf(
 			"[warn] Landlock ABI %d (%s): network enforcement needs ABI %d (Linux >= 6.7,"+
 				" e.g. Ubuntu 24.04 LTS, Fedora 40+); omac start will fail with the default profile.",
-			abi, kernelVersionString(), landlockNetABI),
-		landlockFixA(osinfo.Detect()),
-		"       Fix B: set enforcement to env-only in ~/.config/omac/sandbox-profiles/default.json:",
+			abi, kernel, landlockNetABI),
+		landlockFixA(host),
+		"       Fix B: set enforcement to env-only in " + pathutil.SandboxProfileHint("default.json") + ":",
 		`         {"network": {"enforcement": "env-only"}}`,
 		"       (env-only: filtering via the omac proxy, not the kernel — advisory only)",
 	}

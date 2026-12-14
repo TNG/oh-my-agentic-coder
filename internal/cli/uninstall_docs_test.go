@@ -102,22 +102,24 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 	}
 	unset(append(harnessHomes, "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR")...)
 
-	// omac's own folders, at their defaults and with XDG_CONFIG_HOME set.
-	// The page names folders, not the files in them, so each check only
-	// confirms that a writer's folder is named. Writers that share a folder
-	// are checked once, together.
+	// omac's own folders, at their defaults and with the XDG variables that
+	// move them set. The page names folders, not the files in them, so each
+	// check only confirms that a writer's folder is named. Writers that share
+	// a folder are checked once, together.
 	const general = "On every system"
-	cache, err := toolcache.DescribeShared()
-	if err != nil {
-		t.Fatal(err)
-	}
-	check(general, filepath.Dir(cache.Dir), "toolcache.DescribeShared")
-	check(general, filepath.Dir(must(sandboxrun.DiagLogPath())), "sandboxrun.DiagLogPath")
-	check(general, filepath.Dir(must(sandboxprofile.ProfileDir())), "sandboxprofile.ProfileDir")
 	for _, xdg := range []bool{false, true} {
 		if xdg {
 			redirect("XDG_CONFIG_HOME")
+			redirect("XDG_STATE_HOME")
+			redirect("XDG_CACHE_HOME")
 		}
+		cache, err := toolcache.DescribeShared()
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(general, filepath.Dir(cache.Dir), "toolcache.DescribeShared")
+		check(general, filepath.Dir(must(sandboxrun.DiagLogPath())), "sandboxrun.DiagLogPath")
+		check(general, filepath.Dir(must(sandboxprofile.ProfileDir())), "sandboxprofile.ProfileDir")
 		writers := map[string][]string{}
 		for _, w := range []struct{ dir, name string }{
 			{registry.GlobalDir(), "registry.GlobalDir"},
@@ -130,7 +132,7 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 			check(general, dir, strings.Join(names, ", "))
 		}
 	}
-	unset("XDG_CONFIG_HOME")
+	unset("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
 
 	// Files in each project, relative to the project folder.
 	check(general, registry.Path(""), "registry.Path")

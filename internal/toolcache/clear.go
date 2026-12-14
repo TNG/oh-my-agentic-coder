@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 type ClearStatus string
@@ -77,6 +79,15 @@ func ClearAll() ([]ClearResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	results, err := clearRoot(root)
+	if err != nil {
+		return results, err
+	}
+	return append(results, legacyRootResult()...), nil
+}
+
+// clearRoot removes every inactive scope below the current cache root.
+func clearRoot(root string) ([]ClearResult, error) {
 	info, err := os.Lstat(root)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -437,11 +448,41 @@ func rootEntries(root *os.Root) ([]os.DirEntry, error) {
 }
 
 func persistentRoot() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	return pathutil.CacheDir()
+}
+
+// legacyRootResult reports a cache tree at the location omac used before it
+// followed XDG_CACHE_HOME (#564): when the variable now redirects the root
+// elsewhere, no omac command manages the old tree anymore, so clear --all
+// points the user at the leftover space instead of leaving it invisible.
+// LegacyCacheDir owns the whole same-directory rule — a tree that only
+// spells the current root differently (a symlink, a case-insensitive
+// volume) is the live root, not a leftover — and neither is the host root
+// seen by a nested omac: its XDG_CACHE_HOME is omac's own injection into
+// the sandbox, not a user redirect.
+func legacyRootResult() []ClearResult {
+	if os.Getenv("OMAC_CACHE_DIR") != "" {
+		return nil
 	}
-	return filepath.Join(home, ".cache", "omac"), nil
+	legacy := pathutil.LegacyCacheDir()
+	if legacy == "" {
+		return nil
+	}
+	// XDG_CACHE_HOME may point inside the old default (for example
+	// "$HOME/.cache/omac"), which puts the current root below the legacy
+	// tree: that tree holds the live root and is not leftover space.
+	if current, err := pathutil.CacheDir(); err == nil && pathutil.Under(legacy, current) {
+		return nil
+	}
+	info, err := os.Lstat(legacy)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return []ClearResult{{
+		Path:   legacy,
+		Status: ClearSkipped,
+		Reason: "cache root used before XDG_CACHE_HOME support; not below the current cache root",
+	}}
 }
 
 func isDigest(name string) bool {

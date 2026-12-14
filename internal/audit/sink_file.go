@@ -6,12 +6,16 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/safeio"
 )
 
 // fileSink is the authoritative append-only JSON Lines sink. It opens the
-// file O_APPEND|O_CREATE|O_WRONLY with mode 0600. Each record is written
-// as a single Write call (body + newline in one buffer) so concurrent
-// O_APPEND writers on the same file cannot interleave within a record.
+// file O_APPEND|O_CREATE|O_WRONLY|O_NOFOLLOW|O_NONBLOCK with mode 0600 and
+// refuses anything that is not a regular file (see openFileSink). Each
+// record is written as a single Write call (body + newline in one buffer)
+// so concurrent O_APPEND writers on the same file cannot interleave within
+// a record.
 type fileSink struct {
 	mu sync.Mutex
 	f  *os.File
@@ -19,15 +23,20 @@ type fileSink struct {
 }
 
 // openFileSink creates the parent dir (0700), opens the file (0600), and
-// returns the sink. A failure here is fatal for strict mode and reported
-// to the caller.
+// returns the sink. safeio.OpenRegularFile refuses a symlink and anything
+// that is not a regular file at the audit path: XDG_STATE_HOME can move
+// the log into a sandbox-writable tree, and a link planted there would
+// make omac append audit lines into any host file the user can write,
+// while a FIFO (the same actor can plant) would hang the write-side open
+// or divert the trail into a pipe. A failure here is fatal for strict
+// mode and reported to the caller.
 func openFileSink(path string) (*fileSink, error) {
 	if err := ensureDir(path); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := safeio.OpenRegularFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("audit: open %s: %w", path, err)
+		return nil, fmt.Errorf("audit: %w", err)
 	}
 	return newFileSink(f, nil), nil
 }

@@ -7,9 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/safeio"
 	"golang.org/x/term"
 )
 
@@ -26,22 +27,48 @@ type diagSink struct {
 	stderr io.Writer
 }
 
-// newDiagSink picks the diagnostics destination. When stderr is not a
-// terminal (CI, pipes, tests) diagnostics stay on stderr. When it is a
-// terminal, they go to ~/.local/state/omac/sandbox.log (created with
-// O_APPEND so concurrent sandboxes interleave whole lines).
-func newDiagSink(stderr io.Writer) *diagSink {
+// newDiagSinkWithLog picks the diagnostics destination. When stderr is
+// not a terminal (CI, pipes, tests) diagnostics stay on stderr. When it
+// is a terminal, they go to the sandbox log in omac's state directory
+// ($XDG_STATE_HOME/omac/sandbox.log, default ~/.local/state/omac/sandbox.log;
+// created with O_APPEND so concurrent sandboxes interleave whole lines),
+// unless logPath names another file: the launch parent passes the host
+// state dir's path explicitly, so a pinned XDG_STATE_HOME in this
+// process's env (the opencode v2 service pin) cannot drag the session log
+// into the per-launch tmp the parent removes on exit. When the log path
+// cannot be resolved or the file cannot be opened, a warning goes to
+// stderr before the inner harness takes over the terminal, and
+// diagnostics stay on the terminal.
+func newDiagSinkWithLog(stderr io.Writer, logPath string) *diagSink {
+	f, isFile := stderr.(*os.File)
+	return newDiagSinkForTTYPath(stderr, isFile && term.IsTerminal(int(f.Fd())), logPath)
+}
+
+// newDiagSinkForTTY is newDiagSinkWithLog with the terminal decision made
+// by the caller and the default log path, so tests can drive the logging
+// paths (and their fallback warnings) without a real controlling terminal.
+func newDiagSinkForTTY(stderr io.Writer, isTTY bool) *diagSink {
+	return newDiagSinkForTTYPath(stderr, isTTY, "")
+}
+
+// newDiagSinkForTTYPath is newDiagSinkWithLog with the terminal decision
+// and the log path both made by the caller.
+func newDiagSinkForTTYPath(stderr io.Writer, isTTY bool, logPath string) *diagSink {
 	d := &diagSink{w: stderr, stderr: stderr}
-	f, isTTY := stderr.(*os.File)
-	if !isTTY || !term.IsTerminal(int(f.Fd())) {
+	if !isTTY {
 		return d
 	}
-	path, err := defaultDiagLogPath()
-	if err != nil {
-		return d
+	path := logPath
+	if path == "" {
+		var err error
+		if path, err = defaultDiagLogPath(); err != nil {
+			warnLogFallback(stderr, "cannot resolve the sandbox log path: %v", err)
+			return d
+		}
 	}
 	lf, err := openDiagFile(path)
 	if err != nil {
+		warnLogFallback(stderr, "cannot open the sandbox log %s: %v", path, err)
 		return d
 	}
 	d.w = lf
@@ -50,29 +77,50 @@ func newDiagSink(stderr io.Writer) *diagSink {
 	return d
 }
 
+// warnLogFallback explains, before the inner harness starts its TUI, why
+// runtime notices will keep appearing on the terminal instead of the log
+// `omac diagnose` points at.
+func warnLogFallback(stderr io.Writer, format string, args ...any) {
+	fmt.Fprintf(stderr, "omac sandbox: warning: "+format+"; runtime notices stay on this terminal\n", args...)
+}
+
 // openDiagFile creates the diagnostics log's parent dir and opens the file
 // itself, isolated from newDiagSink's terminal-detection gate so a test can
 // exercise the file modes directly without needing a real controlling
-// terminal.
+// terminal. safeio.OpenRegularFile refuses a symlink and a FIFO planted
+// at the path — the write-side open would otherwise block until a reader
+// appears, silently hanging every later launch.
 func openDiagFile(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	return safeio.OpenRegularFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
 // DiagLogPath returns the path of the sandbox runtime diagnostics log
-// (~/.local/state/omac/sandbox.log), where per-connection allow/deny
+// ($XDG_STATE_HOME/omac/sandbox.log, default
+// ~/.local/state/omac/sandbox.log), where per-connection allow/deny
 // decisions are recorded during TTY sessions. `omac diagnose` uses it to
 // point users at the raw human-readable log.
 func DiagLogPath() (string, error) { return defaultDiagLogPath() }
 
 func defaultDiagLogPath() (string, error) {
-	home, err := os.UserHomeDir()
+	dir, err := pathutil.StateDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "state", "omac", "sandbox.log"), nil
+	return filepath.Join(dir, "sandbox.log"), nil
+}
+
+// LegacyDiagLogPath returns the sandbox log path omac resolved before
+// XDG_STATE_HOME redirected the state directory. `omac diagnose` points
+// there when the log at the current path does not exist yet.
+func LegacyDiagLogPath() (string, error) {
+	dir, err := pathutil.HomeStateDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "sandbox.log"), nil
 }
 
 // Logf writes one diagnostic line (file or stderr, per sink mode),

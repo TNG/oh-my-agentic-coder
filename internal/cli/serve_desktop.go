@@ -66,6 +66,9 @@ type desktopServe struct {
 	cancel context.CancelFunc // ends the wait for the server
 	done   chan struct{}      // closed when the listing goroutine ends
 	listed bool               // set by the listing goroutine; read after done
+	// removed is closed when the Desktop removal stop started has finished,
+	// also after stop gave up waiting for it, so a test can wait for it.
+	removed chan struct{}
 }
 
 // newDesktopServe checks the arguments --for-opencode-desktop is combined
@@ -307,11 +310,16 @@ func (d *desktopServe) stop() {
 		defer signal.Stop(d.held)
 		d.cancel()
 		<-d.done
-		removed := make(chan error, 1)
-		go func() { removed <- opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password) }()
+		d.removed = make(chan struct{})
+		var removeErr error
+		go func() {
+			removeErr = opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password)
+			close(d.removed)
+		}()
 		var err error
 		select {
-		case err = <-removed:
+		case <-d.removed:
+			err = removeErr
 		case <-time.After(d.removeWait):
 			err = fmt.Errorf("still waiting after %s", d.removeWait)
 		}

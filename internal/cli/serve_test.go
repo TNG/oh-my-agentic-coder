@@ -1104,6 +1104,9 @@ func TestRunServeRetainsCacheLockAndAllowsOnlyScope(t *testing.T) {
 	// Runtime dir now lives under XDG_RUNTIME_DIR (not TMPDIR). Use a short
 	// path so the bridge socket stays under the 108-char Unix socket limit.
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	// The cache root must sit outside TMPDIR too — the baseline grants the
+	// sandbox $TMPDIR, which this test has just repointed at shortTmp.
+	outsideBaselineCacheHome(t)
 
 	workdir := t.TempDir()
 	argsPath := filepath.Join(t.TempDir(), "args")
@@ -1247,6 +1250,9 @@ func TestServeRefusesWithoutTerminal(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(shortTmp) })
 	t.Setenv("TMPDIR", shortTmp)
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	// The cache root must clear the cache-root gate so the launch reaches
+	// the .env scan this test is about; see outsideBaselineCacheHome.
+	outsideBaselineCacheHome(t)
 
 	workdir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -1655,5 +1661,20 @@ func TestPreactivationLeavesDirTokenForFirstClient(t *testing.T) {
 	}
 	if again, _ := s.activate(wd); again["dir_token"] != nil {
 		t.Error("dir_token handed out twice")
+	}
+}
+
+// TestServeBrokenRouteNamesTheRegisteredCopy: serve's spawn gate hands
+// the agent the same copy-selecting command the launch report prints.
+func TestServeBrokenRouteNamesTheRegisteredCopy(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	stageRefusedSkill(t, wd, "foo", filepath.Join(".opencode", "skills", "foo"))
+	manifest, err := s.activate(wd)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if got := fmt.Sprint(manifest); !strings.Contains(got, "`omac register foo --harness opencode`") {
+		t.Errorf("manifest lacks the harness-aware command:\n%s", got)
 	}
 }

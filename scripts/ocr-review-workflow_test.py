@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guard the privileged OCR workflow's trust boundary and configuration."""
+"""Guard the OCR workflow's trust boundary and configuration."""
 
 import os
 from pathlib import Path
@@ -23,8 +23,8 @@ class OCRWorkflowTest(unittest.TestCase):
         cls.steps = cls.job["steps"]
 
     def test_only_same_repository_nondraft_prs_targeting_main(self):
-        self.assertEqual(set(self.workflow["on"]), {"pull_request_target"})
-        trigger = self.workflow["on"]["pull_request_target"]
+        self.assertEqual(set(self.workflow["on"]), {"pull_request"})
+        trigger = self.workflow["on"]["pull_request"]
         self.assertEqual(trigger["branches"], ["main"])
         self.assertEqual(
             set(trigger["types"]),
@@ -46,7 +46,8 @@ class OCRWorkflowTest(unittest.TestCase):
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
         self.assertNotIn("ref", checkout["with"])
-        # Local scripts run only from the trusted base checkout.
+        # Besides the gateway check and the publication check, the job runs
+        # only the model probe (and the resolver script it calls).
         self.assertEqual(
             [s.get("id") for s in self.steps if "run" in s],
             ["configure", "model", "publication"],

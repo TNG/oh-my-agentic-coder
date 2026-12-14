@@ -198,6 +198,10 @@ func runDoctor(args []string, env *Env) int {
 		}
 	}
 
+	// Spawn-gate status: which registered skills `omac start` would mount as
+	// unavailable, with the command that fixes each (issue #514).
+	doctorSpawnGate(env, reg)
+
 	// Inner harness binary status.
 	doctorHarnessBinaries(env)
 
@@ -214,7 +218,9 @@ func runDoctor(args []string, env *Env) int {
 		head := prof.Command[0]
 		if head == "{{self}}" {
 			fmt.Fprintf(env.Stdout, "[ok] sandbox profile %q uses the built-in sandbox\n", profName)
-			doctorBuiltinSandbox(env)
+			if !doctorBuiltinSandbox(env) {
+				failures++
+			}
 		} else if _, err := exec.LookPath(head); err != nil {
 			fmt.Fprintf(env.Stdout, "[warn] sandbox profile %q head %q not on $PATH\n", profName, head)
 		} else {
@@ -245,6 +251,57 @@ func runDoctor(args []string, env *Env) int {
 		return ExitConfigInvalid
 	}
 	return ExitOK
+}
+
+// doctorSpawnGate runs the launch's spawn-approval gate over every registered
+// skill and prints the refusals as warnings, grouped the way the launch report
+// groups them, with the harness-aware `omac register` command per skill. It is
+// advisory: a skill the gate refuses is still a supported state (the session
+// launches without it), so it never affects doctor's exit code.
+//
+// It hashes each skill tree once, which the readiness loop above avoids
+// (SkipBundleHash); the gate cannot answer without the hash, and `omac
+// register` walks the same tree anyway.
+func doctorSpawnGate(env *Env, reg *registry.Registry) {
+	if len(reg.Registered) == 0 {
+		return // nothing to check; an "[ok] 0 skill(s)" line would be noise
+	}
+	var problems []skillstate.Problem
+	for _, e := range reg.Registered {
+		absDir := e.SkillDir
+		if !filepath.IsAbs(absDir) {
+			absDir = filepath.Join(env.Workdir, absDir)
+		}
+		if _, refusal := approvedSpawnDir(skillCopyOf(e, absDir, env.Workdir), ""); refusal != nil {
+			problems = append(problems, refusalProblem(e.Name, refusal))
+		}
+	}
+	if len(problems) == 0 {
+		fmt.Fprintf(env.Stdout, "[ok] skill approvals: %d skill(s) approved with a current snapshot\n", len(reg.Registered))
+		return
+	}
+	problems = sanitizeProblems(problems)
+	for _, c := range spawnRefusalClasses {
+		var rows []skillstate.Problem
+		for _, p := range problems {
+			if p.Kind == c.kind {
+				rows = append(rows, p)
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		fmt.Fprintln(env.Stdout, c.doctorHeader(len(rows)))
+		for _, p := range rows {
+			// A class without a command (could not be checked) shows the
+			// cause of that one skill instead of a remedy.
+			what := p.Fix
+			if what == "" {
+				what = p.Detail
+			}
+			fmt.Fprintf(env.Stdout, "  [warn] %-20s %s\n", p.Skill, what)
+		}
+	}
 }
 
 // doctorProfileLint runs the profileaudit static linter over the resolved
@@ -390,12 +447,18 @@ func doctorBuiltinSkills(env *Env) {
 	}
 }
 
+// checkSandboxPlatform is sandboxrun.CheckPlatform; tests replace it so
+// doctor's result does not depend on the test host's sandbox.
+var checkSandboxPlatform = sandboxrun.CheckPlatform
+
 // doctorBuiltinSandbox reports the platform prerequisites of the
 // built-in sandbox: kernel backend availability (hard requirement) and
-// dialog backend availability for the network prompt (warning only).
-func doctorBuiltinSandbox(env *Env) {
-	if err := sandboxrun.CheckPlatform(); err != nil {
-		fmt.Fprintf(env.Stdout, "[fail] built-in sandbox: %v\n", err)
+// dialog backend availability for the network prompt (warning only). It
+// returns whether the kernel backend is available.
+func doctorBuiltinSandbox(env *Env) bool {
+	platformErr := checkSandboxPlatform()
+	if platformErr != nil {
+		fmt.Fprintf(env.Stdout, "[fail] built-in sandbox: %v\n", platformErr)
 	} else {
 		fmt.Fprintln(env.Stdout, "[ok] built-in sandbox: kernel backend available")
 	}
@@ -407,6 +470,7 @@ func doctorBuiltinSandbox(env *Env) {
 	} else {
 		fmt.Fprintln(env.Stdout, "[warn] network prompt: no dialog backend (osascript/zenity/kdialog); prompts fall back to the on_unavailable policy (default: deny)")
 	}
+	return platformErr == nil
 }
 
 // doctorHarnessBinaries reports which harness binaries are on $PATH.
@@ -477,10 +541,8 @@ func doctorSandboxProfileWarnings(env *Env, lc config.LauncherConfig) {
 		}
 		if denied := sandboxprofile.DeniedBaseVars(p.Environment.DenyVars); len(denied) > 0 {
 			fmt.Fprintf(env.Stdout, "  [warn] sandbox profile %q denies operational base var(s): %s\n", profName, strings.Join(denied, ", "))
-			fmt.Fprintln(env.Stdout, "         impact:      deny_vars wins over everything (allowlist, \"*\", and omac's injected")
-			fmt.Fprintln(env.Stdout, "                      overlay), so these are stripped. They are the operational minimum a")
-			fmt.Fprintln(env.Stdout, "                      sandboxed harness needs (HOME/PATH/TERM/…); removing them will likely")
-			fmt.Fprintln(env.Stdout, "                      break it.")
+			fmt.Fprintln(env.Stdout, "         impact:      deny_vars can strip variables a sandboxed harness needs to run")
+			fmt.Fprintln(env.Stdout, "                      (HOME/PATH/TERM/…). The hidden-config marker is exempt.")
 			fmt.Fprintln(env.Stdout, "         remediation: drop these entries from environment.deny_vars unless the removal is")
 			fmt.Fprintln(env.Stdout, "                      deliberate.")
 		}

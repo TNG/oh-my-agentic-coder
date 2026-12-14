@@ -193,10 +193,36 @@ func TestFormatUsernsDiagnosis(t *testing.T) {
 				"AppArmor is restricting unprivileged user namespaces",
 				"kernel.apparmor_restrict_unprivileged_userns=1",
 				"/etc/apparmor.d/bwrap",
+				"    /usr/bin/bwrap flags=(unconfined) {\n      userns,\n    }\n",
 				"apparmor_parser -r /etc/apparmor.d/bwrap",
 				"sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
 			},
 			notSubs: []string{"unprivileged_userns_clone"},
+		},
+		{
+			name: "ubuntu 26.04 ships a profile, omac's from 24.04 conflicts",
+			state: usernsState{
+				runErr: bwrapErr, firstOutLine: bwrapMsg,
+				apparmor: 1, apparmorKnown: true,
+				ubuntuProfile: true, omacProfile: true,
+			},
+			wantSubs: []string{
+				bwrapMsg,
+				"two AppArmor profiles claim /usr/bin/bwrap",
+				"/etc/apparmor.d/bwrap-userns-restrict",
+				"sudo apparmor_parser -R /etc/apparmor.d/bwrap && sudo rm /etc/apparmor.d/bwrap",
+			},
+			notSubs: []string{"Create /etc/apparmor.d/bwrap", "Fix B"},
+		},
+		{
+			name: "ubuntu 26.04 profile alone never gets advice to add omac's",
+			state: usernsState{
+				runErr: bwrapErr, firstOutLine: bwrapMsg,
+				apparmor: 1, apparmorKnown: true,
+				ubuntuProfile: true,
+			},
+			wantSubs: []string{"unprivileged user namespaces are unavailable here"},
+			notSubs:  []string{"two AppArmor profiles", "Create /etc/apparmor.d/bwrap", "Fix B"},
 		},
 		{
 			name: "apparmor knob present but disabled -> generic",
@@ -265,5 +291,31 @@ func TestFormatUsernsDiagnosis(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestQuickStartShowsTheDiagnosisCommands keeps the AppArmor setup in the
+// quick start and the commands the bwrap diagnosis prints in step, so a
+// change to one fails until the other follows.
+func TestQuickStartShowsTheDiagnosisCommands(t *testing.T) {
+	data, err := os.ReadFile("../../docs/getting-started/quick-start.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The quick start nests its commands in a list, so compare without
+	// leading spaces.
+	unindent := func(text string) string {
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			lines[i] = strings.TrimLeft(line, " ")
+		}
+		return strings.Join(lines, "\n")
+	}
+	// A checkout on Windows, as in the WSL2 CI job, has CRLF line endings.
+	doc := unindent(strings.ReplaceAll(string(data), "\r\n", "\n"))
+	for _, want := range []string{omacBwrapProfileText, removeOmacBwrapProfileCmd, ubuntuBwrapProfile} {
+		if !strings.Contains(doc, unindent(want)) {
+			t.Errorf("docs/getting-started/quick-start.md does not show %q", want)
+		}
 	}
 }

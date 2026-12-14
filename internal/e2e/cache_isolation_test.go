@@ -108,23 +108,20 @@ func runOmacShell(t *testing.T, omacBin, home, workdir string, extraArgs []strin
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			code = ee.ExitCode()
 		} else {
-			t.Fatalf("exec omac: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout.String(), stderr.String())
+			t.Fatalf("exec omac: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout, stderr)
 		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("omac start timed out after %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			cacheRunTimeout, stdout.String(), stderr.String())
+			cacheRunTimeout, stdout, stderr)
 	}
-	return stdout.String() + "\n" + stderr.String(), code
+	return stdout + "\n" + stderr, code
 }
 
 // runOmacServeShell launches `omac serve claude-code --inner /bin/sh -- <argv>`.
@@ -145,23 +142,20 @@ func runOmacServeShell(t *testing.T, omacBin, home, workdir string, extraArgs []
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			code = ee.ExitCode()
 		} else {
-			t.Fatalf("exec omac serve: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout.String(), stderr.String())
+			t.Fatalf("exec omac serve: %v\nSTDOUT:\n%s\nSTDERR:\n%s", err, stdout, stderr)
 		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("omac serve timed out after %v\nSTDOUT:\n%s\nSTDERR:\n%s",
-			cacheRunTimeout, stdout.String(), stderr.String())
+			cacheRunTimeout, stdout, stderr)
 	}
-	return stdout.String() + "\n" + stderr.String(), code
+	return stdout + "\n" + stderr, code
 }
 
 // cacheTestHome prepares a temp HOME with the minimal directory layout
@@ -172,17 +166,25 @@ func runOmacServeShell(t *testing.T, omacBin, home, workdir string, extraArgs []
 // cleanup).
 func cacheTestHome(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	// Outside every platform baseline's write tree (see e2eShortBase): a
+	// t.TempDir() home sits inside the darwin baseline's temp-tree grant
+	// on macOS, and the cache home would then fall inside a
+	// sandbox-writable grant — the gate would refuse every launch in this
+	// suite.
+	home := e2eShortBase(t, "omac-e2e-home-")
 	for _, dir := range []string{
-		".cache", ".local/share", ".local/state", ".config",
+		".local/share", ".local/state", ".config",
 		".claude", ".cargo/bin", ".rustup",
 	} {
 		if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := os.MkdirAll(e2eCacheHome(home), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		_ = filepath.WalkDir(filepath.Join(home, ".cache"), func(path string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(e2eCacheHome(home), func(path string, d os.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -199,7 +201,7 @@ func cacheTestHome(t *testing.T) string {
 // workdir read+write, blocks network, and adds extraRead as read-only paths
 // and extraAllow as writable paths.
 //
-// The profile deliberately does NOT grant ~/.cache: omac injects the
+// The profile deliberately does NOT grant the cache home: omac injects the
 // resolved cache leaf as an --allow path at launch time (see start.go's
 // injectSandboxFlag), so the broad cache root must stay ungranted to
 // preserve isolation. extraAllow is for writable test-specific paths; the pip
@@ -679,7 +681,7 @@ func TestE2ECacheEphemeralStartsEmptyAndCleansUp(t *testing.T) {
 	}
 
 	// Persistent cache root must not exist after ephemeral runs.
-	persistentRoot := filepath.Join(home, ".cache", "omac")
+	persistentRoot := filepath.Join(e2eCacheHome(home), "omac")
 	if _, err := os.Stat(persistentRoot); err == nil {
 		entries, _ := os.ReadDir(persistentRoot)
 		for _, e := range entries {
@@ -776,10 +778,7 @@ func runOmacShellWithEnv(t *testing.T, omacBin, home, workdir string, extraArgs,
 	env = append(env, "PWD="+workdir)
 	cmd.Env = env
 	cmd.Stdin = strings.NewReader("")
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
+	stdout, stderr, err := runCapturedCommand(t, cmd)
 	code := 0
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -788,7 +787,7 @@ func runOmacShellWithEnv(t *testing.T, omacBin, home, workdir string, extraArgs,
 			t.Fatalf("exec omac: %v", err)
 		}
 	}
-	return stdout.String() + "\n" + stderr.String(), code
+	return stdout + "\n" + stderr, code
 }
 
 // TestE2ECacheMainAndLinkedWorktreesAreIsolated: a marker written
@@ -841,7 +840,7 @@ func TestE2ECacheMainAndLinkedWorktreesAreIsolated(t *testing.T) {
 }
 
 // TestE2ECachePersistentFailureSuggestsEphemeral: an unsafe symlink at
-// ~/.cache/omac makes persistent launch fail (with a hint about
+// <XDG_CACHE_HOME>/omac makes persistent launch fail (with a hint about
 // --ephemeral-cache); retrying with --ephemeral-cache succeeds.
 func TestE2ECachePersistentFailureSuggestsEphemeral(t *testing.T) {
 	skipIfSandboxUnavailable(t)
@@ -850,9 +849,13 @@ func TestE2ECachePersistentFailureSuggestsEphemeral(t *testing.T) {
 	writeCacheTestProfile(t, home, nil, nil, 0)
 	omacBin := buildOmac(t)
 
-	// Place an unsafe symlink at ~/.cache/omac.
-	cacheDir := filepath.Join(home, ".cache")
-	target := t.TempDir()
+	// Place an unsafe symlink at <XDG_CACHE_HOME>/omac. The target must sit
+	// outside every baseline write tree (see e2eShortBase): the cache-root
+	// gate resolves the root through the symlink, and on macOS a t.TempDir()
+	// target inside the darwin temp tree would make the gate refuse
+	// before the symlink preflight can suggest --ephemeral-cache.
+	cacheDir := e2eCacheHome(home)
+	target := e2eShortBase(t, "omac-cache-target-")
 	if err := os.Chmod(target, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -5,10 +5,17 @@
 package testbuild
 
 import (
+	"context"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+// buildTimeout bounds one go build invocation. A build that hangs (for example
+// on a stale build-cache lock or an unresponsive mount) would otherwise run
+// into the go-test deadline and take the whole suite's remaining budget.
+const buildTimeout = 5 * time.Minute
 
 // Build describes one binary to compile.
 type Build struct {
@@ -33,9 +40,18 @@ func Binary(tb testing.TB, b Build) string {
 	// wherever git rejects the checkout, e.g. one owned by another user.
 	args := append([]string{"build"}, b.Flags...)
 	args = append(args, "-buildvcs=false", "-o", out, b.Package)
-	cmd := exec.Command("go", args...)
+	ctx, cancel := context.WithTimeout(tb.Context(), buildTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = b.Dir
-	if output, err := cmd.CombinedOutput(); err != nil {
+	// CombinedOutput uses a pipe; a compiler or linker child that outlives the
+	// go command keeps it open and blocks the read side of the pipe.
+	cmd.WaitDelay = 30 * time.Second
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			tb.Fatalf("go build %s: did not finish within %v\n%s", b.Package, buildTimeout, output)
+		}
 		tb.Fatalf("go build %s: %v\n%s", b.Package, err, output)
 	}
 	return out

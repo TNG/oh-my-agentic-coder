@@ -5,8 +5,8 @@
 // It holds the paths and file names the user dismissed in the mid-session
 // protected-file dialog.
 //
-// The file lives next to the other global omac state
-// (~/.config/omac/prefs.yaml, honoring $XDG_CONFIG_HOME) and is written
+// The file lives next to the other global omac state (prefs.yaml in
+// GlobalDir) and is written
 // atomically (temp-file + rename, mode 0600), mirroring
 // internal/skillconfig.
 package prefs
@@ -154,19 +154,14 @@ func validProjectName(name string) bool {
 	return name != "" && name != "." && name != ".." && name == filepath.Base(name)
 }
 
-// GlobalDir returns the directory holding user-global omac preferences.
-// It honors $XDG_CONFIG_HOME (falling back to $HOME/.config) with an
-// "omac" leaf, matching the launcher/skill-config global location. An
-// empty string means no global directory could be resolved.
+// GlobalDir returns omac's config directory (pathutil.ConfigDir), or "" when
+// it cannot be resolved.
 func GlobalDir() string {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "omac")
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	dir, err := pathutil.ConfigDir()
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "omac")
+	return dir
 }
 
 // Path returns the user-global prefs file path, or "" when no global
@@ -214,7 +209,7 @@ func Save(s *Store) error {
 	}
 	dir := GlobalDir()
 	if dir == "" {
-		return fmt.Errorf("prefs: no global config directory available (set $HOME or $XDG_CONFIG_HOME)")
+		return fmt.Errorf("prefs: no global config directory available (set $HOME, or $XDG_CONFIG_HOME to an absolute path)")
 	}
 	return registry.WithLockAt(dir, filepath.Join(dir, "prefs.yaml.lock"), func() error {
 		latest, err := Load()

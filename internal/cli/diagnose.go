@@ -80,6 +80,15 @@ func runDiagnose(args []string, env *Env) int {
 	} else if events, readErr = audit.ReadFile(auditPath); readErr != nil {
 		if os.IsNotExist(readErr) {
 			auditNote = "no audit trail yet — run `omac start` first, then re-run `omac diagnose`"
+			// The redirect wording fits only the default resolution: a
+			// configured audit.path moved the trail, not XDG_STATE_HOME,
+			// so blame no variable the user never set.
+			if defPath, _ := audit.DefaultPath(); auditPath == defPath {
+				homeAudit, _ := audit.HomeDefaultPath()
+				if legacy, ok := preRedirectPath(auditPath, homeAudit); ok {
+					auditNote = fmt.Sprintf("no audit trail yet at %s — XDG_STATE_HOME redirects omac's state directory; runs from before the redirect are recorded at %s", auditPath, legacy)
+				}
+			}
 		} else {
 			fmt.Fprintln(env.Stderr, "omac diagnose: read audit log:", readErr)
 			return ExitIOError
@@ -94,24 +103,30 @@ func runDiagnose(args []string, env *Env) int {
 	report := diagnose.Build(pol, decisions, netproxy.MatchDomainList)
 
 	logPath, _ := sandboxrun.DiagLogPath()
+	legacyLog, _ := sandboxrun.LegacyDiagLogPath()
+	var sandboxLogNote string
+	if legacy, ok := preRedirectPath(logPath, legacyLog); ok {
+		sandboxLogNote = fmt.Sprintf("no sandbox log yet at %s — XDG_STATE_HOME redirects omac's state directory; TTY-session logs from before the redirect are at %s", logPath, legacy)
+	}
 	var exitCode *int
 	if *runSel != "all" {
 		exitCode = runExitCode(events, runID)
 	}
 	view := diagnoseView{
-		Version:     env.Version,
-		OS:          osinfo.Detect().String(),
-		Workdir:     env.Workdir,
-		ProfileName: profile.Meta.Name,
-		ProfilePath: profPath,
-		Policy:      pol,
-		RunScope:    *runSel,
-		RunID:       runID,
-		ExitCode:    exitCode,
-		AuditLog:    auditPath,
-		SandboxLog:  logPath,
-		AuditNote:   auditNote,
-		Report:      report,
+		Version:        env.Version,
+		OS:             osinfo.Detect().String(),
+		Workdir:        env.Workdir,
+		ProfileName:    profile.Meta.Name,
+		ProfilePath:    profPath,
+		Policy:         pol,
+		RunScope:       *runSel,
+		RunID:          runID,
+		ExitCode:       exitCode,
+		AuditLog:       auditPath,
+		SandboxLog:     logPath,
+		SandboxLogNote: sandboxLogNote,
+		AuditNote:      auditNote,
+		Report:         report,
 	}
 
 	if *asJSON {
@@ -119,6 +134,26 @@ func runDiagnose(args []string, env *Env) int {
 	}
 	writeDiagnoseText(env, view, *verbose)
 	return ExitOK
+}
+
+// preRedirectPath reports the pre-redirect location of omac's logs when
+// XDG_STATE_HOME moved them: the redirect left the current path empty
+// while the pre-redirect file still exists. The pointer tells the user
+// where their older runs are recorded.
+func preRedirectPath(current, legacy string) (string, bool) {
+	if current == "" || legacy == "" || legacy == current {
+		return "", false
+	}
+	// Only a genuinely missing current file redirects to the legacy path:
+	// a stat error such as an unreadable parent must not read as absent,
+	// or the note points past a log that is there.
+	if _, err := os.Stat(current); !os.IsNotExist(err) {
+		return "", false
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		return "", false
+	}
+	return legacy, true
 }
 
 // runExitCode returns the exit code recorded by the session.stop event for
@@ -142,19 +177,20 @@ func runExitCode(events []audit.Event, runID string) *int {
 // state is carried as the diagnose.Policy plus its name/path — no separate
 // display struct.
 type diagnoseView struct {
-	Version     string          `json:"version"`
-	OS          string          `json:"os"`
-	Workdir     string          `json:"workdir"`
-	ProfileName string          `json:"profile_name"`
-	ProfilePath string          `json:"profile_path"`
-	Policy      diagnose.Policy `json:"policy"`
-	RunScope    string          `json:"run_scope"`
-	RunID       string          `json:"run_id,omitempty"`
-	ExitCode    *int            `json:"exit_code,omitempty"`
-	AuditLog    string          `json:"audit_log,omitempty"`
-	SandboxLog  string          `json:"sandbox_log,omitempty"`
-	AuditNote   string          `json:"audit_note,omitempty"`
-	Report      diagnose.Report `json:"report"`
+	Version        string          `json:"version"`
+	OS             string          `json:"os"`
+	Workdir        string          `json:"workdir"`
+	ProfileName    string          `json:"profile_name"`
+	ProfilePath    string          `json:"profile_path"`
+	Policy         diagnose.Policy `json:"policy"`
+	RunScope       string          `json:"run_scope"`
+	RunID          string          `json:"run_id,omitempty"`
+	ExitCode       *int            `json:"exit_code,omitempty"`
+	AuditLog       string          `json:"audit_log,omitempty"`
+	SandboxLog     string          `json:"sandbox_log,omitempty"`
+	SandboxLogNote string          `json:"sandbox_log_note,omitempty"`
+	AuditNote      string          `json:"audit_note,omitempty"`
+	Report         diagnose.Report `json:"report"`
 }
 
 // policyFromProfile adapts the sandbox profile into the diagnose Policy
@@ -247,6 +283,9 @@ func writeDiagnoseText(env *Env, v diagnoseView, verbose bool) {
 
 	if v.AuditNote != "" {
 		fmt.Fprintf(w, "note: %s\n\n", v.AuditNote)
+	}
+	if v.SandboxLogNote != "" {
+		fmt.Fprintf(w, "note: %s\n\n", v.SandboxLogNote)
 	}
 
 	// Blocked hosts (capped unless -v).

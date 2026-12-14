@@ -30,6 +30,7 @@ type Flags struct {
 	AuditLog      string   // --audit-log <path>: append net.decision events here ("" = disabled)
 	AuditRunID    string   // --audit-run-id <id>: inherit parent's run_id ("" = mint fresh)
 	AuditMode     string   // --audit-mode <start|serve>: inherit parent's mode ("" = start)
+	SandboxLog    string   // --sandbox-log <path>: write runtime diagnostics here ("" = resolve from the state dir)
 	InnerArgv     []string // everything after --
 
 	// Internal: the parent process passes its scan decision down. Not
@@ -226,6 +227,12 @@ func ParseFlags(args []string) (*Flags, error) {
 				return nil, err
 			}
 			f.AuditMode = v
+		case "--sandbox-log":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			f.SandboxLog = v
 		case "--deny-scan-limit":
 			v, err := val(a)
 			if err != nil {

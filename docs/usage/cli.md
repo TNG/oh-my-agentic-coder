@@ -5,6 +5,8 @@ description: Commonly used omac subcommands and flags
 
 This page covers the most commonly used subcommands and flags. Run `omac --help` for a list of all subcommands, and `omac <subcommand> --help` for the full flag list of any subcommand.
 
+If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configuration, most commands exit 4 and ask you to rerun them from a host terminal. `version`, `manifest`, `sandbox stage2`, and help requests are exempt. Only `omac sandbox run` sets this diagnostic hint; it is not a security boundary.
+
 ## Global flags
 
 | Flag | Description |
@@ -34,6 +36,7 @@ omac start claude       # specific harness
 | `--cache-scope <scope>` | workdir | Which cache to use for the agent's package downloads (npm, pip, cargo, etc.). `global` shares one cache across all your projects, `config` shares it across projects using the same config file, `workdir` gives each project its own isolated cache. See [Cache](../advanced/cache.md). |
 | `--open-port <port>` | — | Allow the sandboxed process to bind and connect on this local TCP port (repeatable) for this session only. Useful for a local dev server or an MCP server the harness talks to. To make it permanent, use `network.open_port` in the grants file — see [Opening a port](../configuration.md#opening-a-port). |
 | `--no-audit` | false | Disable the security audit trail for this session. |
+| `--skip-unregistered` | false | Start without the skills omac cannot vouch for instead of refusing: unregistered ones, ones whose files changed since registration, and ones with a broken `omac.yaml`. omac lists each with the command that fixes it and does not run them. A changed skill whose files match a version you approved earlier, for example after switching branches, runs that version with a warning. |
 
 For all flags: `omac start --help`.
 
@@ -52,6 +55,7 @@ cd ~/my-project && omac serve --for-opencode-desktop
 | `--workdir <dir>` | — | Activate this directory immediately at startup, so skills are ready as soon as a client connects. Without it, a directory is activated when a client (the OpenCode plugin, or a hook of another harness) asks for it. With `--for-opencode-desktop`, `--workdir` must name the current folder. |
 | `--root <dir>` | — | Only allow directories under this path to be activated (repeatable). For example, `--root ~/work --root ~/personal` restricts activation to those two trees. If not set, any directory can be activated.                                       |
 | `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server and folder in OpenCode Desktop (1.x and 2.x) until `omac serve` stops. See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
+| `--skip-unregistered` | false | Start even if user-global skills are unregistered, changed since registration, or have a broken `omac.yaml`. omac lists each with the command that fixes it, and they do not run until you register them. Skills in a project never stop `omac serve`. A changed skill whose files match a version you approved earlier runs that version with a warning. |
 
 | Environment variable | Description |
 |---|---|
@@ -107,6 +111,8 @@ omac register <skill> --defaults   # use previously stored values, prompt only f
 | `--defaults` | false | Use previously remembered values without prompting. omac saves values from every registration globally, matched by skill and secret name. The first registration still prompts; after that, `--defaults` reuses them silently in any project. |
 | `--no-secrets` | false | Skip secret prompts. Use together with `--secrets-from`, or when you already stored the secrets in a prior step via `omac secrets import` and don't want to be prompted again. |
 | `--secrets-from <file>` | — | Read secrets from a `KEY=VALUE` file instead of prompting. Each line must match a secret name declared in the skill's `omac.yaml`. |
+| `--harness <opencode\|claude-code>` | — | Every harness is searched by default. Use this when the same skill name exists under more than one harness, for example in both `.opencode/skills` and `.claude/skills`; `omac start` prints it for you in that case. |
+| `--global` | false | Register the user-global copy (for example `~/.config/opencode/skills/<skill>`) when the same name also exists in the workdir. |
 
 **Injecting secrets in CI:**
 
@@ -160,7 +166,7 @@ omac secrets import <skill> --from <file>      # set multiple secrets from a KEY
 
 ### omac approvals
 
-A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these from a host terminal, outside the sandbox:
+A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these outside the session:
 
 ```bash
 omac approvals list         # each stored answer: id, skill, route, project, date

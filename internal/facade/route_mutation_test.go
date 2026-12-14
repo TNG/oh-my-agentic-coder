@@ -10,29 +10,15 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-// requireLoopback skips locally when this environment forbids dialing
-// 127.0.0.1 (some sandboxes deny loopback TCP connect); in CI it fails the
-// test instead. Mirrors the unix-socket probe in facade_test.go.
-func requireLoopback(t *testing.T) {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		skipOrFailCI(t, "loopback listen not permitted: %v", err)
-	}
-	defer ln.Close()
-	c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
-	if err != nil {
-		skipOrFailCI(t, "loopback dial not permitted in this environment: %v", err)
-	}
-	c.Close()
-}
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
+)
 
 // newUpstream returns an httptest server that echoes the request path it
 // received (after facade rewriting) and its bound port.
 func newUpstream(t *testing.T) (*httptest.Server, int) {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "path=%s prefix=%s", r.URL.Path, r.Header.Get("X-Forwarded-Prefix"))
@@ -49,7 +35,7 @@ func newUpstream(t *testing.T) (*httptest.Server, int) {
 // socket) and returns its base URL.
 func startTCPFacade(t *testing.T, routes []Route) (*Facade, string) {
 	t.Helper()
-	requireLoopback(t)
+	testenv.RequireLoopback(t)
 	f := New("", "127.0.0.1:0", routes, 1<<20, 30*time.Second, "", "test")
 	if err := f.Start(context.Background()); err != nil {
 		t.Fatalf("facade start: %v", err)

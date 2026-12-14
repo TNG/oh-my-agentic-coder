@@ -149,6 +149,32 @@ func TestBwrapProtectedOutsideGrantsNotMasked(t *testing.T) {
 	}
 }
 
+// TestBwrapMasksExistingProtectedLeafUnderTmpGrant pins the non-TTY
+// nested-omac case of the opencode v2 pin: the pinned $XDG_STATE_HOME/omac
+// exists at launch (the pin pre-creates it) under the read-write sandbox
+// tmp, so the mask must attach.
+func TestBwrapMasksExistingProtectedLeafUnderTmpGrant(t *testing.T) {
+	tmp := t.TempDir()
+	leaf := filepath.Join(tmp, "opencode-state", "omac")
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g := &Grants{
+		Workdir:        "/work",
+		AllowPaths:     []string{tmp},
+		ProtectedPaths: []string{leaf},
+		NetworkMode:    sandboxprofile.ModeBlocked,
+	}
+	argv, err := BuildBwrapArgv(g, []string{"x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "--tmpfs "+leaf) {
+		t.Errorf("existing protected leaf under the tmp grant is not masked: %s", joined)
+	}
+}
+
 func TestBwrapUnixSocketDirNonexistentUsesBindTry(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "cc-daemon-502")
 	g := bwrapGrants()

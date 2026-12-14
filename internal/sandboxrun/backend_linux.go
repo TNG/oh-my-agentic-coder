@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -88,7 +89,8 @@ func procUint(path string) (int, bool) {
 }
 
 // usernsDiagnosis turns a failed bwrap smoke test into an actionable
-// message, reading the live /proc knobs to pick the right cause/fix.
+// message, reading the live /proc knobs and AppArmor profile files to pick
+// the right cause/fix.
 func usernsDiagnosis(runErr error, firstOutLine string) string {
 	apparmor, apparmorKnown := procUint("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 	clone, cloneKnown := procUint("/proc/sys/kernel/unprivileged_userns_clone")
@@ -99,8 +101,29 @@ func usernsDiagnosis(runErr error, firstOutLine string) string {
 		apparmorKnown: apparmorKnown,
 		clone:         clone,
 		cloneKnown:    cloneKnown,
+		ubuntuProfile: exists(ubuntuBwrapProfile),
+		omacProfile:   exists(omacBwrapProfile),
 	})
 }
+
+// The AppArmor profiles for /usr/bin/bwrap: Ubuntu 26.04 and later ship
+// ubuntuBwrapProfile; on 24.04, which ships none, omac asks for
+// omacBwrapProfile. With both loaded, AppArmor applies neither.
+const (
+	ubuntuBwrapProfile = "/etc/apparmor.d/bwrap-userns-restrict"
+	omacBwrapProfile   = "/etc/apparmor.d/bwrap"
+)
+
+// omacBwrapProfileText and removeOmacBwrapProfileCmd also appear in
+// docs/getting-started/quick-start.md; TestQuickStartShowsTheDiagnosisCommands
+// keeps the two in step.
+const (
+	omacBwrapProfileText = "abi <abi/4.0>,\n" +
+		"/usr/bin/bwrap flags=(unconfined) {\n" +
+		"  userns,\n" +
+		"}\n"
+	removeOmacBwrapProfileCmd = "sudo apparmor_parser -R " + omacBwrapProfile + " && sudo rm " + omacBwrapProfile
+)
 
 // usernsState carries the inputs to the diagnosis so the message
 // formatting is pure and unit-testable without touching real /proc.
@@ -111,6 +134,8 @@ type usernsState struct {
 	apparmorKnown bool // whether that proc file existed/parsed
 	clone         int  // value of unprivileged_userns_clone
 	cloneKnown    bool // whether that proc file existed/parsed
+	ubuntuProfile bool // ubuntuBwrapProfile exists
+	omacProfile   bool // omacBwrapProfile exists
 }
 
 func formatUsernsDiagnosis(s usernsState) string {
@@ -121,22 +146,30 @@ func formatUsernsDiagnosis(s usernsState) string {
 	}
 
 	switch {
+	// Typically Ubuntu 24.04 upgraded to 26.04 with omac's profile still in
+	// place.
+	case s.apparmorKnown && s.apparmor == 1 && s.ubuntuProfile && s.omacProfile:
+		b.WriteString(
+			"\n\nCause: two AppArmor profiles claim /usr/bin/bwrap, so AppArmor applies neither\n" +
+				"and bwrap is denied the user namespace it needs:\n" +
+				"    " + ubuntuBwrapProfile + " (shipped with Ubuntu 26.04 and later)\n" +
+				"    " + omacBwrapProfile + " (the one omac asks for on Ubuntu 24.04)\n" +
+				"Fix: remove " + omacBwrapProfile + "; Ubuntu's profile then applies on its own:\n" +
+				"    " + removeOmacBwrapProfileCmd)
+
 	// Ubuntu 23.10+/24.04: AppArmor restricts unprivileged userns for
 	// any unconfined binary (bwrap has no shipped profile) unless its
 	// profile carries `userns create`. Enabled by default on 24.04.
-	case s.apparmorKnown && s.apparmor == 1:
+	case s.apparmorKnown && s.apparmor == 1 && !s.ubuntuProfile:
 		b.WriteString(
 			"\n\nCause: AppArmor is restricting unprivileged user namespaces " +
 				"(kernel.apparmor_restrict_unprivileged_userns=1), the default on Ubuntu 24.04+.\n" +
 				"bwrap has no AppArmor profile, so it is denied the user namespace it needs.\n" +
 				"Fix A (preferred — keeps the protection for every other program): grant just bwrap\n" +
-				"the permission. Create /etc/apparmor.d/bwrap with:\n" +
-				"    abi <abi/4.0>,\n" +
-				"    /usr/bin/bwrap flags=(unconfined) {\n" +
-				"      userns,\n" +
-				"    }\n" +
+				"the permission. Create " + omacBwrapProfile + " with:\n" +
+				indentLines(omacBwrapProfileText, "    ") +
 				"then load it:\n" +
-				"    sudo apparmor_parser -r /etc/apparmor.d/bwrap\n" +
+				"    sudo apparmor_parser -r " + omacBwrapProfile + "\n" +
 				"Fix B (system-wide, weaker — reverts to pre-23.10 behaviour):\n" +
 				"    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0\n" +
 				"  make it persist across reboots:\n" +
@@ -180,6 +213,10 @@ func kernelVersionString() string {
 // resolveInnerBinaryDirs, resolveInnerBinaryPath, shebangInterpreter,
 // and resolveInterpreterDirs live in resolve_binary.go (platform-neutral).
 
+func indentLines(text, prefix string) string {
+	return prefix + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n"+prefix) + "\n"
+}
+
 func firstLine(b []byte) string {
 	s := strings.TrimSpace(string(b))
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
@@ -200,35 +237,7 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 	needsLandlock := (g.NetworkMode == sandboxprofile.ModeFiltered && g.Enforcement == sandboxprofile.EnforceKernel) ||
 		g.NetworkMode == sandboxprofile.ModeBlocked
 	if needsLandlock && !LandlockNetSupported() {
-		//lint:ignore ST1005 multi-paragraph user-facing message, punctuation is intentional
-		return nil, fmt.Errorf(
-			"omac can't enforce network filtering on this kernel, so it won't start.\n"+
-				"\n"+
-				"To control the agent's internet access, omac runs a small\n"+
-				"HTTP/HTTPS proxy on your machine and normally uses a Linux kernel feature\n"+
-				"(Landlock ABI 4, needs Linux 6.7+) to route the agent's TCP traffic\n"+
-				"through that proxy. This kernel is %s (ABI %d), which is too old for it.\n"+
-				"\n"+
-				"You have two options:\n"+
-				"\n"+
-				"Fix A: upgrade to a kernel >= 6.7 (e.g. Ubuntu 24.04 LTS, Fedora 40+) to\n"+
-				"  keep full, kernel-enforced filtering. (On WSL, whether a newer kernel is\n"+
-				"  available depends on your setup. Try `wsl --update` from Windows.\n"+
-				"  You can also try a different distribution.)\n"+
-				"\n"+
-				"Fix B: switch to \"env-only\" mode (advisory filtering). omac still runs the\n"+
-				"  proxy and sets the standard HTTP_PROXY/HTTPS_PROXY environment variables\n"+
-				"  inside the sandbox. Programs that read those variables (curl, most HTTP\n"+
-				"  libraries, many package managers) keep going through the proxy and stay\n"+
-				"  filtered. But those variables are just a convention: the agent (or any\n"+
-				"  program it runs) can ignore them and open a direct network connection,\n"+
-				"  and nothing at the kernel level stops it. So filtering becomes advisory,\n"+
-				"  not enforced. To use it, set network.enforcement to \"env-only\" in your\n"+
-				"  sandbox profile at ~/.config/omac/sandbox-profiles/default.json (create\n"+
-				"  the file if it does not exist), e.g.:\n"+
-				"      {\"network\": {\"enforcement\": \"env-only\"}}\n"+
-				"  then re-run your command.",
-			kernelVersionString(), LandlockABI())
+		return nil, oldKernelRefusal(kernelVersionString(), LandlockABI())
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -288,4 +297,39 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 		return nil, symlinkDestError(dests, gz.ProtectedPaths)
 	}
 	return argv, nil
+}
+
+// oldKernelRefusal is the launch error for a kernel that cannot enforce the
+// network policy. The kernel facts are parameters so the text can be tested
+// on any kernel.
+func oldKernelRefusal(kernel string, abi int) error {
+	//lint:ignore ST1005 multi-paragraph user-facing message, punctuation is intentional
+	return fmt.Errorf(
+		"omac can't enforce network filtering on this kernel, so it won't start.\n"+
+			"\n"+
+			"To control the agent's internet access, omac runs a small\n"+
+			"HTTP/HTTPS proxy on your machine and normally uses a Linux kernel feature\n"+
+			"(Landlock ABI 4, needs Linux 6.7+) to route the agent's TCP traffic\n"+
+			"through that proxy. This kernel is %s (ABI %d), which is too old for it.\n"+
+			"\n"+
+			"You have two options:\n"+
+			"\n"+
+			"Fix A: upgrade to a kernel >= 6.7 (e.g. Ubuntu 24.04 LTS, Fedora 40+) to\n"+
+			"  keep full, kernel-enforced filtering. (On WSL, whether a newer kernel is\n"+
+			"  available depends on your setup. Try `wsl --update` from Windows.\n"+
+			"  You can also try a different distribution.)\n"+
+			"\n"+
+			"Fix B: switch to \"env-only\" mode (advisory filtering). omac still runs the\n"+
+			"  proxy and sets the standard HTTP_PROXY/HTTPS_PROXY environment variables\n"+
+			"  inside the sandbox. Programs that read those variables (curl, most HTTP\n"+
+			"  libraries, many package managers) keep going through the proxy and stay\n"+
+			"  filtered. But those variables are just a convention: the agent (or any\n"+
+			"  program it runs) can ignore them and open a direct network connection,\n"+
+			"  and nothing at the kernel level stops it. So filtering becomes advisory,\n"+
+			"  not enforced. To use it, set network.enforcement to \"env-only\" in your\n"+
+			"  sandbox profile at %s (create\n"+
+			"  the file if it does not exist), e.g.:\n"+
+			"      {\"network\": {\"enforcement\": \"env-only\"}}\n"+
+			"  then re-run your command.",
+		kernel, abi, pathutil.SandboxProfileHint("default.json"))
 }

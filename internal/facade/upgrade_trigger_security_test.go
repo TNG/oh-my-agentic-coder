@@ -10,11 +10,10 @@ import (
 // isUpgrade does not take the hijack-and-splice path for an arbitrary,
 // unrecognized Upgrade token.
 //
-// isUpgrade only checks that Connection carries the "upgrade" token and
-// that Upgrade is non-empty — any non-empty value qualifies, not just
-// "websocket" (or another protocol the facade actually knows how to
-// proxy). Every protection the ordinary HTTP path applies — MaxBytesReader,
-// timeouts — is bypassed once a request is classified as an upgrade, so
+// isUpgrade takes the upgrade path only for a Connection token of
+// "upgrade", "Upgrade: websocket" and a non-empty Sec-WebSocket-Key.
+// Every protection the ordinary HTTP path applies (MaxBytesReader,
+// timeouts) is bypassed once a request is classified as an upgrade, so
 // the classification itself is a control point.
 func TestSecurityUpgradeTriggerRequiresRecognizedProtocol(t *testing.T) {
 	// Control: a genuine websocket upgrade request is still classified as

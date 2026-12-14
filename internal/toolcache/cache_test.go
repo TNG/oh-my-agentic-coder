@@ -172,6 +172,28 @@ func TestDescribePersistentUsesFullSHA256(t *testing.T) {
 	}
 }
 
+func TestPersistentRootFollowsXDGCacheHome(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	outer := t.TempDir() // stands in for the outer omac cache's "xdg" subfolder
+	t.Setenv("XDG_CACHE_HOME", outer)
+
+	scope, err := PrepareShared()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scope.Close()
+
+	// The nested-omac case from the sandbox's env mapping: an omac started
+	// inside an omac sandbox must keep its cache scopes under the outer
+	// cache, not escape to ~/.cache/omac.
+	if want := filepath.Join(outer, "omac"); filepath.Dir(scope.Dir) != want {
+		t.Errorf("cache parent = %q, want %q", filepath.Dir(scope.Dir), want)
+	}
+	if fi, err := os.Stat(scope.Dir); err != nil || !fi.IsDir() {
+		t.Errorf("cache scope not created under $XDG_CACHE_HOME: stat: %v", err)
+	}
+}
+
 func TestEnvironment(t *testing.T) {
 	for _, test := range []struct {
 		name string

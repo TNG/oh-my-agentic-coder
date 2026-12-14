@@ -7,7 +7,9 @@ reviews, and no merge without approval.
 
 When creating an issue or PR, follow the actual templates — they
 are the source of truth for the expected structure, not this file:
-- Issue: [`.github/ISSUE_TEMPLATE/issue.yml`](./.github/ISSUE_TEMPLATE/issue.yml)
+- Issue, for a broken behavior: [`.github/ISSUE_TEMPLATE/bug.yml`](./.github/ISSUE_TEMPLATE/bug.yml)
+- Issue, for a feature, refactor, docs change or other work:
+  [`.github/ISSUE_TEMPLATE/feature.yml`](./.github/ISSUE_TEMPLATE/feature.yml)
 - PR: [`.github/pull_request_template.md`](./.github/pull_request_template.md)
 
 ## Fixes
@@ -19,7 +21,8 @@ validation or enforced API boundaries; then existing linters, architecture
 checks and tests. Prefer class-wide coverage over a check for one example.
 Verify that the guard rejects the failure independently of the checkout or
 host where practical. State any remaining gap; prose and ADRs document
-decisions but do not enforce them.
+decisions but do not enforce them. When the mistake has happened before,
+record the guard in [`docs/contributing/guards.md`](docs/contributing/guards.md).
 
 Prefer self-explanatory code; comments are the exception. Use clear names
 and structure rather than comments that explain what the code does.

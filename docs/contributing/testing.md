@@ -46,9 +46,29 @@ Terminal resize on Linux is covered at two levels, because bwrap detaches the sa
 
 A test that needs a compiled binary, such as `omac` or a fake sidecar, builds it with `testbuild.Omac(t)` or `testbuild.Binary(t, …)` from `internal/testbuild`, so the build also works in a checkout that `git` refuses. A guard test flags direct `os/exec` calls with literal `go build` or `go install` arguments.
 
-Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output.
+Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output. Security tests in the migrated packages do not skip on a missing loopback capability: `sectest` fails instead, so the capability cannot read as the property holding. In a sandbox that denies loopback, they run with `go test -skip 'TestSecurity' ./internal/config ./internal/facade ./internal/netproxy`. `internal/cli` and `internal/e2e` are not migrated yet: they need a host run, and a loopback-less run there can still skip a security test.
+
+Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and a socket path may be at most about 100 characters long. Inside an omac sandbox the temporary folder's path is too long, so these tests fail with `bind: invalid argument`. Run them with a short `TMPDIR` in the checkout:
+
+```bash
+mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/
+rm -rf .t
+```
 
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
+
+### Keeping tests away from your own config
+
+omac reads its config from `$XDG_CONFIG_HOME/omac` when that variable is set. A test that points only `HOME` at a temp folder would then use your real config. So every test package that reaches omac's config clears the XDG variables once, before its tests run:
+
+```go
+func TestMain(m *testing.M) {
+	testenv.ClearXDGBaseDirs()
+	os.Exit(m.Run())
+}
+```
+
+Add this `main_test.go` to a new package whose tests set `HOME`. A test that needs one of the variables sets it itself with `t.Setenv`. CI runs the unit tests with `XDG_CONFIG_HOME` pointing at an empty folder and fails when a test writes into it.
 
 ---
 
@@ -166,7 +186,7 @@ The `serve` probe requires opencode to be installable via [bun](https://bun.sh) 
 ### What to do when the drift suite fails
 
 - **`contract` failure**: the harness renamed or removed a flag omac depends on. Fix the harness descriptor in `internal/config/harness.go` and the e2e contract in `internal/e2e/harnesses.go`. `internal/config/harness.go` declares what CLI flags omac uses; `internal/e2e/harnesses.go` declares which of those to validate against the harness's `--help`.
-- **`launch` failure**: usually a sandbox grant or PATH issue. Run `omac doctor` to check whether the harness binary is on `PATH` and the sandbox backend is working. Check `~/.local/state/omac/sandbox.log` for denied paths.
+- **`launch` failure**: usually a sandbox grant or PATH issue. Run `omac doctor` to check whether the harness binary is on `PATH` and the sandbox backend is working. Check the sandbox log (`$XDG_STATE_HOME/omac/sandbox.log`, default `~/.local/state/omac/sandbox.log`) for denied paths.
 - **`llm` failure**: often a model availability or auth issue, not an omac regression.
 
 ### Where results live

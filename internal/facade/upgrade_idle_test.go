@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -151,6 +153,11 @@ func (u *wsUpstream) serve(c net.Conn) {
 		u.ended <- connEnd{time.Now(), err}
 		return
 	}
+	if !wsHandshake(req) {
+		_, _ = io.WriteString(c, badHandshakeReply)
+		u.ended <- connEnd{time.Now(), errors.New("missing websocket handshake headers")}
+		return
+	}
 	resp := fmt.Sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
 		wsAccept(req.Header.Get("Sec-WebSocket-Key")))
 	if _, err := c.Write(append([]byte(resp), u.greeting...)); err != nil {
@@ -211,8 +218,10 @@ func (o outcome) String() string {
 
 func startFacadeFor(t *testing.T, s scenario, upPort int) (network, addr string) {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	routes := []Route{{Mount: "skill", UpstreamPort: upPort, State: RouteReady, IdleTimeout: s.routeIdle}}
 	if s.transport == "unix" {
+		testenv.RequireUnixSocket(t)
 		dir, err := os.MkdirTemp("", "ws")
 		if err != nil {
 			t.Fatal(err)
@@ -435,6 +444,7 @@ func TestIdleGuardNeverExtendsClosedConnection(t *testing.T) {
 }
 
 func TestIdleGuardConcurrentReadWriteAndNoGoroutineLeak(t *testing.T) {
+	testenv.RequireLoopback(t)
 	before := runtime.NumGoroutine()
 	for i := 0; i < 20; i++ {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")

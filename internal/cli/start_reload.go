@@ -154,6 +154,24 @@ func startControlPlane(r *startReloader) (controlURL string, closeFn func(), ok 
 	}, true
 }
 
+// newStartReloader builds the reloader runLaunch hands to the control plane.
+// It starts from the launch's spawn gate: approved skills already count as
+// mounted, and a refusal the launch report printed is repeated on a reload
+// only when its reason changes.
+func newStartReloader(env *Env, f *facade.Facade, sup *supervisor.Supervisor, auditor audit.Auditor, ctx context.Context, rtDir, socket string, tcpPort int, verbose, skipSecretPattern bool, gate spawnGate) *startReloader {
+	r := &startReloader{
+		env: env, facade: f, sup: sup, auditor: auditor, ctx: ctx,
+		rtDir: rtDir, socket: socket, tcpPort: tcpPort, verbose: verbose,
+		skipSecretPattern: skipSecretPattern,
+		mounted:           map[string]string{},
+		warned:            gate.warned,
+	}
+	for _, a := range gate.approved {
+		r.markMounted(a.Entry.Name, a.Mount)
+	}
+	return r
+}
+
 // markMounted records a skill (name -> facade mount) as mounted, clearing any
 // not-ready state it had from an earlier reload (it has just been promoted).
 func (r *startReloader) markMounted(name, mount string) {
@@ -472,7 +490,7 @@ func (r *startReloader) reload() []string {
 		// internal/skilltrust) and runs from the immutable approval snapshot,
 		// not the workdir. Mount a broken route (no markMounted, so a later
 		// reload after `omac register` can still bring it up).
-		snapDir, refusal := approvedSpawnDir(e.Name, absDir, "")
+		snapDir, refusal := approvedSpawnDir(skillCopyOf(e, absDir, r.env.Workdir), "")
 		if refusal != nil {
 			r.facade.AddRoute(brokenApprovalRoute(mount, e.Name, absDir, refusal))
 			r.markNotReady(e.Name, &notReadySkill{
@@ -480,7 +498,7 @@ func (r *startReloader) reload() []string {
 			})
 			r.aud().Emit(audit.ControlMutation("reload", absDir, "refused: "+refusal.Error()))
 			if r.warnOnce(e.Name, refusal.Error()) {
-				fmt.Fprintf(r.env.Stderr, "omac start: %s\n", refusalNotice(refusal))
+				fmt.Fprintln(r.env.Stderr, reloadRefusalLine(refusalProblem(e.Name, refusal)))
 			}
 			continue
 		}

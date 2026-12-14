@@ -3,19 +3,64 @@ title: Troubleshooting
 description: Diagnosing and fixing common omac errors
 ---
 
-Run `omac doctor` first — it checks all prerequisites and prints the fix for whatever it finds.
+Run `omac doctor` from a host terminal first. It checks prerequisites and prints the fix for whatever it finds.
+
+If you set `XDG_CONFIG_HOME`, omac's files are in `$XDG_CONFIG_HOME/omac` and not in `~/.config/omac`; read every `~/.config/omac` path on this page as that folder. See [A different config folder](./configuration.md#a-different-config-folder-xdg_config_home).
 
 ## omac doctor
 
 - **OS keychain**: pings the keychain backend (Keychain on macOS, Secret Service on Linux)
 - **Launcher config**: validates the launcher config file if one exists
 - **Skill registry**: loads registered skills with sidecars and checks each one: is a binary/script present, are required secrets present?
+- **Skill approvals**: checks that each registered skill was approved from a host terminal and still has a current frozen copy (snapshot). Warns with the `omac register` command to run for each one that was not, see [Upgrading](#upgrading)
 - **Inner harnesses**: reports which harness CLIs (`opencode`, `claude`, …) are on `PATH`
 - **Built-in skills**: checks whether `omac-write-a-skill` is provisioned for each installed harness
 - **Sandbox backend**: checks the platform sandbox binary (`sandbox-exec` on macOS, `bwrap` on Linux) and warns if the network prompt dialog (osascript / zenity / kdialog) is missing
 - **Sandbox profile**: warns about broad filesystem grants that weaken isolation
 
 ## Common errors
+
+### this command cannot run in this omac session
+
+```
+omac "doctor": this command cannot run in this omac session because the sandbox hides omac's configuration in "/home/user/.config/omac".
+  Run this command in a terminal outside the omac session.
+```
+
+Run the command from a host terminal, where omac can read its configuration.
+
+### Upgrading
+
+```
+omac start: 3 skill(s) will not run this session. Run each command from a host terminal, outside the sandbox:
+
+  Registered before v0.13.1, snapshot must be rebuilt once for the new store format (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading):
+    omac-gh — rebuild with: omac register omac-gh
+    skill-marketplace — rebuild with: omac register skill-marketplace --harness opencode --global
+```
+
+Inside the session the agent sees the same skill as broken, with this detail:
+
+```
+spawn refused: skill "omac-gh" (...) is approved, but its snapshot was made by an older copy policy (registered before v0.13.1) and must be rebuilt once; run `omac register omac-gh` from a host terminal (outside the sandbox) to rebuild it (see https://tng.github.io/oh-my-agentic-coder/troubleshooting#upgrading)
+```
+
+Cause: v0.13.1 changed how omac stores the frozen copy of each approved skill
+(the snapshot a sidecar runs from, see [Security](./security.md)). Snapshots
+made by an older version are no longer accepted. Nothing is lost: the skill is
+still registered and approved, only its frozen copy has to be made again.
+
+Fix: run the command printed for each skill once, from a terminal outside the
+sandbox. The flags in the printed command (`--harness`, `--global`) select the
+right copy when the same skill name is registered more than once; copy the
+command as printed.
+
+```bash
+omac register omac-gh
+```
+
+`omac doctor` lists the same skills under `[warn] skill snapshots` until every
+one is rebuilt.
 
 ### dial unix /run/user/1000/bus — no Secret Service provider found  (WSL2)
 
@@ -53,9 +98,9 @@ cd ~/projects/repo
 bwrap: No permissions to creating new namespace, likely because the kernel does not allow non-privileged user namespaces
 ```
 
-Cause: Ubuntu 23.10+ restricts unprivileged user namespaces by default (`kernel.apparmor_restrict_unprivileged_userns=1`).
+Cause: Ubuntu 23.10+ restricts unprivileged user namespaces by default (`kernel.apparmor_restrict_unprivileged_userns=1`). On 24.04 bubblewrap needs an AppArmor exception. On 26.04 Ubuntu ships one, and a second profile for bubblewrap, for example one carried over from 24.04, conflicts with it.
 
-Fix: grant a one-time AppArmor exception — see [Installation → Linux (Debian / Ubuntu)](./getting-started/quick-start.md#linux-debian--ubuntu).
+Fix: `omac doctor` names the cause on your system and the command that fixes it. The setup per Ubuntu version is in [Installation → Linux (Debian / Ubuntu)](./getting-started/quick-start.md#linux-debian--ubuntu).
 
 ### unregistered skills found
 
@@ -63,7 +108,7 @@ Fix: grant a one-time AppArmor exception — see [Installation → Linux (Debian
 omac start: unregistered skills found in this workdir:
   <skill-name> — register with: omac register <skill-name>
 ...
-To start without them for now (they will not run), add --skip-unregistered: omac start --skip-unregistered
+To start without them for now, add --skip-unregistered: omac start --skip-unregistered
 ```
 
 Cause: the skill directory exists but `omac register` was never run for it.
@@ -75,7 +120,8 @@ omac register <skill-name>
 ```
 
 To start without the skill for now, pass `--skip-unregistered`. omac prints a
-warning and runs without that skill's sidecar, secrets and install script. The
+warning that lists each skipped skill with its `omac register` command, and
+runs without that skill's sidecar, secrets and install script. The
 built-in sandbox hides the skill's folder only if its content is not host-approved.
 Previously approved, unchanged content stays visible to the agent, even when the
 skill is unregistered. Other backends do not hide skill content. The skip is
@@ -84,6 +130,33 @@ recorded in the audit log (`route.state`, `skipped-unregistered`):
 ```bash
 omac start --skip-unregistered
 ```
+
+### files changed since register
+
+```
+omac start: refusing to start, found 1 problem(s):
+
+  files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):
+    <skill-name> — re-register: omac register <skill-name> --force
+
+To start without the changed or broken skills for now, add --skip-unregistered: omac start --skip-unregistered
+```
+
+Cause: a file of the skill changed after you registered it. You may have edited
+it, pulled a new version or switched branches. The agent can write to the skill
+folder too, so a change you did not make may come from inside the sandbox.
+
+Fix: review the change on the host, then register the current files:
+
+```bash
+omac register <skill-name> --force
+```
+
+To start without the skill for now, pass `--skip-unregistered`. omac lists it
+under "will not run this session" with the same command, and the built-in
+sandbox hides its folder. If its files match a version you approved earlier,
+for example after switching back to an older branch, that version runs instead
+and omac prints a warning.
 
 ### Skill folder not detected: ignoring skill folder
 
@@ -228,6 +301,16 @@ Fix it in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json
 
 To find the right limit, run `omac start` in a terminal once and choose "continue". When the session ends, omac prints the value it needed. See [Security model](./security.md#filesystem) for what "start with incomplete protection" leaves readable.
 
+### omac start: the tool cache is inside a sandbox-writable folder
+
+```
+omac start: the tool cache /work/.cache/omac is inside the sandbox-writable /work.
+```
+
+omac's [tool cache](./advanced/cache.md) (`~/.cache/omac`, or `$XDG_CACHE_HOME/omac`) lies in a folder the agent can write, usually the working directory. The agent could then change the caches of your other projects, so omac does not start. This also happens when you run `omac start` in your home folder.
+
+Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outside the ones the sandbox can write. `--ephemeral-cache` does not help.
+
 ### omac prints a `not scanning` notice at launch
 
 omac announces a granted folder when the `.env` scan skips it because its
@@ -240,7 +323,7 @@ notice is expected at every launch on a machine with nvm or rustup. To hide a
 secret in such a folder anyway, deny its path with `filesystem.deny`
 (`"~/.conan2/.env"`): on Linux this hides a file that exists at launch, while
 one created later stays readable; on macOS it covers later files too. Terminal
-launches log every notice to `~/.local/state/omac/sandbox.log`; notices for
+launches log every notice to the sandbox log (`$XDG_STATE_HOME/omac/sandbox.log`, default `~/.local/state/omac/sandbox.log`); notices for
 grants the default profile does not make are also printed on the screen before
 the harness starts.
 
@@ -262,11 +345,16 @@ Before opening one:
 1. **Search first.** Look through the [existing issues](https://github.com/TNG/oh-my-agentic-coder/issues?q=is%3Aissue)
    for your problem. If you find a match, add your details there instead of
    opening a duplicate.
-2. **Use the issue template.** The "New issue" form guides you through the fields
-   we need — a short summary, what went wrong, and how to reproduce it.
-3. **Include your environment.** Paste the output of `omac doctor`, your OS and
-   version, and the harness you were running (for example `claude-code` on
-   Ubuntu 24.04).
+2. **Use the issue template.** Open the
+   [bug report form](https://github.com/TNG/oh-my-agentic-coder/issues/new?template=bug.yml).
+   It guides you through the fields we need: a short summary, how to reproduce
+   the problem, the behavior you expected, and what it blocks.
+3. **Include your environment.** Paste the output of `omac doctor` (it contains
+   the omac version and OS), name the harness and version you were running
+   (for example `claude-code` on Ubuntu 24.04), and attach relevant logs.
+   Issues are public: remove
+   private details such as user names in paths, internal hostnames and tokens
+   before posting.
 
 Keep it concise. The [collaboration guide](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) has
 the full set of expectations for issue formatting.

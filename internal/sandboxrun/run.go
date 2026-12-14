@@ -19,6 +19,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/netprompt/hostmap"
 	"github.com/TNG/oh-my-agentic-coder/internal/netprompt/origin"
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -84,7 +85,7 @@ func Run(opts Options) int {
 	// yet). Runtime diagnostics — proxy decisions, prompt notices —
 	// fire while the inner TUI owns the terminal, so they go through
 	// the diag sink (a log file when stderr is a terminal).
-	diag := newDiagSink(stderr)
+	diag := newDiagSinkWithLog(stderr, opts.Flags.SandboxLog)
 	defer diag.Close()
 
 	fail := func(format string, args ...any) int {
@@ -94,7 +95,7 @@ func Run(opts Options) int {
 
 	// WithScaffold: this is the launch path — the child the default
 	// launcher template invokes — so first run creates the user's editable
-	// ~/.config/omac/sandbox-profiles/default.json. Every inspection
+	// default.json in sandboxprofile.ProfileDir. Every inspection
 	// caller (doctor, diagnose, provenance, facade wiring) resolves
 	// read-only instead.
 	profile, profilePath, err := sandboxprofile.Resolve(opts.Flags.ProfileRef, sandboxprofile.WithScaffold())
@@ -164,14 +165,20 @@ func Run(opts Options) int {
 		recorder = newLearnRecorder(grants, intentBase)
 		grants = grants.withUnrestrictedFilesystem()
 	}
+	// A granted Unix socket can still be closed by protection. On macOS
+	// Seatbelt denies every protected path; on Linux the bwrap mask
+	// covers one only when a bind covers it. Both platforms announce
+	// what closes — the remedies are in the warning, not here.
+	builtInProtected := sandboxprofile.EffectiveProtectedPaths(sandboxprofile.PlatformBaseline(), nil)
 	if runtime.GOOS == "darwin" {
-		builtInProtected := sandboxprofile.EffectiveProtectedPaths(sandboxprofile.PlatformBaseline(), nil)
 		warnSocketsClosedByProtection(stderr, grants, builtInProtected)
+	} else {
+		warnSocketsClosedByBwrapProtection(stderr, grants, builtInProtected)
 	}
 
-	// Injected child env. The validated cache redirect is recreated here
-	// and proxy vars are added before the backend builds its rules.
-	injected := cacheEnv
+	injected := maps.Clone(cacheEnv)
+	// Only this launcher sets the marker; other backends must guard config-reading commands themselves.
+	injected[pathutil.HiddenConfigDirsEnv] = pathutil.HiddenConfigDirsValue(grants.ProtectedPaths)
 
 	// Audit sink for network decisions. This subprocess is separate from
 	// the parent omac, so it opens its own append-only handle to the same

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // TestMain installs go-keyring's in-memory mock provider for the whole
@@ -32,10 +34,15 @@ import (
 // launch tests, because the facade socket path there must stay short.
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
-// (see captureSandboxRun).
+// (see captureSandboxRun), and as a healthy sidecar (see
+// writeTestSidecarManifest).
 func TestMain(m *testing.M) {
+	testenv.ClearXDGBaseDirs()
 	if isSandboxRunCapture() {
 		captureSandboxRun()
+	}
+	if len(os.Args) == 3 && os.Args[1] == testSidecarArg {
+		serveTestSidecar(os.Args[2])
 	}
 	// A launch test whose native profile reaches exec runs {{self}}, which is
 	// this test binary; without this exit it would rerun the whole suite.
@@ -43,8 +50,31 @@ func TestMain(m *testing.M) {
 		os.Exit(97)
 	}
 	keyring.MockInit()
+	// doctor tests check doctor, not whether this host can run bubblewrap.
+	checkSandboxPlatform = func() error { return nil }
 	clearHarnessHomeEnvs()
 	os.Exit(runWithTestPTYSocketParent(m))
+}
+
+// testSidecarArg makes this test binary run as a sidecar: it answers every
+// request, including the health check, with 200.
+const testSidecarArg = "omac-test-sidecar"
+
+func serveTestSidecar(port string) {
+	err := http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(1)
+}
+
+// writeTestSidecarManifest writes an omac.yaml whose sidecar is this test
+// binary, so a launch can start the skill for real.
+func writeTestSidecarManifest(t *testing.T, dir, name string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, dir, name, exe, testSidecarArg, "${SIDECAR_PORT}")
 }
 
 func runWithTestPTYSocketParent(m *testing.M) int {

@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -141,4 +142,74 @@ func TestWarnSocketsClosedByProtection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWarnSocketsClosedByBwrapProtection pins the Linux half: bwrap masks
+// a protected path only when a bind covers it, so the warning must fire
+// for a granted socket under a protected tree only in that case. The
+// built-in case is the facade bridge socket when Linux has no
+// XDG_RUNTIME_DIR: it lives under the protected omac state dir, and a
+// grant over that tree (say over ~) closes the agent's Unix transport.
+func TestWarnSocketsClosedByBwrapProtection(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	stateDir := filepath.Join(home, ".local", "state", "omac")
+	runDir := filepath.Join(stateDir, "run", "omac-1f4a")
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(runDir, "bridge.sock")
+	grants := func(allow ...string) *Grants {
+		return &Grants{
+			Workdir:        home,
+			AllowPaths:     allow,
+			UnixSockets:    []string{sock},
+			ProtectedPaths: []string{stateDir},
+		}
+	}
+
+	t.Run("covering grant masks the protected dir and closes the socket", func(t *testing.T) {
+		var stderr bytes.Buffer
+		warnSocketsClosedByBwrapProtection(&stderr, grants(home), []string{stateDir})
+		want := "omac sandbox: warning: the agent cannot connect to the granted Unix socket " + sock +
+			", because it lies in a protected path (" + stateDir + "). To allow the connect, list " +
+			stateDir + " in filesystem.override_deny." +
+			" override_deny lifts the protection from the whole path, not only from the socket: other grants that cover it then apply to everything in it.\n"
+		if got := stderr.String(); got != want {
+			t.Errorf("warning\n got: %q\nwant: %q", got, want)
+		}
+	})
+
+	t.Run("root grant masks the protected dir too", func(t *testing.T) {
+		var stderr bytes.Buffer
+		warnSocketsClosedByBwrapProtection(&stderr, grants("/"), []string{stateDir})
+		if got := stderr.String(); !strings.Contains(got, "cannot connect to the granted Unix socket "+sock) {
+			t.Errorf("warning\n got: %q\nwant it to name the closed socket", got)
+		}
+	})
+
+	t.Run("child grant alone leaves the socket connectable", func(t *testing.T) {
+		// A bind below the protected dir does not cover it, so no mask
+		// fires and the socket stays reachable: no warning.
+		var stderr bytes.Buffer
+		warnSocketsClosedByBwrapProtection(&stderr, grants(runDir), []string{stateDir})
+		if got := stderr.String(); got != "" {
+			t.Errorf("warning\n got: %q\nwant none: the socket is connectable", got)
+		}
+	})
+
+	t.Run("missing protected dir is not masked", func(t *testing.T) {
+		// bwrap cannot mount over a missing path; the socket grant alone
+		// keeps it reachable, so no warning.
+		g := grants(home)
+		g.ProtectedPaths = []string{filepath.Join(stateDir, "not-there")}
+		var stderr bytes.Buffer
+		warnSocketsClosedByBwrapProtection(&stderr, g, []string{stateDir})
+		if got := stderr.String(); got != "" {
+			t.Errorf("warning\n got: %q\nwant none: nothing is masked", got)
+		}
+	})
 }

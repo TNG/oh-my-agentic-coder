@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/intent"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // blockingPrompter blocks until its channel closes; counts invocations.
@@ -97,6 +98,7 @@ func upstreamHostPort(t *testing.T, u string) (string, int) {
 }
 
 func TestConnectTunnelAllowed(t *testing.T) {
+	testenv.RequireLoopback(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "tls-hello")
 	}))
@@ -127,6 +129,7 @@ func TestConnectTunnelAllowed(t *testing.T) {
 }
 
 func TestDialPinnedRacesPastDeadAddress(t *testing.T) {
+	testenv.RequireLoopback(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "tls-hello")
 	}))
@@ -158,6 +161,7 @@ func TestDialPinnedRacesPastDeadAddress(t *testing.T) {
 }
 
 func TestConnectDenied403NamesHost(t *testing.T) {
+	testenv.RequireLoopback(t)
 	s := startProxy(t, FilterConfig{
 		AllowDomains: []string{"github.com"},
 		Resolve:      resolveTo("127.0.0.1"),
@@ -195,6 +199,7 @@ func TestConnectDenied403NamesHost(t *testing.T) {
 }
 
 func TestMissingToken407(t *testing.T) {
+	testenv.RequireLoopback(t)
 	s := startProxy(t, FilterConfig{Resolve: resolveTo("127.0.0.1")})
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", s.Port()))
 	if err != nil {
@@ -213,6 +218,7 @@ func TestMissingToken407(t *testing.T) {
 }
 
 func TestWrongToken407(t *testing.T) {
+	testenv.RequireLoopback(t)
 	s := startProxy(t, FilterConfig{Resolve: resolveTo("127.0.0.1")})
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", s.Port()))
 	if err != nil {
@@ -232,6 +238,7 @@ func TestWrongToken407(t *testing.T) {
 }
 
 func TestLoopbackConnectRefused(t *testing.T) {
+	testenv.RequireLoopback(t)
 	s := startProxy(t, FilterConfig{Resolve: resolveTo("127.0.0.1")})
 	conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", s.Port()))
 	if err != nil {
@@ -251,6 +258,7 @@ func TestLoopbackConnectRefused(t *testing.T) {
 }
 
 func TestPlainHTTPForward(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var gotPath atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath.Store(r.URL.Path)
@@ -279,6 +287,7 @@ func TestPlainHTTPForward(t *testing.T) {
 }
 
 func TestSSEStreamingThroughForward(t *testing.T) {
+	testenv.RequireLoopback(t)
 	// The upstream sends two SSE events with a flush between them; the
 	// client must see the first before the second is written.
 	firstSeen := make(chan struct{})
@@ -496,6 +505,7 @@ func startRejectingUpstreamProxy(t *testing.T, rejectWith string) net.Listener {
 }
 
 func TestServerHandleConnectThroughUpstream(t *testing.T) {
+	testenv.RequireLoopback(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "chained-tls-hello")
 	}))
@@ -527,6 +537,7 @@ func TestServerHandleConnectThroughUpstream(t *testing.T) {
 }
 
 func TestServerFilterDenyBeforeUpstream(t *testing.T) {
+	testenv.RequireLoopback(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "should-not-reach")
 	}))
@@ -574,6 +585,7 @@ func TestServerFilterDenyBeforeUpstream(t *testing.T) {
 }
 
 func TestServer502OnUpstreamFailure(t *testing.T) {
+	testenv.RequireLoopback(t)
 	reject := "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
 	proxyLn := startRejectingUpstreamProxy(t, reject)
 	defer proxyLn.Close()
@@ -611,6 +623,7 @@ func TestServer502OnUpstreamFailure(t *testing.T) {
 }
 
 func TestServer502OnUpstreamDialFailure(t *testing.T) {
+	testenv.RequireLoopback(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -647,6 +660,7 @@ func TestServer502OnUpstreamDialFailure(t *testing.T) {
 }
 
 func TestServerForwardThroughUpstreamWithAuth(t *testing.T) {
+	testenv.RequireLoopback(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Marker") != "forwarded" {
 			t.Errorf("upstream missing X-Marker header")
@@ -700,6 +714,7 @@ func (p delayedAllowPrompter) Prompt(ctx context.Context, host string, port int)
 // dial gets a fresh deadline, so a granted host connects regardless of
 // how long the human took.
 func TestSlowPromptDoesNotExpireDial(t *testing.T) {
+	testenv.RequireLoopback(t)
 	old := connectTimeout
 	connectTimeout = 40 * time.Millisecond
 	defer func() { connectTimeout = old }()
@@ -831,6 +846,7 @@ func TestDenyHeadersNeverCarryAgentReason(t *testing.T) {
 // X-Omac-Intent-Hint on the 403 an HTTP client parses, so the agent needs
 // no follow-up GET /sandbox/intent.
 func TestServerNeedsIntentDenyCarriesHintHeader(t *testing.T) {
+	testenv.RequireLoopback(t)
 	s := startProxy(t, FilterConfig{
 		PromptEnabled: true,
 		Prompter:      &fakePrompter{res: PromptResult{NeedsIntent: true, PriorReason: "fetch the API docs"}},

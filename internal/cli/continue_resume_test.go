@@ -302,10 +302,14 @@ func TestLaunchCachePersistentSetupFailureHasRecoveryHint(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	workdir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, ".cache"), 0o700); err != nil {
+	// The blocked root must sit outside the sandbox's writable trees, or
+	// the cache-root gate stops the launch with a different error before
+	// the persistent setup this test exercises.
+	cacheHome := outsideBaselineCacheHome(t)
+	if err := os.MkdirAll(cacheHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, ".cache", "omac"), []byte("not a directory"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cacheHome, "omac"), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -369,8 +373,7 @@ func TestLaunchCreatesRedirectedConfigHome(t *testing.T) {
 
 func TestLaunchCacheNoSandboxPreservesHostEnvironment(t *testing.T) {
 	capture := launchCacheCapture(t, true, false, false)
-	for key := range toolcache.Environment("ignored", toolcache.ModePersistent) {
-		want := "host-" + key
+	for key, want := range capture.hostEnv {
 		if got := capture.env[key]; got != want {
 			t.Errorf("%s = %q, want host value %q", key, got, want)
 		}
@@ -391,6 +394,7 @@ func TestLaunchCacheNoSandboxPreservesHostEnvironment(t *testing.T) {
 type cacheCapture struct {
 	args    []string
 	env     map[string]string
+	hostEnv map[string]string
 	home    string
 	workdir string
 	stderr  string
@@ -406,16 +410,33 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	// Keep the runtime dir under shortTmp so the bridge socket path stays
 	// short enough for the kernel's Unix socket limit (104/108 bytes).
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
+	// The cache-home markers need their own base under /tmp: shortTmp is
+	// also TMPDIR here, and the darwin baseline grants $TMPDIR writable,
+	// so a cache root staged below it makes the launch's cache-root gate
+	// refuse the start. t.TempDir() is no alternative on macOS (it sits
+	// under /var/folders, also a baseline write). /tmp itself is outside
+	// every platform baseline's write trees — the same reason the e2e
+	// suite stages its homes there (see e2eShortBase).
+	markerBase, err := os.MkdirTemp("/tmp", "omac-cli-cache-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(markerBase) })
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
+	hostEnv := make(map[string]string)
 	for key := range toolcache.Environment("ignored", toolcache.ModePersistent) {
-		value := "host-" + key
+		marker := "host-" + key
 		if harnessName == "opencode" {
-			value = filepath.Join(shortTmp, key)
+			marker = key
 		}
+		// Every marker is an absolute path: omac's own cache setup reads
+		// XDG_CACHE_HOME from this environment and refuses relative values.
+		value := filepath.Join(markerBase, marker)
 		t.Setenv(key, value)
+		hostEnv[key] = value
 	}
 
 	workdir := t.TempDir()
@@ -471,6 +492,7 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	return cacheCapture{
 		args:    strings.Fields(string(args)),
 		env:     parseEnvironment(string(envData)),
+		hostEnv: hostEnv,
 		home:    home,
 		workdir: workdir,
 		stderr:  stderr(),

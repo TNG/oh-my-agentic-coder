@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // closedPort returns an address nothing listens on, so a dial to it is
@@ -26,10 +28,12 @@ func closedPort(t *testing.T) int {
 }
 
 // TestServer502BodyCarriesRegistryHint pins the connection-failure hint to the
-// *response*, not the log. Diagnostics go to ~/.local/state/omac/sandbox.log
-// whenever stderr is a terminal, so a log-only hint is invisible to the agent
-// that made the request and to the user until they open that file. The client
-// sees the 502 body, so the explanation has to be in it.
+// *response*, not the log. Diagnostics go to the sandbox log in omac's state
+// directory ($XDG_STATE_HOME/omac/sandbox.log, default
+// ~/.local/state/omac/sandbox.log) whenever stderr is a terminal, so a
+// log-only hint is invisible to the agent that made the request and to the
+// user until they open that file. The client sees the 502 body, so the
+// explanation has to be in it.
 func TestServer502BodyCarriesRegistryHint(t *testing.T) {
 	body := connectToUnreachable(t, "registry.corp.example.com")
 	if !strings.Contains(body, "package registry") {
@@ -57,6 +61,7 @@ func TestServer502BodyWrapWidth(t *testing.T) {
 // lines, and it prepends timestamp/level/category columns to each. The hint is
 // wrapped prose for the response body, so the logged form must be flattened.
 func TestRegistryUpstreamHintLogsOneLine(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var mu sync.Mutex
 	var logged []string
 	filter := NewFilter(FilterConfig{
@@ -112,6 +117,7 @@ func TestRegistryUpstreamHintLogsOneLine(t *testing.T) {
 // filter. Returns the body the client receives.
 func connectToUnreachable(t *testing.T, host string) string {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	port := closedPort(t)
 	s := startProxy(t, FilterConfig{
 		AllowDomains: []string{host},

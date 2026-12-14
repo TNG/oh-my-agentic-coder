@@ -103,10 +103,19 @@ to restore incremental reviews. Retrying a failed run is available under
 Actions → OCR review → the run → Re-run jobs; a successful run retried at the
 same commit normally has nothing new to review.
 
-This workflow becomes active after it is merged to `main`. It uses the trusted
-base checkout and fetches PR commits only as review input; it does not execute PR
-scripts or install their dependencies. Runs stop after 30 minutes, and a newer
-run cancels the previous run for that PR.
+The workflow runs on the `pull_request` event. The job checks out the PR's merge
+commit and runs the PR's copy of the model probe (`scripts/probe-model.sh`,
+which calls `scripts/resolve-model.sh` and reads `internal/e2e/versions.go`)
+with the gateway secret in its environment. That is acceptable only because
+fork PRs are skipped: everyone who reaches the job can push branches here and
+could edit the workflow itself. The PR's dependencies are never installed.
+
+Two consequences of the event: a change to the workflow takes effect in the PR
+that makes it, and an already open PR runs its own branch's copy, so it picks
+up a workflow fix only after merging `main`. A PR with a merge conflict against
+`main` gets no run at all, not even a failed one, until the conflict is
+resolved. Runs stop after 30 minutes, and a newer run cancels the previous run
+for that PR.
 
 Reviews are advisory: **do not add OCR review to required status checks or
 required workflows** in branch protection or repository rulesets. Findings do

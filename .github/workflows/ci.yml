@@ -21,6 +21,7 @@ jobs:
   opencode-plugin:
     name: OpenCode plugin adapters
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,6 +37,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -51,7 +53,7 @@ jobs:
           # Without a working bwrap, every internal/sandboxrun integration test that
           # launches a real bwrap sandbox silently skips via requireBwrap,
           # instead of actually exercising the sandbox it claims to test.
-          .github/scripts/allow-bwrap-userns.sh
+          .github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -71,7 +73,20 @@ jobs:
         run: go build -v ./...
 
       - name: Test
-        run: go test -race -count=1 -timeout=5m ./...
+        # XDG_CONFIG_HOME points at an empty folder. A test that reaches omac's
+        # config through the variable, instead of through its isolated HOME,
+        # leaves files there. On a developer machine that folder would be the
+        # developer's real config. The Go toolchain's own go/ folder is ignored.
+        run: |
+          XDG_CONFIG_HOME="$(mktemp -d)"
+          export XDG_CONFIG_HOME
+          go test -race -count=1 -timeout=5m ./...
+          leaked="$(find "$XDG_CONFIG_HOME" -mindepth 1 -maxdepth 1 ! -name go)"
+          if [ -n "$leaked" ]; then
+            echo "::error::tests wrote into XDG_CONFIG_HOME; call testenv.ClearXDGBaseDirs from the package's TestMain"
+            find "$XDG_CONFIG_HOME" -mindepth 1 ! -path "$XDG_CONFIG_HOME/go" ! -path "$XDG_CONFIG_HOME/go/*" | head -20
+            exit 1
+          fi
 
   wsl2-session:
     # WSL2-style degraded session. WSL2 distros commonly run without systemd
@@ -85,6 +100,7 @@ jobs:
     # errors. For a full WSL2 run see the wsl2 job below.
     name: WSL2-style session (dead bus)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -95,7 +111,7 @@ jobs:
           # This job degrades the session, not the sandbox, so bwrap must still
           # work; otherwise the sandbox integration tests would skip rather
           # than run under the degraded session.
-          .github/scripts/allow-bwrap-userns.sh
+          .github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -121,18 +137,11 @@ jobs:
     # consistently successful
     name: Test (WSL2 - Ubuntu 24.04)
     runs-on: windows-latest
+    timeout-minutes: 40
     continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Strip CRLF from shell and TypeScript files
-        # actions/checkout defaults to core.autocrlf=true on Windows, which
-        # converts LF->CRLF. CRLF breaks bash scripts inside WSL (e.g.
-        # `set -euo pipefail\r` → exit 2) and can cause issues with TypeScript
-        # tooling. Strip \r from .sh and .ts files so WSL sees clean LF.
-        shell: bash
-        run: find . \( -name '*.sh' -o -name '*.ts' \) -not -path './.git/*' -exec sed -i 's/\r$//' {} +
 
       - name: Set up WSL2 (Ubuntu 24.04)
         uses: Vampire/setup-wsl@v7
@@ -144,7 +153,7 @@ jobs:
       - name: Set up Go in WSL2
         shell: wsl-bash {0}
         run: |
-          GO_VERSION=$(grep '^go ' go.mod | tr -d '\r' | awk '{print $2}')
+          GO_VERSION=$(grep '^go ' go.mod | awk '{print $2}')
           curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | sudo tar -C /usr/local -xz
 
       - name: Verify module tidy
@@ -166,9 +175,23 @@ jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # Git for Windows clones with core.autocrlf=true, so this clone has the
+      # line endings of a Windows checkout.
+      - name: LF line endings in a Windows checkout
+        shell: bash
+        run: |
+          git clone --quiet --config core.autocrlf=true "file://$PWD" "$RUNNER_TEMP/autocrlf-checkout"
+          crlf=$(git -C "$RUNNER_TEMP/autocrlf-checkout" ls-files --eol | awk '$2 ~ /^w\/(crlf|mixed)$/')
+          if [ -n "$crlf" ]; then
+            echo "::error::These files get CRLF line endings in a Windows checkout. Tests read repository files and expect LF; .gitattributes must check out every text file with LF."
+            echo "$crlf"
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -219,6 +242,9 @@ jobs:
       - name: Doc guardrails
         run: python3 scripts/check-docs.py
 
+      - name: Doc guardrails tests
+        run: python3 scripts/check-docs_test.py
+
 
   e2e-fast:
     # Model-free slice of the e2e suite (build tag `e2e_fast`): the security
@@ -234,6 +260,7 @@ jobs:
     # fallback branch.
     name: "E2E: model-free (${{ matrix.os }})"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -248,7 +275,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y bubblewrap
           # A working bwrap lets the shell fix-leg test run its sandboxed
           # branch instead of only the fallback one.
-          .github/scripts/allow-bwrap-userns.sh
+          .github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -289,6 +316,7 @@ jobs:
   cache-integration:
     name: Cache integration (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -299,7 +327,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap python3-pip
-          .github/scripts/allow-bwrap-userns.sh
+          .github/scripts/check-bwrap.sh
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -327,6 +355,7 @@ jobs:
     # Linux-specific.
     name: "External tooling (proxy egress)"
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -336,7 +365,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y bubblewrap
           # A working bwrap makes the sandbox launch instead of silently
           # skipping via requireBwrap.
-          .github/scripts/allow-bwrap-userns.sh
+          .github/scripts/check-bwrap.sh
 
       - name: Set up Go
         uses: actions/setup-go@v5

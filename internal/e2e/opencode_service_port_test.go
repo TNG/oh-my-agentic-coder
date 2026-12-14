@@ -75,13 +75,7 @@ func TestE2EOpenCodeV2RefusesTakenServicePort(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Short base: on Linux the facade socket lives under XDG_STATE_HOME and
-			// t.TempDir() (named after this test) exceeds the unix-socket path limit.
-			base, err := os.MkdirTemp("", "ocp")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.RemoveAll(base) })
+			base := e2eShortBase(t, "ocp")
 			home := filepath.Join(base, "home")
 			work := filepath.Join(base, "work")
 			bin := filepath.Join(base, "bin")
@@ -153,13 +147,7 @@ func TestE2EOpenCodeV2PersistsModelState(t *testing.T) {
 	}
 	omacBin := buildOmac(t)
 
-	// Short base: on Linux the facade socket lives under XDG_STATE_HOME and
-	// t.TempDir() (named after this test) exceeds the unix-socket path limit.
-	base, err := os.MkdirTemp("", "ocm")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base := e2eShortBase(t, "ocm")
 	home := filepath.Join(base, "home")
 	work := filepath.Join(base, "work")
 	bin := filepath.Join(base, "bin")

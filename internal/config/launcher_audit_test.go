@@ -57,6 +57,7 @@ func TestLoadLauncherAuditUnsetDefaultsOn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ocDir, "oh-my-agentic-coder.yaml"), []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HOME", t.TempDir())
 	lc, _, err := LoadLauncher(dir)
 	if err != nil {
 		t.Fatalf("LoadLauncher: %v", err)

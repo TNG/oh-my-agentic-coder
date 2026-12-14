@@ -11,7 +11,7 @@ func TestDenyScanFlagsHidden(t *testing.T) {
 	errF, _ := os.CreateTemp(t.TempDir(), "err")
 	env := &Env{Stdout: outF, Stderr: errF}
 
-	printSandboxUsage(env)
+	printSandboxUsage(errF)
 	runSandboxRun([]string{"--bogus"}, env)
 
 	text, err := os.ReadFile(errF.Name())

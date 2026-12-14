@@ -25,8 +25,11 @@ import (
 // this; otherwise their assertions become machine-dependent.
 func isolateHome(t *testing.T) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// The config home stays at its default place below HOME, so a test that
+	// stages omac config under ~/.config/omac stages it where omac reads it.
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 }
 

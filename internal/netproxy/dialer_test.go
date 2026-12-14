@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // pin is the server-resolved, filter-approved address set the Dialer
@@ -158,6 +160,7 @@ func handleFakeUpstreamConn(t *testing.T, conn net.Conn, expectedHost string, ex
 // resolution of its own — that boundary is exercised at the server level
 // (TestConnectDenied403NamesHost / TestServerFilterDenyBeforeUpstream).
 func TestDirectDialer(t *testing.T) {
+	testenv.RequireLoopback(t)
 	ln := startEchoListener(t)
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
@@ -199,6 +202,7 @@ func TestDirectDialerNoAddrs(t *testing.T) {
 }
 
 func TestUpstreamProxyDialerCONNECT(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var gotReq string
 	var conns int32
 	// The pinned address must appear in the CONNECT line: the upstream proxy
@@ -244,6 +248,7 @@ func TestUpstreamProxyDialerCONNECT(t *testing.T) {
 }
 
 func TestUpstreamProxyDialerAuth(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var gotReq string
 	var conns int32
 	ln := startFakeUpstreamProxy(t, "example.com", "Basic "+base64.StdEncoding.EncodeToString([]byte("user:pass")), "", &gotReq, &conns)
@@ -275,6 +280,7 @@ func TestUpstreamProxyDialerAuth(t *testing.T) {
 }
 
 func TestUpstreamProxyDialerNoAuthWhenNoUserinfo(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var gotReq string
 	var conns int32
 	ln := startFakeUpstreamProxy(t, "example.com", "", "", &gotReq, &conns)
@@ -298,6 +304,7 @@ func TestUpstreamProxyDialerNoAuthWhenNoUserinfo(t *testing.T) {
 }
 
 func TestUpstreamProxyDialerNon200(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var gotReq string
 	var conns int32
 	reject := "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"corp\"\r\n\r\n"
@@ -337,6 +344,7 @@ func TestUpstreamProxyDialerNon200(t *testing.T) {
 // proxy, for each domain form ("test", ".test", "*.test"), while a
 // non-matching host is still chained.
 func TestUpstreamProxyDialerNoProxyBypass(t *testing.T) {
+	testenv.RequireLoopback(t)
 	for _, entry := range []string{"test", ".test", "*.test"} {
 		t.Run(entry, func(t *testing.T) {
 			var conns int32
@@ -511,6 +519,7 @@ func TestNoProxyEntryIgnoreReason(t *testing.T) {
 // corporate proxy pipelines right after the 200 head must reach the caller
 // before raw socket reads. This is a subtle correctness invariant.
 func TestUpstreamProxyDialerBufferedConn(t *testing.T) {
+	testenv.RequireLoopback(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -606,6 +615,7 @@ func TestUpstreamProxyDialerDialFailure(t *testing.T) {
 }
 
 func TestUpstreamProxyDialer503(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var gotReq string
 	var conns int32
 	reject := "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
@@ -653,6 +663,7 @@ func TestUpstreamProxyDialerContextCanceled(t *testing.T) {
 // dialer therefore always proceeds to the upstream proxy. This pins the
 // boundary so a future refactor doesn't reintroduce dialer-level filtering.
 func TestUpstreamProxyDialerFilterNotEnforcedAtDialerLevel(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var conns int32
 	ln := startFakeUpstreamProxy(t, "", "", "", nil, &conns)
 	defer ln.Close()
@@ -705,6 +716,7 @@ func TestUpstreamErrorError(t *testing.T) {
 }
 
 func TestUpstreamProxyDialerWithBodyInResponse(t *testing.T) {
+	testenv.RequireLoopback(t)
 	var conns int32
 	reject := "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nContent-Length: 20\r\n\r\n<h1>Bad Gateway</h1>"
 	ln := startFakeUpstreamProxy(t, "", "", reject, nil, &conns)
@@ -732,6 +744,7 @@ func TestUpstreamProxyDialerWithBodyInResponse(t *testing.T) {
 // pinned address it is handed (anti-DNS-rebinding: the server resolved and
 // pinned; the dialer must not re-resolve).
 func TestDirectDialerDialsPin(t *testing.T) {
+	testenv.RequireLoopback(t)
 	ln := startEchoListener(t)
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
@@ -756,6 +769,7 @@ func TestDirectDialerDialsPin(t *testing.T) {
 }
 
 func TestUpstreamProxyDialerUpstreamClosesConn(t *testing.T) {
+	testenv.RequireLoopback(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

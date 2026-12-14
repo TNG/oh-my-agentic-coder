@@ -1,0 +1,70 @@
+name: Feature or task
+description: A feature, refactor, docs change or other work. Describe the need.
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: checkboxes
+    id: duplicate-check
+    attributes:
+      label: Duplicate check
+      description: Please search existing issues before filing.
+      options:
+        - label: I have searched the existing issues
+          required: true
+  - type: markdown
+    attributes:
+      value: |
+        Keep this issue **concise**. Describe the need; leave the discovery and
+        implementation details to the assignee. See
+        [`COLLABORATION.md`](https://github.com/TNG/oh-my-agentic-coder/blob/main/COLLABORATION.md#issue-rules) for the full spec.
+        If you plan to work on this, assign yourself before starting.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: "One or two sentences: what is missing or should change, and for whom."
+    validations:
+      required: true
+  - type: textarea
+    id: current-situation
+    attributes:
+      label: Current situation
+      description: What happens today, and which workflow motivates the change?
+    validations:
+      required: true
+  - type: textarea
+    id: expected-outcome
+    attributes:
+      label: Expected outcome
+      description: The outcome you want.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: What this blocks or makes harder today, and for whom.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence (optional)
+      description: |
+        Links to related issues, discussions, docs or examples that back the
+        request. Issues are public: remove private details such as user names
+        in paths, internal hostnames and tokens before posting.
+    validations:
+      required: false
+  - type: textarea
+    id: suggested-fix
+    attributes:
+      label: Suggested fix (optional)
+      description: |
+        If any research was already done, include a suggestion for how to address
+        the issue. Only do this if you reviewed it and thought it through
+        yourself: if a suggested fix was created by a coding agent and you did
+        not read and understand it, we prefer just the issue description
+        without any suggestion.
+    validations:
+      required: false
