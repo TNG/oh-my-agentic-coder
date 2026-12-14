@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
@@ -18,7 +19,7 @@ func sandboxAllowedInSession(args []string) bool {
 //	omac sandbox stage2 ...                        hidden; exec'd by bwrap (Linux)
 func runSandbox(args []string, env *Env) int {
 	if len(args) == 0 {
-		printSandboxUsage(env)
+		printSandboxUsage(env.Stderr)
 		return ExitMisuse
 	}
 	verb, rest := args[0], args[1:]
@@ -32,11 +33,11 @@ func runSandbox(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, "omac sandbox stage2:", err)
 		return ExitSandboxAbnormal
 	case "--help", "-h":
-		printSandboxUsage(env)
+		printSandboxUsage(env.Stdout)
 		return ExitOK
 	default:
 		fmt.Fprintf(env.Stderr, "omac sandbox: unknown verb %q\n", verb)
-		printSandboxUsage(env)
+		printSandboxUsage(env.Stderr)
 		return ExitMisuse
 	}
 }
@@ -56,8 +57,8 @@ func runSandboxRun(args []string, env *Env) int {
 	})
 }
 
-func printSandboxUsage(env *Env) {
-	fmt.Fprintln(env.Stderr, `omac sandbox — built-in kernel sandbox (Seatbelt on macOS, bubblewrap+Landlock on Linux)
+func printSandboxUsage(w io.Writer) {
+	fmt.Fprintln(w, `omac sandbox — built-in kernel sandbox (Seatbelt on macOS, bubblewrap+Landlock on Linux)
 
 Usage:
   omac sandbox run [flags] -- <cmd> [args...]

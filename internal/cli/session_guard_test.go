@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -72,6 +73,39 @@ func TestHelpVerbFollowsTheCommandTable(t *testing.T) {
 	slices.Sort(withUsage)
 	if want := []string{"approvals", "cache", "desktop", "plugin", "sandbox"}; !slices.Equal(withUsage, want) {
 		t.Errorf("commands declaring a help verb = %v, want %v", withUsage, want)
+	}
+}
+
+// Help that the user asked for belongs on stdout; only a misuse response
+// goes to stderr, as every other help request in the CLI does.
+func TestHelpVerbWritesToStdout(t *testing.T) {
+	for name, cmd := range commands() {
+		if cmd.Usage == nil {
+			continue
+		}
+		outF, err := os.CreateTemp(t.TempDir(), "out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		errF, err := os.CreateTemp(t.TempDir(), "err")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Usage(&Env{Stdout: outF, Stderr: errF})
+		out, err := os.ReadFile(outF.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		errOut, err := os.ReadFile(errF.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out) == 0 {
+			t.Errorf("omac %s help wrote nothing to stdout", name)
+		}
+		if len(errOut) != 0 {
+			t.Errorf("omac %s help wrote to stderr: %q", name, errOut)
+		}
 	}
 }
 

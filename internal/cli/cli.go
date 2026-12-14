@@ -183,7 +183,7 @@ func commands() map[string]Command {
 			Short:     "Built-in kernel sandbox (run|stage2).",
 			Run:       runSandbox,
 			InSession: sandboxAllowedInSession,
-			Usage:     printSandboxUsage,
+			Usage:     func(env *Env) { printSandboxUsage(env.Stdout) },
 		},
 		"doctor":   {Name: "doctor", Short: "Run sanity checks.", Run: runDoctor},
 		"diagnose": {Name: "diagnose", Short: "Explain why a run failed: blocked connections + config clashes.", Run: runDiagnose},
@@ -199,7 +199,7 @@ func commands() map[string]Command {
 			Name:  "cache",
 			Short: "Manage the tool cache (clear [--all]).",
 			Run:   runCache,
-			Usage: printCacheUsage,
+			Usage: func(env *Env) { printCacheUsage(env.Stdout) },
 		},
 		"desktop": {
 			Name:  "desktop",

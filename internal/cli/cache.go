@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
@@ -17,7 +18,7 @@ import (
 // intact; unsafe or replaced scopes are reported as skipped.
 func runCache(args []string, env *Env) int {
 	if len(args) == 0 {
-		printCacheUsage(env)
+		printCacheUsage(env.Stderr)
 		return ExitMisuse
 	}
 	verb, rest := args[0], args[1:]
@@ -25,11 +26,11 @@ func runCache(args []string, env *Env) int {
 	case "clear":
 		return runCacheClear(rest, env)
 	case "--help", "-h":
-		printCacheUsage(env)
+		printCacheUsage(env.Stdout)
 		return ExitOK
 	default:
 		fmt.Fprintf(env.Stderr, "omac cache: unknown verb %q\n", verb)
-		printCacheUsage(env)
+		printCacheUsage(env.Stderr)
 		return ExitMisuse
 	}
 }
@@ -41,11 +42,11 @@ func runCacheClear(args []string, env *Env) int {
 		case "--all":
 			all = true
 		case "--help", "-h":
-			printCacheUsage(env)
+			printCacheUsage(env.Stdout)
 			return ExitOK
 		default:
 			fmt.Fprintf(env.Stderr, "omac cache clear: unknown argument %q\n", a)
-			printCacheUsage(env)
+			printCacheUsage(env.Stderr)
 			return ExitMisuse
 		}
 	}
@@ -104,8 +105,8 @@ func renderClearResult(env *Env, r toolcache.ClearResult) {
 	fmt.Fprintf(env.Stdout, "%s  %s  (%s)\n", r.Status, r.Path, r.Reason)
 }
 
-func printCacheUsage(env *Env) {
-	fmt.Fprintln(env.Stderr, `omac cache — manage the tool cache
+func printCacheUsage(w io.Writer) {
+	fmt.Fprintln(w, `omac cache — manage the tool cache
 
 Usage:
   omac cache clear           Remove the active cache scope (global, config, or
