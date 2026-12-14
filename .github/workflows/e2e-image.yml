@@ -1,0 +1,32 @@
+# Builds the e2e test image so it cannot rot silently. Nothing executed the
+# image's Dockerfile in CI before this job existed, and two latent bugs
+# (missing ~/.bun/bin parent, git dubious-ownership on the mounted checkout)
+# went unnoticed for months. No tests run here — the build itself is the
+# check; scripts/e2e-docker.sh drives actual test runs locally.
+name: E2E image
+
+on:
+  push:
+    branches: [main]
+    paths: ['Dockerfile.e2e', 'scripts/e2e-docker.sh']
+  pull_request:
+    paths: ['Dockerfile.e2e', 'scripts/e2e-docker.sh']
+  schedule:
+    # Weekly cold build even without changes: catches checksum'd upstream
+    # artifacts breaking or disappearing.
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: docker build Dockerfile.e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f Dockerfile.e2e -t omac-e2e:ci .
