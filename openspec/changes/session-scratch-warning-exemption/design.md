@@ -15,10 +15,10 @@ launcher: sandboxTmp = os.MkdirTemp("", "omac-sandbox-tmp-")
           → scratchRoot = pathutil.Canonical(sandboxTmp), stored once
 
 watch tick: path = sandboxTmp/<clone>/.env
-            path = pathutil.Canonical(path)
-            checker.Add(path)          (unchanged)
-            audit "protected-file-watch" (unchanged)
-            pathutil.UnderCanonical(scratchRoot, path) → skip list, no dialog
+            checker.Add(path)                     (unchanged, raw path)
+            audit "protected-file-watch"          (unchanged, raw path)
+            canonical = pathutil.Canonical(path)
+            pathutil.UnderCanonical(scratchRoot, canonical) → skip list, no dialog
 ```
 
 A path outside the directory takes the unchanged route: prefs check,
