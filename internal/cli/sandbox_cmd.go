@@ -7,6 +7,11 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
+func sandboxAllowedInSession(args []string) bool {
+	// stage2 runs inside the sandbox itself, so it must not refuse.
+	return len(args) > 0 && args[0] == "stage2"
+}
+
 // runSandbox dispatches `omac sandbox <verb>`.
 //
 //	omac sandbox run [flags] -- <cmd> [args...]   supervisor entry point
@@ -17,12 +22,6 @@ func runSandbox(args []string, env *Env) int {
 		return ExitMisuse
 	}
 	verb, rest := args[0], args[1:]
-	// The sandbox command is session-safe only because stage2 runs inside
-	// the sandbox at every launch; its other verbs refuse like any command.
-	sessionSafe := verb == "stage2" || verb == "help" || asksForHelp(args)
-	if !sessionSafe && refuseHiddenConfig("sandbox "+verb, env.Stderr) {
-		return ExitPrerequisiteMissing
-	}
 	switch verb {
 	case "run":
 		return runSandboxRun(rest, env)

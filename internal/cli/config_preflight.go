@@ -34,7 +34,7 @@ func configPreflight(subcommand string, stderr io.Writer) int {
 }
 
 // preflightScopeNote tells a user who ran an unrelated command why it stopped.
-const preflightScopeNote = "  This check runs before every omac command; \"omac version\" and \"--help\" still work.\n"
+const preflightScopeNote = "  Outside a sandbox session, this check runs before every omac command except \"omac version\" and help requests.\n"
 
 func relativeXDGPathMessage(err error) string {
 	msg := fmt.Sprintf("omac: %v.\n", err)
@@ -151,7 +151,13 @@ func shellQuote(s string) string {
 // asksForHelp reports whether the subcommand's own arguments request its
 // help text, which must stay reachable when the config check would refuse.
 // Arguments after "--" belong to the inner command.
-func asksForHelp(args []string) bool {
+func asksForHelp(command string, args []string) bool {
+	if len(args) > 0 && args[0] == "help" {
+		switch command {
+		case "approvals", "cache", "desktop", "plugin", "sandbox":
+			return true
+		}
+	}
 	for _, arg := range args {
 		switch arg {
 		case "--":

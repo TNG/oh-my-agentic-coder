@@ -34,10 +34,13 @@ type Command struct {
 	Name  string
 	Short string
 	Run   func(args []string, env *Env) int
-	// SessionSafe marks a command that works inside a sandbox session,
-	// which hides omac's config folder. Run refuses every other command
-	// there, so a new command is safe by default.
-	SessionSafe bool
+	// InSession reports whether these arguments are allowed in a sandbox
+	// session that hides omac's config folder. Nil denies by default.
+	InSession func(args []string) bool
+}
+
+func (cmd Command) allowedInSession(args []string) bool {
+	return cmd.InSession != nil && cmd.InSession(args)
 }
 
 // Env captures process-wide state passed to every subcommand.
@@ -98,9 +101,15 @@ func Run(args []string, version string) int {
 		printUsage(env.Stderr)
 		return ExitMisuse
 	}
-	if !asksForHelp(rest) {
-		if !cmd.SessionSafe && refuseHiddenConfig(name, env.Stderr) {
-			return ExitPrerequisiteMissing
+	if !asksForHelp(name, rest) {
+		if !cmd.allowedInSession(rest) {
+			invocation := name
+			if name == "sandbox" && len(rest) > 0 {
+				invocation += " " + rest[0]
+			}
+			if refuseHiddenConfig(invocation, env.Stderr) {
+				return ExitPrerequisiteMissing
+			}
 		}
 		if code := configPreflight(name, env.Stderr); code != ExitOK {
 			return code
@@ -156,16 +165,20 @@ func commands() map[string]Command {
 		"serve":      {Name: "serve", Short: "Long-lived multi-directory server. " + harnessHint, Run: runServe},
 		"setup":      {Name: "setup", Short: "Provision omac's built-in skills into installed harnesses' skills dirs.", Run: runSetup},
 		"plugin":     {Name: "plugin", Short: "Install client-side harness bridge plugins (e.g. opencode-desktop).", Run: runPlugin},
-		"sandbox":    {Name: "sandbox", Short: "Built-in kernel sandbox (run|stage2).", Run: runSandbox, SessionSafe: true},
+		"sandbox":    {Name: "sandbox", Short: "Built-in kernel sandbox (run|stage2).", Run: runSandbox, InSession: sandboxAllowedInSession},
 		"doctor":     {Name: "doctor", Short: "Run sanity checks.", Run: runDoctor},
 		"diagnose":   {Name: "diagnose", Short: "Explain why a run failed: blocked connections + config clashes.", Run: runDiagnose},
 		"update":     {Name: "update", Short: "Check GitHub for a newer release and install it.", Run: runUpdate},
-		"manifest":   {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest, SessionSafe: true},
+		"manifest":   {Name: "manifest", Short: "Render the skills manifest from activate-response JSON.", Run: runManifest, InSession: alwaysAllowedInSession},
 		"approvals":  {Name: "approvals", Short: "List and revoke stored sidecar endpoint approvals.", Run: runApprovals},
 		"cache":      {Name: "cache", Short: "Manage the tool cache (clear [--all]).", Run: runCache},
 		"desktop":    {Name: "desktop", Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).", Run: runDesktop},
-		"version":    {Name: "version", Short: "Print version.", Run: runVersion, SessionSafe: true},
+		"version":    {Name: "version", Short: "Print version.", Run: runVersion, InSession: alwaysAllowedInSession},
 	}
+}
+
+func alwaysAllowedInSession(_ []string) bool {
+	return true
 }
 
 func runVersion(_ []string, env *Env) int {
