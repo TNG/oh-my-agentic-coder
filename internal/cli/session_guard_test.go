@@ -10,9 +10,9 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
-// A command added to this list must not read omac's config folder: inside a
-// sandbox session that folder is hidden, and the command would describe a
-// fresh install instead of the user's setup.
+// A command added to this list must not read omac's config folder, which a
+// sandbox session hides, or must refuse its config-reading verbs itself, as
+// runSandbox does.
 func TestSessionSafeCommands(t *testing.T) {
 	var safe []string
 	for name, cmd := range commands() {
@@ -38,7 +38,7 @@ func TestRunRefusesCommandsInASessionThatHidesConfig(t *testing.T) {
 			t.Errorf("omac %s: exit code = %d, want %d", strings.Join(args, " "), code, ExitPrerequisiteMissing)
 		}
 	}
-	for _, args := range [][]string{{"version"}, {"list", "--help"}, {"sandbox", "help"}} {
+	for _, args := range [][]string{{"version"}, {"list", "--help"}, {"sandbox", "help"}, {"sandbox", "stage2"}} {
 		if code := Run(args, "test"); code == ExitPrerequisiteMissing {
 			t.Errorf("omac %s was refused in the session", strings.Join(args, " "))
 		}
@@ -66,7 +66,7 @@ func TestRefuseHiddenConfigNamesTheFolderAndTheWayOut(t *testing.T) {
 	if !refuseHiddenConfig("provenance", &stderr) {
 		t.Fatal("refuseHiddenConfig did not refuse")
 	}
-	for _, want := range []string{configDir, `Run "omac provenance" in a terminal outside the omac session`} {
+	for _, want := range []string{configDir, "omac provenance:", "Run this command in a terminal outside the omac session"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("message lacks %q:\n%s", want, stderr.String())
 		}
