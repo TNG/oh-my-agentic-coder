@@ -1216,59 +1216,53 @@ func deregisterCmd(name string, global bool) string {
 }
 
 // autoDeregisterMissing removes the registry entries whose skill folder is
-// gone (see skillFolderGone) and returns them in registry order. Secrets and
-// skill-config entries are deliberately NOT touched: an accidental `rm -rf`
-// shouldn't lose values.
+// gone (see skillFolderGone) from the layer reg was loaded from, and returns
+// them. Secrets and skill-config entries are deliberately NOT touched: an
+// accidental `rm -rf` shouldn't lose values.
 //
-// The `global` flag selects which layer is being reconciled: the
-// user-global registry (~/.config/omac/sidecar.json) or the workdir
-// registry.
-//
-// Operates under the matching flock so concurrent `omac register`
-// calls don't race with us. It removes exactly the pruned entries, not every
-// entry of that name: the same skill name can be registered once per harness,
-// and only one of those folders may be gone.
+// reg only tells whether there is anything to do, so a launch with no
+// deleted skill takes no lock. The decision itself is made again under the
+// registry lock on the reloaded registry: a parallel `omac register` may have
+// restored or moved a skill since reg was loaded. reg is updated to the
+// registry as saved.
 func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]registry.Entry, error) {
-	var pruned, keep []registry.Entry
-	for _, e := range reg.Registered {
-		if skillFolderGone(skillDirOf(env.Workdir, e)) {
-			pruned = append(pruned, e)
-		} else {
-			keep = append(keep, e)
-		}
-	}
-	if len(pruned) == 0 {
+	if !slices.ContainsFunc(reg.Registered, func(e registry.Entry) bool {
+		return skillFolderGone(skillDirOf(env.Workdir, e))
+	}) {
 		return nil, nil
 	}
-	reload := func() (*registry.Registry, error) { return registry.Load(env.Workdir) }
-	persist := func(r *registry.Registry) error { return registry.Save(env.Workdir, r) }
-	lock := func(fn func() error) error { return registry.WithLock(env.Workdir, fn) }
-	if global {
-		reload = registry.LoadGlobal
-		persist = registry.SaveGlobal
-		lock = registry.WithGlobalLock
-	}
-	isPruned := func(e registry.Entry) bool {
-		return slices.ContainsFunc(pruned, func(p registry.Entry) bool {
-			return p.Name == e.Name && p.Harness == e.Harness && p.SkillDir == e.SkillDir
-		})
-	}
-	if err := lock(func() error {
-		// Re-load under the lock and re-apply the prune. Don't reuse
-		// the in-memory reg (it might be stale relative to a parallel
-		// `omac register`).
-		fresh, err := reload()
+	var removed []registry.Entry
+	if err := withRegistryLock(env.Workdir, global, func() error {
+		fresh, err := loadRegistry(env.Workdir, global)
 		if err != nil {
 			return err
 		}
-		fresh.Registered = slices.DeleteFunc(fresh.Registered, isPruned)
-		return persist(fresh)
+		removed = dropVanished(env.Workdir, fresh)
+		reg.Registered = fresh.Registered
+		if len(removed) == 0 {
+			return nil
+		}
+		return saveRegistry(env.Workdir, global, fresh)
 	}); err != nil {
 		return nil, err
 	}
-	// Update caller's view so subsequent steps don't iterate pruned skills.
-	reg.Registered = keep
-	return pruned, nil
+	return removed, nil
+}
+
+// dropVanished removes from reg every entry whose skill folder is gone and
+// returns the removed entries. Callers hold the registry lock. It matches
+// each entry on its own folder, so of a skill name registered once per
+// harness only the entry whose folder is gone goes.
+func dropVanished(workdir string, reg *registry.Registry) []registry.Entry {
+	var removed []registry.Entry
+	reg.Registered = slices.DeleteFunc(reg.Registered, func(e registry.Entry) bool {
+		if skillFolderGone(skillDirOf(workdir, e)) {
+			removed = append(removed, e)
+			return true
+		}
+		return false
+	})
+	return removed
 }
 
 // mergeRegistries returns a registry whose entries are the union of the

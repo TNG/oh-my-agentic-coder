@@ -113,7 +113,17 @@ func TestDeregisterPruneRemovesStale(t *testing.T) {
 	wd := t.TempDir()
 	stageRegisteredSkill(t, wd, "live")
 	stageRegisteredSkill(t, wd, "dead")
+	stageRegisteredSkill(t, wd, "file")
 	if err := os.RemoveAll(filepath.Join(wd, ".opencode", "skills", "dead")); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the folder should be cannot be checked: it is not gone,
+	// and it must not stop the prune of the others.
+	fileSkill := filepath.Join(wd, ".opencode", "skills", "file")
+	if err := os.RemoveAll(fileSkill); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileSkill, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,6 +145,9 @@ func TestDeregisterPruneRemovesStale(t *testing.T) {
 	}
 	if _, idx := reg.Find("live"); idx == -1 {
 		t.Error("live entry was wrongly pruned")
+	}
+	if _, idx := reg.Find("file"); idx == -1 {
+		t.Error("an entry that cannot be checked was pruned")
 	}
 }
 

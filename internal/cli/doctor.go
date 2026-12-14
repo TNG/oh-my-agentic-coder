@@ -117,10 +117,7 @@ func runDoctor(args []string, env *Env) int {
 	})
 	failures := 0
 	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(env.Workdir, absDir)
-		}
+		absDir := skillDirOf(env.Workdir, e)
 		if skillFolderGone(absDir) {
 			_, workdirIdx := workdirReg.Find(e.Name)
 			global := workdirIdx < 0
@@ -280,10 +277,7 @@ func doctorSpawnGate(env *Env, reg *registry.Registry) {
 	var problems []skillstate.Problem
 	checked := 0
 	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(env.Workdir, absDir)
-		}
+		absDir := skillDirOf(env.Workdir, e)
 		if skillFolderGone(absDir) {
 			continue // reported once by the per-skill check
 		}

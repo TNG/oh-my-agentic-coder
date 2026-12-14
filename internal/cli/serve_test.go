@@ -1436,8 +1436,8 @@ func TestCheckGlobalDriftNamesBrokenMetaCauseAndFolder(t *testing.T) {
 }
 
 // A global skill omac cannot check (here a file where its folder should be)
-// is refused as broken, and --skip-unregistered starts without it, as before
-// vanished skills were pruned at startup.
+// is refused as broken, naming its folder once, and --skip-unregistered
+// starts without it.
 func TestCheckGlobalDriftSkipsSkillThatCannotBeChecked(t *testing.T) {
 	s := newServeServerForTest(t)
 	env, stderr := launchTestEnv(t, t.TempDir())
@@ -1459,6 +1459,9 @@ func TestCheckGlobalDriftSkipsSkillThatCannotBeChecked(t *testing.T) {
 		t.Fatalf("serve started with a skill it cannot check\n%s", stderr())
 	}
 	assertContains(t, stderr(), "omac.yaml broken (fix the file, then re-register):")
+	if n := strings.Count(stderr(), dir); n != 1 {
+		t.Errorf("folder printed %d times, want 1:\n%s", n, stderr())
+	}
 
 	s.skipUnregistered = true
 	if code := s.checkGlobalDrift(); code != ExitOK {

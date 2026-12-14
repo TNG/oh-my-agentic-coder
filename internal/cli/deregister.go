@@ -2,11 +2,9 @@ package cli
 
 import (
 	"bufio"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
@@ -261,10 +259,9 @@ func deleteUnregisteredSource(env *Env, name, harnessKey string, assumeYes bool)
 }
 
 // runDeregisterPrune removes every registry entry, in both the workdir
-// and user-global layers, whose skill directory (or its omac.yaml) no
-// longer exists on disk. Secrets and config values are kept, matching
-// the conservative policy of the start-time auto-prune. Returns the
-// names removed.
+// and user-global layers, whose skill folder is gone, by the same rule as
+// the launch-time auto-prune (dropVanished). Secrets and config values are
+// kept, as there.
 func runDeregisterPrune(env *Env) int {
 	total := 0
 	prune := func(global bool) error {
@@ -273,26 +270,10 @@ func runDeregisterPrune(env *Env) int {
 			if err != nil {
 				return err
 			}
-			var removed []string
-			var keep []registry.Entry
-			for _, e := range reg.Registered {
-				absDir := e.SkillDir
-				if !filepath.IsAbs(absDir) {
-					absDir = filepath.Join(env.Workdir, absDir)
-				}
-				if _, statErr := os.Stat(filepath.Join(absDir, config.MetaFileName)); statErr != nil {
-					if errors.Is(statErr, os.ErrNotExist) {
-						removed = append(removed, e.Name)
-						continue
-					}
-					return fmt.Errorf("stat %s: %w", e.Name, statErr)
-				}
-				keep = append(keep, e)
-			}
+			removed := dropVanished(env.Workdir, reg)
 			if len(removed) == 0 {
 				return nil
 			}
-			reg.Registered = keep
 			if err := saveRegistry(env.Workdir, global, reg); err != nil {
 				return err
 			}
@@ -300,8 +281,8 @@ func runDeregisterPrune(env *Env) int {
 			if global {
 				layer = "global"
 			}
-			for _, name := range removed {
-				fmt.Fprintf(env.Stdout, "[ok] pruned stale registration %s (%s)\n", name, layer)
+			for _, e := range removed {
+				fmt.Fprintf(env.Stdout, "[ok] pruned stale registration %s (%s)\n", e.Name, layer)
 			}
 			total += len(removed)
 			return nil

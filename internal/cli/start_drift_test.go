@@ -319,3 +319,40 @@ func TestAutoDeregisterMissing_KeepsSkillThatCannotBeChecked(t *testing.T) {
 		t.Errorf("pruned = %+v, err = %v; want the entry kept without an error", pruned, err)
 	}
 }
+
+// The prune decides on the registry as reloaded under the lock. Here a
+// parallel `omac register` has moved the skill to a folder that exists after
+// the caller loaded its copy: nothing is removed and nothing is reported.
+func TestAutoDeregisterMissing_DecidesOnReloadedRegistry(t *testing.T) {
+	isolateHome(t)
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.MkdirAll(moved, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moved, "omac.yaml"), []byte("name: skill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "skill", Harness: "opencode", SkillDir: moved},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	stale := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "skill", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "old")},
+	}}
+
+	removed, err := autoDeregisterMissing(makeEnv(t.TempDir()), stale, true)
+	if err != nil || len(removed) != 0 {
+		t.Errorf("removed = %+v, err = %v; want nothing removed", removed, err)
+	}
+	persisted, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted.Registered) != 1 || persisted.Registered[0].SkillDir != moved {
+		t.Errorf("persisted registry = %+v, want the moved entry kept", persisted.Registered)
+	}
+	if len(stale.Registered) != 1 || stale.Registered[0].SkillDir != moved {
+		t.Errorf("caller's registry = %+v, want it updated to the saved one", stale.Registered)
+	}
+}
