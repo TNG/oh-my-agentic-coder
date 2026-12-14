@@ -33,12 +33,12 @@ func TestRunRefusesCommandsInASessionThatHidesConfig(t *testing.T) {
 	configDir := filepath.Join(home, ".config", "omac")
 	t.Setenv(pathutil.HiddenConfigDirsEnv, configDir)
 
-	for _, args := range [][]string{{"provenance"}, {"list"}, {"sandbox", "run", "--", "true"}} {
+	for _, args := range [][]string{{"provenance"}, {"list"}, {"sandbox", "run", "--", "true"}, {"sandbox", "new-verb"}} {
 		if code := Run(args, "test"); code != ExitPrerequisiteMissing {
 			t.Errorf("omac %s: exit code = %d, want %d", strings.Join(args, " "), code, ExitPrerequisiteMissing)
 		}
 	}
-	for _, args := range [][]string{{"version"}, {"list", "--help"}, {"sandbox", "run", "--help"}} {
+	for _, args := range [][]string{{"version"}, {"list", "--help"}, {"sandbox", "help"}} {
 		if code := Run(args, "test"); code == ExitPrerequisiteMissing {
 			t.Errorf("omac %s was refused in the session", strings.Join(args, " "))
 		}
