@@ -17,7 +17,7 @@ const HiddenConfigDirsEnv = "OMAC_HIDDEN_CONFIG_DIRS"
 // that protects the given paths: the spellings of the config folder
 // (ConfigDir and LegacyConfigDir) that lie under one of them. It lists both
 // because the session may see a different XDG_CONFIG_HOME than the host.
-// It returns "" when the sandbox protects neither spelling or ConfigDir cannot be resolved.
+// It returns "" when the sandbox protects neither spelling, and also when ConfigDir cannot be resolved.
 func HiddenConfigDirsValue(protected []string) string {
 	var hidden []string
 	for _, dir := range configDirSpellings() {

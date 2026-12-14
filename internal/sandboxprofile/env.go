@@ -264,10 +264,9 @@ func EnvVarMatches(key string, pats []string) bool {
 	return false
 }
 
-// EnvDenied reports whether a profile's environment.deny_vars removes the
-// variable name from the child environment. The hidden-config marker is exempt.
+// EnvDenied reports whether the profile's environment.deny_vars matches name.
 func EnvDenied(name string, denyVars []string) bool {
-	return name != pathutil.HiddenConfigDirsEnv && EnvVarMatches(name, denyVars)
+	return EnvVarMatches(name, denyVars)
 }
 
 // patternsOverlap reports whether two allow/deny patterns can match a
@@ -308,8 +307,7 @@ func envVarAllowed(key string, allowVars []string) bool {
 //     allow_vars ["*"] and when injected,
 //  2. apply the optional allow_vars allowlist,
 //  3. overlay injected vars (which win over inherited values),
-//  4. apply deny_vars to both inherited and injected values, except for the
-//     hidden-config marker, which the child needs even under broad denies.
+//  4. apply deny_vars to inherited and injected values except the hidden-config marker.
 //
 // environ entries are "KEY=VALUE" as from os.Environ().
 func FilterEnv(environ []string, allowVars, denyVars []string, injected map[string]string) []string {
@@ -342,8 +340,9 @@ func FilterEnv(environ []string, allowVars, denyVars []string, injected map[stri
 	}
 	kept := out[:0]
 	for _, kv := range out {
-		eq := strings.IndexByte(kv, '=')
-		if eq > 0 && EnvDenied(kv[:eq], denyVars) {
+		key, _, _ := strings.Cut(kv, "=")
+		// The child needs the hidden-config marker even under broad denies.
+		if key != pathutil.HiddenConfigDirsEnv && EnvDenied(key, denyVars) {
 			continue
 		}
 		kept = append(kept, kv)

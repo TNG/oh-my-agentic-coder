@@ -5,7 +5,7 @@ description: Commonly used omac subcommands and flags
 
 This page covers the most commonly used subcommands and flags. Run `omac --help` for a list of all subcommands, and `omac <subcommand> --help` for the full flag list of any subcommand.
 
-When `OMAC_HIDDEN_CONFIG_DIRS` (a diagnostic hint set only by `omac sandbox run`, not a security boundary) indicates that the sandbox hides omac's configuration, most commands report “this command cannot run in this omac session” and exit 4; rerun them in a terminal outside the session, where the configuration is available, while `version`, `manifest`, `sandbox stage2`, and `--help` are exempt from the refusal.
+If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configuration, most commands exit 4 and ask you to rerun them from a host terminal. `version`, `manifest`, `sandbox stage2`, and help requests are exempt. Only `omac sandbox run` sets this diagnostic hint; it is not a security boundary.
 
 ## Global flags
 

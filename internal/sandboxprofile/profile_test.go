@@ -1322,6 +1322,12 @@ func TestFilterEnvDenyVars(t *testing.T) {
 	}
 }
 
+func TestEnvDeniedReportsProfileMatchForHiddenConfigMarker(t *testing.T) {
+	if !EnvDenied(pathutil.HiddenConfigDirsEnv, []string{"OMAC_*"}) {
+		t.Error("EnvDenied must report the profile's OMAC_* match for the hidden-config marker")
+	}
+}
+
 func TestFilterEnvRetainsHiddenConfigMarker(t *testing.T) {
 	injected := map[string]string{
 		pathutil.HiddenConfigDirsEnv: "/home/u/.config/omac",
