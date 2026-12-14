@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -225,15 +226,19 @@ func TestResolveInnerCmd(t *testing.T) {
 	}
 }
 
-func TestDefaultSandboxProfilesHaveEmptyInnerCmd(t *testing.T) {
+func TestDefaultSandboxProfileSet(t *testing.T) {
+	// Pin the compiled-in launcher profile names: removing, renaming, or
+	// re-adding a profile must be a deliberate, tested change, not drift
+	// past tests that enumerate names by hand.
+	lc := DefaultLauncherConfig()
+	if got, want := slices.Sorted(maps.Keys(lc.Sandbox.Profiles)), []string{"builtin", "no-sandbox-debug"}; !slices.Equal(got, want) {
+		t.Errorf("compiled-in sandbox profiles = %v, want %v", got, want)
+	}
+
 	// The sandboxed profile must NOT bake an inner_cmd: the harness supplies
 	// it at launch. Baking one here would make `omac start claude` silently
 	// run the baked command instead of Claude.
-	lc := DefaultLauncherConfig()
-	prof, ok := lc.Sandbox.Profiles["builtin"]
-	if !ok {
-		t.Fatal("builtin profile missing")
-	}
+	prof := lc.Sandbox.Profiles["builtin"]
 	if len(prof.InnerCmd) != 0 {
 		t.Errorf("builtin inner_cmd = %v, want empty (harness supplies it)", prof.InnerCmd)
 	}
