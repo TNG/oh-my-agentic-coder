@@ -48,4 +48,4 @@ Fetch and read it before authoring.
    `install/` as needed), following the layout and schema in the guide.
 3. Implement the sidecar against the omac facade contract; keep it
    harness-agnostic (only `OMAC_*` + REST, never a harness-specific path).
-4. Validate with `omac register <skill>` and a local round-trip before shipping.
+4. Before shipping, validate from a host terminal outside the session with `omac register <skill>` and a local round-trip.
