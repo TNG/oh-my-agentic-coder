@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1168,33 +1169,40 @@ func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[
 	}
 }
 
-// deregisterVanished removes the registrations in reg whose skill directory
-// has vanished and reports each one. Every launch path calls it before its
-// skill checks, so deleting a skill folder never blocks a launch.
-// Reports false after printing the error when the registry could not be
-// updated.
+// deregisterVanished removes the registrations in reg whose omac.yaml is gone
+// and reports each one. Every launch path calls it before its skill checks,
+// so deleting a skill folder never blocks a launch. Reports false after
+// printing the error when the registry could not be updated.
 func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global bool) bool {
 	pruned, err := autoDeregisterMissing(env, reg, global)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+": auto-deregister:", err)
 		return false
 	}
-	for _, p := range pruned {
+	for _, e := range pruned {
 		fmt.Fprintf(env.Stderr,
-			"[info] %s: skill directory missing on disk; auto-deregistered. Its stored secrets and settings were kept.\n", p)
+			"[info] %s: %s not found; registration removed. Its stored secrets and settings were kept.\n",
+			e.Name, filepath.Join(skillDirOf(env.Workdir, e), config.MetaFileName))
 	}
 	return true
 }
 
-// skillFolderGone reports whether the skill at absDir has been deleted. A
-// folder without its omac.yaml counts as deleted too: nothing is left that
-// could be repaired and registered again.
-func skillFolderGone(absDir string) (bool, error) {
-	_, err := os.Stat(filepath.Join(absDir, config.MetaFileName))
-	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+// skillDirOf is the absolute folder of e's skill. Workdir-local entries store
+// it relative to the workdir, user-global entries as an absolute path.
+func skillDirOf(workdir string, e registry.Entry) string {
+	if filepath.IsAbs(e.SkillDir) {
+		return e.SkillDir
 	}
-	return false, err
+	return filepath.Join(workdir, e.SkillDir)
+}
+
+// skillFolderGone reports whether the skill at absDir has been deleted: its
+// omac.yaml does not exist. A folder without omac.yaml counts too, because
+// nothing is left to repair and register again. Any other error, such as a
+// folder omac may not read, is not "gone": the skill checks report it.
+func skillFolderGone(absDir string) bool {
+	_, err := os.Stat(filepath.Join(absDir, config.MetaFileName))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // deregisterCmd is the command that removes name's registration. A
@@ -1207,40 +1215,27 @@ func deregisterCmd(name string, global bool) string {
 	return "omac deregister " + name
 }
 
-// autoDeregisterMissing prunes registry entries whose skill directory
-// no longer exists on disk. Returns the names of skills that were
-// pruned, in the order they appeared in the registry. Secrets and
-// skill-config entries are deliberately NOT touched: an accidental
-// `rm -rf` shouldn't lose values.
+// autoDeregisterMissing removes the registry entries whose skill folder is
+// gone (see skillFolderGone) and returns them in registry order. Secrets and
+// skill-config entries are deliberately NOT touched: an accidental `rm -rf`
+// shouldn't lose values.
 //
 // The `global` flag selects which layer is being reconciled: the
 // user-global registry (~/.config/omac/sidecar.json) or the workdir
-// registry. Workdir-relative SkillDir paths only occur in the workdir
-// layer; global entries always store absolute paths, so joining with
-// env.Workdir for a non-absolute path is harmless either way.
+// registry.
 //
 // Operates under the matching flock so concurrent `omac register`
-// calls don't race with us.
-func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]string, error) {
-	if len(reg.Registered) == 0 {
-		return nil, nil
-	}
-	var pruned []string
-	var keep []registry.Entry
+// calls don't race with us. It removes exactly the pruned entries, not every
+// entry of that name: the same skill name can be registered once per harness,
+// and only one of those folders may be gone.
+func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]registry.Entry, error) {
+	var pruned, keep []registry.Entry
 	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(env.Workdir, absDir)
+		if skillFolderGone(skillDirOf(env.Workdir, e)) {
+			pruned = append(pruned, e)
+		} else {
+			keep = append(keep, e)
 		}
-		gone, err := skillFolderGone(absDir)
-		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", e.Name, err)
-		}
-		if gone {
-			pruned = append(pruned, e.Name)
-			continue
-		}
-		keep = append(keep, e)
 	}
 	if len(pruned) == 0 {
 		return nil, nil
@@ -1253,6 +1248,11 @@ func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]str
 		persist = registry.SaveGlobal
 		lock = registry.WithGlobalLock
 	}
+	isPruned := func(e registry.Entry) bool {
+		return slices.ContainsFunc(pruned, func(p registry.Entry) bool {
+			return p.Name == e.Name && p.Harness == e.Harness && p.SkillDir == e.SkillDir
+		})
+	}
 	if err := lock(func() error {
 		// Re-load under the lock and re-apply the prune. Don't reuse
 		// the in-memory reg (it might be stale relative to a parallel
@@ -1261,9 +1261,7 @@ func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]str
 		if err != nil {
 			return err
 		}
-		for _, name := range pruned {
-			fresh.Remove(name)
-		}
+		fresh.Registered = slices.DeleteFunc(fresh.Registered, isPruned)
 		return persist(fresh)
 	}); err != nil {
 		return nil, err

@@ -96,8 +96,8 @@ func TestAutoDeregisterMissing_DeletesGoneSkills(t *testing.T) {
 	if err != nil {
 		t.Fatalf("autoDeregisterMissing: %v", err)
 	}
-	if !reflect.DeepEqual(pruned, []string{"bravo"}) {
-		t.Errorf("pruned = %v, want [bravo]", pruned)
+	if len(pruned) != 1 || pruned[0].Name != "bravo" {
+		t.Errorf("pruned = %+v, want only bravo", pruned)
 	}
 
 	// Caller's view must be updated: only alpha remains.
@@ -266,5 +266,56 @@ func TestFindUnregisteredSkills_WorkdirHidesUserGlobalDup(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("user-global dup should be hidden by workdir; got %v", got)
+	}
+}
+
+// The same skill name can be registered once per harness. When only one of
+// those folders is gone, the prune must remove that entry and keep the live
+// one, not the first entry of that name.
+func TestAutoDeregisterMissing_KeepsLiveEntryOfOtherHarness(t *testing.T) {
+	isolateHome(t)
+	live := filepath.Join(t.TempDir(), "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "omac.yaml"), []byte("name: dup\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: live},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "gone")},
+	}}
+	if err := registry.SaveGlobal(reg); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := autoDeregisterMissing(makeEnv(t.TempDir()), reg, true); err != nil {
+		t.Fatalf("autoDeregisterMissing: %v", err)
+	}
+	persisted, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted.Registered) != 1 || persisted.Registered[0].Harness != "claude-code" {
+		t.Errorf("persisted registry = %+v, want only the live claude-code entry", persisted.Registered)
+	}
+}
+
+// A skill folder omac cannot check is not deleted: the prune keeps it without
+// an error, so the skill checks report it and --skip-unregistered can skip it.
+// A file where the folder should be gives such an error for root as well.
+func TestAutoDeregisterMissing_KeepsSkillThatCannotBeChecked(t *testing.T) {
+	dir := stageWorkdir(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".opencode", "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".opencode", "skills", "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := &registry.Registry{Registered: []registry.Entry{{Name: "file", SkillDir: ".opencode/skills/file"}}}
+
+	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false)
+	if err != nil || len(pruned) != 0 {
+		t.Errorf("pruned = %+v, err = %v; want the entry kept without an error", pruned, err)
 	}
 }

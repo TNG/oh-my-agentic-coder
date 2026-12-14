@@ -121,15 +121,17 @@ func TestDoctorSpawnGateSilentWithoutSkills(t *testing.T) {
 func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 	isolateHome(t)
 	workdir := stageWorkdir(t, "gone")
-	unreadable := filepath.Join(workdir, ".opencode", "skills", "unreadable")
-	if err := os.MkdirAll(filepath.Join(unreadable, "locked"), 0o755); err != nil {
+	// An omac.yaml that is a symlink cannot be hashed for approval, for root
+	// as well; file permissions would not stop root from reading.
+	symlinked := filepath.Join(workdir, ".opencode", "skills", "symlinked")
+	manifestDir := t.TempDir()
+	writeSidecarManifest(t, manifestDir, "symlinked")
+	if err := os.MkdirAll(symlinked, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeSidecarManifest(t, unreadable, "unreadable")
-	if err := os.Chmod(filepath.Join(unreadable, "locked"), 0); err != nil {
+	if err := os.Symlink(filepath.Join(manifestDir, "omac.yaml"), filepath.Join(symlinked, "omac.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(unreadable, "locked"), 0o755) })
 	gone := filepath.Join(workdir, ".opencode", "skills", "gone")
 	writeSidecarManifest(t, gone, "gone")
 	h := bundleHashOf(t, gone)
@@ -142,7 +144,7 @@ func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 	}
 	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
 		{Name: "gone", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "gone")},
-		{Name: "unreadable", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "unreadable")},
+		{Name: "symlinked", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "symlinked")},
 	}}
 	if err := registry.Save(workdir, reg); err != nil {
 		t.Fatal(err)
@@ -162,7 +164,7 @@ func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "unreadable") && strings.Contains(line, "omac register") {
+		if strings.Contains(line, "symlinked") && strings.Contains(line, "omac register") {
 			t.Errorf("an uncheckable skill must not be told to re-register: %q", line)
 		}
 	}
@@ -186,7 +188,10 @@ func TestDoctorReportsVanishedSkillOnce(t *testing.T) {
 	code := runDoctor([]string{}, env)
 	drain()
 	out := outBuf.String()
-	for _, want := range []string{"run: omac deregister local\n", "run: omac deregister --global global\n"} {
+	for _, want := range []string{
+		"the next omac start removes the registration, or run: omac deregister local\n",
+		"the next omac start or omac serve removes the registration, or run: omac deregister --global global\n",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("doctor output missing %q:\n%s", want, out)
 		}

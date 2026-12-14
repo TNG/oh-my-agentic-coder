@@ -121,10 +121,15 @@ func runDoctor(args []string, env *Env) int {
 		if !filepath.IsAbs(absDir) {
 			absDir = filepath.Join(env.Workdir, absDir)
 		}
-		if gone, _ := skillFolderGone(absDir); gone {
+		if skillFolderGone(absDir) {
 			_, workdirIdx := workdirReg.Find(e.Name)
-			fmt.Fprintf(env.Stdout, "  [warn] %s: skill folder %s is gone; the next omac start or omac serve removes the registration, or run: %s\n",
-				e.Name, absDir, deregisterCmd(e.Name, workdirIdx < 0))
+			global := workdirIdx < 0
+			remover := "omac start"
+			if global {
+				remover = "omac start or omac serve"
+			}
+			fmt.Fprintf(env.Stdout, "  [warn] %s: %s not found; the next %s removes the registration, or run: %s\n",
+				e.Name, filepath.Join(absDir, config.MetaFileName), remover, deregisterCmd(e.Name, global))
 			continue
 		}
 		armed, problems := resolver.Load(e, absDir, cfgStore)
@@ -279,7 +284,7 @@ func doctorSpawnGate(env *Env, reg *registry.Registry) {
 		if !filepath.IsAbs(absDir) {
 			absDir = filepath.Join(env.Workdir, absDir)
 		}
-		if gone, _ := skillFolderGone(absDir); gone {
+		if skillFolderGone(absDir) {
 			continue // reported once by the per-skill check
 		}
 		checked++

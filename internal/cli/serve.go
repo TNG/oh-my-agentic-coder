@@ -1338,7 +1338,9 @@ func (s *serveServer) checkGlobalDrift() int {
 		_, problems := resolver.Inspect(e, absDir)
 		if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
 			broken := *p
-			broken.Detail += " (in " + absDir + ")"
+			if !strings.Contains(broken.Detail, absDir) {
+				broken.Detail += " (in " + absDir + ")"
+			}
 			brokenMeta = append(brokenMeta, broken)
 			continue
 		}

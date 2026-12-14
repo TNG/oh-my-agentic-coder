@@ -1406,7 +1406,7 @@ func TestCheckGlobalDriftDeregistersVanishedSkill(t *testing.T) {
 	if code := s.checkGlobalDrift(); code != ExitOK {
 		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
 	}
-	assertContains(t, stderr(), "gone: skill directory missing on disk; auto-deregistered")
+	assertContains(t, stderr(), "gone: "+filepath.Join(dir, "omac.yaml")+" not found; registration removed")
 	after, err := registry.LoadGlobal()
 	if err != nil {
 		t.Fatal(err)
@@ -1433,6 +1433,37 @@ func TestCheckGlobalDriftNamesBrokenMetaCauseAndFolder(t *testing.T) {
 	assertContains(t, stderr(),
 		"omac.yaml broken (fix the file, then re-register):",
 		"broken — omac.yaml no longer has a sidecar block (in "+dir+")")
+}
+
+// A global skill omac cannot check (here a file where its folder should be)
+// is refused as broken, and --skip-unregistered starts without it, as before
+// vanished skills were pruned at startup.
+func TestCheckGlobalDriftSkipsSkillThatCannotBeChecked(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "file")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "file", Harness: "opencode", SkillDir: dir, BundleHash: "sha256:x"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code == ExitOK {
+		t.Fatalf("serve started with a skill it cannot check\n%s", stderr())
+	}
+	assertContains(t, stderr(), "omac.yaml broken (fix the file, then re-register):")
+
+	s.skipUnregistered = true
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("with --skip-unregistered: exit = %d, want ExitOK\n%s", code, stderr())
+	}
 }
 
 func TestCheckGlobalDriftCleanWhenNoGlobals(t *testing.T) {
