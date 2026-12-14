@@ -26,6 +26,8 @@ sandbox:
 | `nono` | Standard nono invocation with your configured sandbox profile |
 | `nono-netprofile` | Identical to `nono` with one extra flag: `--network-profile opencode`. This activates nono's built-in domain allowlist for opencode, restricting outbound traffic to the domains opencode needs. The allowlist is bundled with nono — no additional setup required. |
 
+nono sessions do not set `OMAC_HIDDEN_CONFIG_DIRS`. If your nono profile hides omac's configuration, `omac provenance`, `omac doctor`, and `omac list` still report built-in defaults or an empty registry. Run them from a host terminal to see your actual setup.
+
 ## macOS and nono-netprofile
 
 When `nono-netprofile` is active, nono routes all outbound traffic through its own HTTP proxy. On macOS, this causes the OS kernel to block Unix socket connections inside the sandbox.

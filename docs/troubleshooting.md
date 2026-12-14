@@ -3,7 +3,7 @@ title: Troubleshooting
 description: Diagnosing and fixing common omac errors
 ---
 
-Run `omac doctor` first — it checks all prerequisites and prints the fix for whatever it finds.
+Run `omac doctor` from a host terminal first. It checks prerequisites and prints the fix for whatever it finds.
 
 If you set `XDG_CONFIG_HOME`, omac's files are in `$XDG_CONFIG_HOME/omac` and not in `~/.config/omac`; read every `~/.config/omac` path on this page as that folder. See [A different config folder](./configuration.md#a-different-config-folder-xdg_config_home).
 
@@ -19,6 +19,15 @@ If you set `XDG_CONFIG_HOME`, omac's files are in `$XDG_CONFIG_HOME/omac` and no
 - **Sandbox profile**: warns about broad filesystem grants that weaken isolation
 
 ## Common errors
+
+### this command cannot run in this omac session
+
+```
+omac "doctor": this command cannot run in this omac session because the sandbox hides omac's configuration in "/home/user/.config/omac".
+  Run this command in a terminal outside the omac session.
+```
+
+Run the command from a host terminal, where omac can read its configuration.
 
 ### Upgrading
 
