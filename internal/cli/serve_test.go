@@ -16,6 +16,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
+	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
@@ -1385,6 +1386,53 @@ func TestCheckGlobalDriftRefusesUnregistered(t *testing.T) {
 	if code != ExitPrerequisiteMissing {
 		t.Errorf("exit code = %d, want ExitPrerequisiteMissing (%d)", code, ExitPrerequisiteMissing)
 	}
+}
+
+func TestCheckGlobalDriftDeregistersVanishedSkill(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "gone")
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "gone", Harness: "opencode", SkillDir: dir, BundleHash: bundleHashOf(t, dir)},
+	}}
+	if err := registry.SaveGlobal(reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
+	}
+	assertContains(t, stderr(), "gone: skill directory missing on disk; auto-deregistered")
+	after, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := after.Find("gone"); e != nil {
+		t.Errorf("registration survived: %+v", e)
+	}
+}
+
+func TestCheckGlobalDriftNamesBrokenMetaCauseAndFolder(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "broken")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "broken", Harness: "opencode", SkillDir: dir, BundleHash: bundleHashOf(t, dir)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code == ExitOK {
+		t.Fatal("serve started with a broken omac.yaml")
+	}
+	assertContains(t, stderr(),
+		"omac.yaml broken (fix the file, then re-register):",
+		"broken — omac.yaml no longer has a sidecar block (in "+dir+")")
 }
 
 func TestCheckGlobalDriftCleanWhenNoGlobals(t *testing.T) {

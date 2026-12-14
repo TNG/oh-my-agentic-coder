@@ -309,8 +309,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// (~/.config/omac/sidecar.json). User-global skills register once,
 	// globally; workdir-local skills register per-workdir. We load both
 	// and merge them with the workdir layer winning on name collision
-	// (same precedence as skillsource). Auto-deregister still operates
-	// on the workdir layer only — see autoDeregisterMissing.
+	// (same precedence as skillsource).
 	workdirReg, err := registry.Load(env.Workdir)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+": registry:", err)
@@ -322,28 +321,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		return ExitIOError
 	}
 
-	// 2a. Auto-deregister skills whose source directory has vanished.
-	//     This is the only drift we silently fix; the user asked for
-	//     a log line and a hint about purging the leftover state, but
-	//     no exit-non-zero. Secrets and skill-config entries are
-	//     intentionally KEPT so an accidental `rm -rf` on the skills
-	//     dir doesn't lose values; the hint tells the user how to
-	//     purge them later.
-	pruned, err := autoDeregisterMissing(env, workdirReg, false)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister:", err)
+	if !deregisterVanished(env, prefix, workdirReg, false) ||
+		!deregisterVanished(env, prefix, globalReg, true) {
 		return ExitIOError
-	}
-	globalPruned, err := autoDeregisterMissing(env, globalReg, true)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister (global):", err)
-		return ExitIOError
-	}
-	for _, p := range append(pruned, globalPruned...) {
-		fmt.Fprintf(env.Stderr,
-			"[info] %s: skill directory missing on disk; auto-deregistered. "+
-				"Stored secrets and config remain. To purge: omac deregister --purge-secrets --purge-fields %s\n",
-			p, p)
 	}
 
 	// Harness scoping: drop registry entries whose skill dir belongs to
@@ -1188,6 +1168,45 @@ func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[
 	}
 }
 
+// deregisterVanished removes the registrations in reg whose skill directory
+// has vanished and reports each one. Every launch path calls it before its
+// skill checks, so deleting a skill folder never blocks a launch.
+// Reports false after printing the error when the registry could not be
+// updated.
+func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global bool) bool {
+	pruned, err := autoDeregisterMissing(env, reg, global)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, prefix+": auto-deregister:", err)
+		return false
+	}
+	for _, p := range pruned {
+		fmt.Fprintf(env.Stderr,
+			"[info] %s: skill directory missing on disk; auto-deregistered. Its stored secrets and settings were kept.\n", p)
+	}
+	return true
+}
+
+// skillFolderGone reports whether the skill at absDir has been deleted. A
+// folder without its omac.yaml counts as deleted too: nothing is left that
+// could be repaired and registered again.
+func skillFolderGone(absDir string) (bool, error) {
+	_, err := os.Stat(filepath.Join(absDir, config.MetaFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+// deregisterCmd is the command that removes name's registration. A
+// user-global skill needs --global: without it, deregister does not find
+// entries recorded for a harness.
+func deregisterCmd(name string, global bool) string {
+	if global {
+		return "omac deregister --global " + name
+	}
+	return "omac deregister " + name
+}
+
 // autoDeregisterMissing prunes registry entries whose skill directory
 // no longer exists on disk. Returns the names of skills that were
 // pruned, in the order they appeared in the registry. Secrets and
@@ -1213,16 +1232,13 @@ func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]str
 		if !filepath.IsAbs(absDir) {
 			absDir = filepath.Join(env.Workdir, absDir)
 		}
-		// We require both the directory AND its omac.yaml to still
-		// exist; either alone is "broken", but a missing omac.yaml
-		// would have been caught later anyway. Treating both cases as
-		// "skill is gone" is simpler.
-		if _, err := os.Stat(filepath.Join(absDir, config.MetaFileName)); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				pruned = append(pruned, e.Name)
-				continue
-			}
+		gone, err := skillFolderGone(absDir)
+		if err != nil {
 			return nil, fmt.Errorf("stat %s: %w", e.Name, err)
+		}
+		if gone {
+			pruned = append(pruned, e.Name)
+			continue
 		}
 		keep = append(keep, e)
 	}

@@ -121,6 +121,12 @@ func runDoctor(args []string, env *Env) int {
 		if !filepath.IsAbs(absDir) {
 			absDir = filepath.Join(env.Workdir, absDir)
 		}
+		if gone, _ := skillFolderGone(absDir); gone {
+			_, workdirIdx := workdirReg.Find(e.Name)
+			fmt.Fprintf(env.Stdout, "  [warn] %s: skill folder %s is gone; the next omac start or omac serve removes the registration, or run: %s\n",
+				e.Name, absDir, deregisterCmd(e.Name, workdirIdx < 0))
+			continue
+		}
 		armed, problems := resolver.Load(e, absDir, cfgStore)
 		if armed.Meta != nil {
 			if fields := armed.Meta.PatternlessSecretStringFields(); len(fields) > 0 {
@@ -267,17 +273,25 @@ func doctorSpawnGate(env *Env, reg *registry.Registry) {
 		return // nothing to check; an "[ok] 0 skill(s)" line would be noise
 	}
 	var problems []skillstate.Problem
+	checked := 0
 	for _, e := range reg.Registered {
 		absDir := e.SkillDir
 		if !filepath.IsAbs(absDir) {
 			absDir = filepath.Join(env.Workdir, absDir)
 		}
+		if gone, _ := skillFolderGone(absDir); gone {
+			continue // reported once by the per-skill check
+		}
+		checked++
 		if _, refusal := approvedSpawnDir(skillCopyOf(e, absDir, env.Workdir), ""); refusal != nil {
 			problems = append(problems, refusalProblem(e.Name, refusal))
 		}
 	}
+	if checked == 0 {
+		return
+	}
 	if len(problems) == 0 {
-		fmt.Fprintf(env.Stdout, "[ok] skill approvals: %d skill(s) approved with a current snapshot\n", len(reg.Registered))
+		fmt.Fprintf(env.Stdout, "[ok] skill approvals: %d skill(s) approved with a current snapshot\n", checked)
 		return
 	}
 	problems = sanitizeProblems(problems)

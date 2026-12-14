@@ -1269,6 +1269,9 @@ func (s *serveServer) auditSkippedUnregistered() {
 //   - registered but its bundle hash has drifted since register, or
 //   - registered but its omac.yaml is now broken/missing a sidecar block.
 //
+// Registrations whose skill folder is gone are removed first, as in
+// `omac start`, so they never reach the checks above.
+//
 // Global skills are a fixed, known-at-startup set, so surfacing these here
 // (with the same actionable `omac register` hints as start) is appropriate;
 // workdir-local skills remain lazy and auto-registered on activation.
@@ -1284,6 +1287,9 @@ func (s *serveServer) checkGlobalDrift() int {
 	gReg, err := registry.LoadGlobal()
 	if err != nil {
 		fmt.Fprintln(s.env.Stderr, "omac serve: global registry:", err)
+		return ExitIOError
+	}
+	if !deregisterVanished(s.env, "omac serve", gReg, true) {
 		return ExitIOError
 	}
 	registered := map[string]struct{}{}
@@ -1316,8 +1322,11 @@ func (s *serveServer) checkGlobalDrift() int {
 		return ExitOK
 	}
 
-	// 2. Bundle-hash drift + broken meta on registered globals.
-	var drifted, brokenMeta []string
+	// 2. Bundle-hash drift + broken meta on registered globals, judged by the
+	//    same rule `omac start` applies.
+	var drifted []string
+	var brokenMeta []skillstate.Problem
+	resolver := skillstate.New(skillstate.Options{})
 	for _, e := range gReg.Registered {
 		absDir := e.SkillDir
 		if !filepath.IsAbs(absDir) {
@@ -1326,17 +1335,20 @@ func (s *serveServer) checkGlobalDrift() int {
 		if !skillsource.DirInHarnessScope(absDir, s.harness) {
 			continue // not loadable by this harness; activateGlobals skips it too
 		}
-		m, merr := config.LoadMeta(filepath.Join(absDir, config.MetaFileName))
-		if merr != nil || m.Sidecar == nil {
-			brokenMeta = append(brokenMeta, e.Name)
+		_, problems := resolver.Inspect(e, absDir)
+		if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
+			broken := *p
+			broken.Detail += " (in " + absDir + ")"
+			brokenMeta = append(brokenMeta, broken)
 			continue
 		}
-		if bundle, herr := config.BundleHash(absDir); herr == nil && bundle != e.BundleHash {
+		if skillstate.Has(problems, skillstate.BundleDrift) {
 			drifted = append(drifted, e.Name)
 		}
 	}
 	sort.Strings(drifted)
-	sort.Strings(brokenMeta)
+	brokenMeta = sanitizeProblems(brokenMeta)
+	sort.Slice(brokenMeta, func(i, j int) bool { return brokenMeta[i].Skill < brokenMeta[j].Skill })
 
 	if len(unregistered) == 0 && len(drifted) == 0 && len(brokenMeta) == 0 {
 		return ExitOK
@@ -1346,10 +1358,10 @@ func (s *serveServer) checkGlobalDrift() int {
 	fmt.Fprintf(s.env.Stderr, "omac serve: refusing to start, %d global-skill problem(s):\n", total)
 	sErr := newStyler(s.env.Stderr)
 	if len(brokenMeta) > 0 {
-		fmt.Fprintln(s.env.Stderr, "\n  "+config.MetaFileName+" broken:")
-		for _, n := range brokenMeta {
-			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, n,
-				"re-register", registerCmd(n, "--force")))
+		fmt.Fprintln(s.env.Stderr, "\n  "+config.MetaFileName+" broken (fix the file, then re-register):")
+		for _, p := range brokenMeta {
+			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, p.Skill+" — "+p.Detail,
+				"re-register", registerCmd(p.Skill, "--force")))
 		}
 	}
 	if len(unregistered) > 0 {

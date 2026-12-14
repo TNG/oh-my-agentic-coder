@@ -154,11 +154,8 @@ func runList(args []string, env *Env) int {
 	if len(stale) > 0 {
 		fmt.Fprintf(env.Stderr, "\nomac list: %d stale registration(s) whose skill directory no longer exists:\n", len(stale))
 		for _, s := range stale {
-			delCmd := "omac deregister " + s.name
-			if s.scope == "global" {
-				delCmd = "omac deregister --global " + s.name
-			}
-			fmt.Fprintf(env.Stderr, "  %s (%s, was %s) — remove with: %s\n", s.name, s.scope, s.dir, delCmd)
+			fmt.Fprintf(env.Stderr, "  %s (%s, was %s) — remove with: %s\n",
+				s.name, s.scope, s.dir, deregisterCmd(s.name, s.scope == "global"))
 		}
 		fmt.Fprintln(env.Stderr, "  or run `omac deregister --prune` to remove all stale registrations at once.")
 	}
