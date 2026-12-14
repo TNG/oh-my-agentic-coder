@@ -5,6 +5,8 @@ description: Commonly used omac subcommands and flags
 
 This page covers the most commonly used subcommands and flags. Run `omac --help` for a list of all subcommands, and `omac <subcommand> --help` for the full flag list of any subcommand.
 
+Run omac commands in a terminal outside your omac session. The sandbox hides omac's configuration from the session, so most commands stop there with an error instead of describing a fresh install. For example, `omac provenance` would otherwise show the built-in default profile instead of yours.
+
 ## Global flags
 
 | Flag | Description |

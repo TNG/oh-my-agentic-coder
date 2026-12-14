@@ -43,6 +43,11 @@ func runSandboxRun(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, "usage: omac sandbox run [--profile <ref>] [--allow <path>] [--read <path>] [--write <path>] [--deny <path|glob>] [--deny-literal <path>] [--allow-file <path>] [--allow-unix-dir <dir>] [--open-port <port>] [--listen-port <port|A-B>] [--allow-tcp-connect <port|A-B>] [--allow-domain <d>] [--deny-domain <d>] [--allow-env <name>] [--block-net] [--workdir-access <level>] -- <cmd> [args...]")
 		return ExitMisuse
 	}
+	// The sandbox command is session-safe because stage2 runs inside the
+	// sandbox. run loads a profile from the config folder, so it refuses.
+	if refuseHiddenConfig("sandbox run", env.Stderr) {
+		return ExitPrerequisiteMissing
+	}
 	return sandboxrun.Run(sandboxrun.Options{
 		Flags:   flags,
 		Workdir: env.Workdir,
