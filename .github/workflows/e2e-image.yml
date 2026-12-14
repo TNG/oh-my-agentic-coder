@@ -27,6 +27,7 @@ jobs:
   build:
     name: docker build Dockerfile.e2e
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - run: docker build -f Dockerfile.e2e -t omac-e2e:ci .
