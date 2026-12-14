@@ -436,6 +436,37 @@ func TestDoctorOpaqueExternalCommandSkipped(t *testing.T) {
 	}
 }
 
+func TestDoctorRemovedProfileWarns(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	workdir := t.TempDir()
+
+	// A pre-removal global config still selects nono via default_profile.
+	// Doctor cannot find the profile in the map anymore; it must surface
+	// the removal hint instead of reporting nothing about the sandbox.
+	dir := filepath.Join(home, ".config", "omac")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"),
+		[]byte("sandbox:\n  default_profile: nono\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = workdir
+	code := runDoctor([]string{}, env)
+	drain()
+	output := outBuf.String()
+
+	if code != ExitOK {
+		t.Errorf("doctor exit = %d, want ExitOK", code)
+	}
+	if !strings.Contains(output, `sandbox profile "nono" was removed`) || !strings.Contains(output, "--sandbox builtin") {
+		t.Errorf("doctor must warn with the removal hint, got:\n%s", output)
+	}
+}
+
 func TestDoctorNonRunBuiltinCommandSkipped(t *testing.T) {
 	home := stageHomeWithCargoSentinels(t)
 	workdir := t.TempDir()

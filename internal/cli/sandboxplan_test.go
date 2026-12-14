@@ -96,18 +96,38 @@ func TestResolveSandboxPlanOpaqueLaunchersHaveNoPolicy(t *testing.T) {
 
 func TestResolveSandboxPlanRemovedProfilesError(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	for _, name := range []string{"nono", "nono-netprofile"} {
-		plan, err := resolveSandboxPlan(config.DefaultLauncherConfig(), name)
+	t.Run("flag", func(t *testing.T) {
+		for _, name := range []string{"nono", "nono-netprofile"} {
+			plan, err := resolveSandboxPlan(config.DefaultLauncherConfig(), name)
+			if err == nil {
+				t.Fatalf("expected a removal error for %q", name)
+			}
+			if !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "builtin") {
+				t.Errorf("error must be the removal hint naming the builtin replacement, got: %v", err)
+			}
+			if plan.Name != name || plan.Known || plan.Native {
+				t.Errorf("plan should be a bare named unknown: %+v", plan)
+			}
+		}
+	})
+
+	// The realistic upgrade path: a pre-removal global config that still
+	// points default_profile at nono reaches the same lookup via the empty
+	// flag argument.
+	t.Run("default_profile", func(t *testing.T) {
+		lc := config.DefaultLauncherConfig()
+		lc.Sandbox.DefaultProfile = "nono"
+		plan, err := resolveSandboxPlan(lc, "")
 		if err == nil {
-			t.Fatalf("expected a removal error for %q", name)
+			t.Fatal("expected a removal error for default_profile: nono")
 		}
 		if !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "builtin") {
 			t.Errorf("error must be the removal hint naming the builtin replacement, got: %v", err)
 		}
-		if plan.Name != name || plan.Known || plan.Native {
+		if plan.Name != "nono" || plan.Known || plan.Native {
 			t.Errorf("plan should be a bare named unknown: %+v", plan)
 		}
-	}
+	})
 }
 
 func TestResolveSandboxPlanUnknownProfileErrors(t *testing.T) {

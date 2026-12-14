@@ -208,7 +208,9 @@ func runDoctor(args []string, env *Env) int {
 	// first successful LoadLauncher result is authoritative.
 	lc := firstLauncher
 	profName := lc.Sandbox.DefaultProfile
-	if prof, ok := lc.Sandbox.Profiles[profName]; ok && len(prof.Command) > 0 {
+	if hint, removed := removedProfiles[profName]; removed {
+		fmt.Fprintf(env.Stdout, "[warn] sandbox profile %q was removed: %s\n", profName, hint)
+	} else if prof, ok := lc.Sandbox.Profiles[profName]; ok && len(prof.Command) > 0 {
 		head := prof.Command[0]
 		if head == "{{self}}" {
 			fmt.Fprintf(env.Stdout, "[ok] sandbox profile %q uses the built-in sandbox\n", profName)

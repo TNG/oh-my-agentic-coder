@@ -12,9 +12,11 @@ import (
 // re-defines a profile of the same name — so leftover nono selections always
 // get the removal hint instead of silently running whatever the config
 // defines under that name.
+var removedHint = "use --sandbox builtin, or set sandbox.default_profile: builtin in your config"
+
 var removedProfiles = map[string]string{
-	"nono":            "use --sandbox builtin, or set sandbox.default_profile: builtin in your config",
-	"nono-netprofile": "use --sandbox builtin, or set sandbox.default_profile: builtin in your config",
+	"nono":            removedHint,
+	"nono-netprofile": removedHint,
 }
 
 // sandboxPlan is the launch's single resolved answer to "which sandbox is
