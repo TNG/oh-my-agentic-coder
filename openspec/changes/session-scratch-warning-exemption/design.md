@@ -12,11 +12,13 @@ launcher: sandboxTmp = os.MkdirTemp("", "omac-sandbox-tmp-")
           → TMPDIR in the sandbox env
           → --read/--write grant (already the case)
           → startProtectedWatch(..., sessionScratch: sandboxTmp)
+          → scratchRoot = pathutil.Canonical(sandboxTmp), stored once
 
 watch tick: path = sandboxTmp/<clone>/.env
+            path = pathutil.Canonical(path)
             checker.Add(path)          (unchanged)
             audit "protected-file-watch" (unchanged)
-            pathutil.Under(sandboxTmp, path) → skip list, no dialog
+            pathutil.UnderCanonical(scratchRoot, path) → skip list, no dialog
 ```
 
 A path outside the directory takes the unchanged route: prefs check,
@@ -70,16 +72,16 @@ them.
 
 ## Matching rule
 
-`pathutil.Under(scratch, canonical(path))`, canonicalising both sides, so
-a symlinked spelling of the scratch directory matches and a sibling
-directory whose name only shares a prefix (`omac-sandbox-tmp-1` versus
-`omac-sandbox-tmp-10`) does not. Containment follows the file, not the
-spelling: a link inside the directory that points outside it still warns.
+`pathutil.UnderCanonical(scratchRoot, pathutil.Canonical(path))`, where
+`scratchRoot` is resolved once when the watch starts. The separator
+boundary keeps a sibling whose name only shares a prefix
+(`omac-sandbox-tmp-1` versus `omac-sandbox-tmp-10`) out. Containment
+follows the file, not the spelling: a link inside the directory that
+points outside it still warns.
 
-The root is resolved once when the watch starts and afterwards compared
-lexically (`pathutil.UnderCanonical`). Re-resolving it on every tick would
-let a process with write access to the parent replace the directory with a
-symlink to a broader tree and silence warnings there.
+Re-resolving the root on every tick would let a process with write access
+to the parent replace the directory with a symlink to a broader tree and
+silence warnings there, so the root is pinned at launch.
 
 `startProtectedWatch` refuses a native launch without a scratch directory,
 so a call site cannot lose the exemption by dropping the argument.
