@@ -35,6 +35,8 @@ One pull request, `fix(cli): stop warning about protected files in the session s
 - [x] 3.8 A native launch without a scratch directory is refused.
 - [x] 3.9 Replacing the directory with a symlink to a broader tree does not
       silence warnings there.
+- [x] 3.10 A protected-pattern symlink outside the directory that points into
+      it still warns.
 
 ## 4. Docs
 

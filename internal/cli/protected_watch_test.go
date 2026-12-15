@@ -588,6 +588,23 @@ func TestObserveScratchSymlinkEscapingItStillWarns(t *testing.T) {
 	}
 }
 
+// TestObserveLinkIntoScratchStillWarns pins the other direction: a .env
+// placed outside the scratch dir as a link into it is a new protected file in
+// that outside folder, so it warns even though its target is exempt.
+func TestObserveLinkIntoScratchStillWarns(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := t.TempDir()
+	target := writeProtectedFile(t, scratch, "x/.env")
+	link := filepath.Join(t.TempDir(), ".env")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: pathutil.Canonical(scratch)}
+	if fresh := w.observe([]string{link}, nil, nil); !slices.Equal(fresh, []string{link}) {
+		t.Fatalf("fresh = %v, want the link outside the scratch dir reported", fresh)
+	}
+}
+
 // TestObserveReplacedScratchRootDoesNotWiden pins that the root is resolved
 // once at launch. An agent can replace its scratch directory with a symlink
 // (its parent is writable on macOS); the exemption must not follow that link

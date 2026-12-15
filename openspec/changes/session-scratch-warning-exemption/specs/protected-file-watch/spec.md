@@ -47,6 +47,13 @@ form.
   file outside it
 - **THEN** the path is reported, because containment follows the target
 
+#### Scenario: A link into the directory still warns
+
+- **WHEN** a protected-pattern symlink outside the scratch directory points
+  to a file inside it
+- **THEN** the path is reported, because the link is a new protected file
+  in the folder that holds it
+
 #### Scenario: The directory is replaced with a link to a broader tree
 
 - **WHEN** a process with write access to the parent replaces the scratch
