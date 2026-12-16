@@ -50,7 +50,7 @@ func TestProtectedWatchPresentationAndRawLookup(t *testing.T) {
 	checker := sandboxrun.UnrestrictedProtectedPathSet()
 	p := &sandboxprofile.Profile{}
 	p.Workdir.Access = sandboxprofile.AccessReadWrite
-	w, _, err := startProtectedWatch(&Env{}, a, checker, sandboxPlan{Native: true, Policy: p}, []string{"omac", "sandbox", "run", "--", "true"}, wd, sandboxrun.WatchTuning{})
+	w, _, err := startProtectedWatch(&Env{}, a, checker, sandboxPlan{Native: true, Policy: p}, []string{"omac", "sandbox", "run", "--", "true"}, wd, t.TempDir(), sandboxrun.WatchTuning{})
 	if err != nil || w == nil {
 		t.Fatalf("watch did not start: %v", err)
 	}

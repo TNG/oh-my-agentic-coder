@@ -279,6 +279,14 @@ shared file lock so they cannot overwrite each other's choices.
 If no dialog backend is installed, omac falls
 back to the informational dialog and a desktop notification.
 
+The session's own scratch folder does not get these warnings. omac
+creates it when the session starts (`$TMPDIR/omac-sandbox-tmp-<n>` on the
+host), exports it to the agent as `TMPDIR`, and deletes it when the
+session ends. Detections there still reach the audit log; only the dialog
+and the session-end line are skipped. Accepted gap: another process of
+your user that knows the path can write into the folder, for example
+another sandbox on macOS, where `/var/folders` is writable by default.
+
 The 10-second scan pauses while a decision dialog is open; a protected
 file created then is caught on the next tick after it closes, except one
 created and deleted while the dialog is open.
