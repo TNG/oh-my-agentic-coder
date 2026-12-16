@@ -259,12 +259,13 @@ func ruleKind(r facade.ApprovalRequest) string {
 // skill's description is mostly the author's own sentence, but a {name}
 // token in it is filled in with that query parameter's decoded value (see
 // substitutePlaceholders), so it is partly agent-supplied the same way the
-// query already is. Every value stays on its own line: the agent's method
-// and path are shown as printable ASCII, the query is decoded but with its
-// own separators re-escaped, and both the description and any value
-// substituted into it have their line breaks flattened. Otherwise any of
-// them could add a line that looks like omac's, such as a second
-// "Declared:" or "Covers:".
+// query already is; the filled-in value is quoted so the user can tell it
+// from the author's words. Every value stays on its own line: the agent's
+// method and path are shown as printable ASCII, the query is decoded to
+// ASCII with its own separators re-escaped, and both the description and
+// any value substituted into it have their line breaks flattened.
+// Otherwise any of them could add a line that looks like omac's, such as
+// a second "Declared:" or "Covers:".
 func DialogText(r facade.ApprovalRequest) string {
 	var b strings.Builder
 	b.WriteString("The sandboxed agent wants a skill's sidecar to do this:\n\n")
@@ -280,7 +281,7 @@ func DialogText(r facade.ApprovalRequest) string {
 	case r.Unlisted:
 		b.WriteString("    Declared: no, the skill does not list this route\n")
 	case r.Description != "":
-		fmt.Fprintf(&b, "    Declared: %s\n", oneLine(clip(substitutePlaceholders(r.Description, r.RawQuery), 200)))
+		fmt.Fprintf(&b, "    Declared: %s\n", oneLine(substitutePlaceholders(clip(r.Description, 200), r.RawQuery)))
 	}
 	if !r.Unlisted && r.Match != r.Method+" "+r.Path {
 		// "for the session" and "always" cover the whole declared entry,
@@ -328,21 +329,22 @@ func splitRawQuery(raw string) []queryPair {
 }
 
 // substitutePlaceholders fills {name} tokens in desc with the matching query
-// parameter's decoded value, so a description template reads as a sentence
-// about the actual request instead of showing the literal placeholder.
+// parameter's decoded value, quoted so the user can tell it from the
+// author's words, so a description template reads as a sentence about the
+// actual request instead of showing the literal placeholder.
 // A {name} is left as-is when: no query parameter of that name has a value
 // (absent entirely, or present only as a bare key with no "="); the
 // parameter has a value and also repeats or appears bare elsewhere, or a
-// different key uses it under array notation ("name[]", "name[0]", ...),
+// different key uses it under array notation ("name[]", "name[a][b]", ...),
 // since a sidecar may fold any of those into one value the dialog cannot
 // guess; or the name reads as credential-like (matching MaskQuery's own
 // judgment on the same decoded key, so the same secret is never masked in
 // one line and shown in the other), in which case it is replaced with
-// "***" instead. A substituted value goes through the same sanitizing the
-// rest of the description gets (oneLine + clip in DialogText), so it
-// cannot add a line that looks like omac's. It is not re-escaped the way
-// Query: re-escapes "&"/"="/"%": Declared: is prose with no key=value&...
-// structure for a decoded value to be mistaken for.
+// "***" instead. A substituted value is cut at 60 characters, like one in
+// the Query: line, so a long value cannot push the author's own words out
+// of view. It is not re-escaped the way Query: re-escapes "&"/"="/"%":
+// Declared: is prose with no key=value&... structure for a decoded value
+// to be mistaken for.
 func substitutePlaceholders(desc, rawQuery string) string {
 	if !strings.Contains(desc, "{") {
 		return desc
@@ -352,39 +354,37 @@ func substitutePlaceholders(desc, rawQuery string) string {
 	arrayKey := map[string]bool{}
 	for _, p := range splitRawQuery(rawQuery) {
 		key := decodeQueryPart(p.Key)
+		if i := strings.IndexByte(key, '['); i > 0 && strings.HasSuffix(key, "]") {
+			arrayKey[key[:i]] = true
+		}
 		if !p.Has {
 			bare[key] = true
 			continue
 		}
 		values[key] = append(values[key], p.Value)
-		if base, ok := strings.CutSuffix(key, "]"); ok {
-			if i := strings.LastIndexByte(base, '['); i >= 0 {
-				arrayKey[base[:i]] = true
-			}
-		}
 	}
 	return placeholderPattern.ReplaceAllStringFunc(desc, func(m string) string {
 		name := m[1 : len(m)-1]
 		vs, ok := values[name]
 		switch {
-		case !ok || len(vs) == 0:
+		case !ok:
 			return m
 		case len(vs) > 1 || bare[name] || arrayKey[name]:
 			return m
 		case credentialLike(name):
 			return "***"
 		default:
-			return clip(decodeQueryPart(vs[0]), 120)
+			return fmt.Sprintf("%q", clip(escapeNonASCII(decodeQueryPart(vs[0])), 60))
 		}
 	})
 }
 
 // MaskQuery renders a raw query string for the dialog: each key and value is
 // URL-decoded for readability, values of credential-like keys are replaced,
-// a decoded key or value has its own "&", "=" and "%" re-escaped so it
-// cannot be mistaken for another key=value pair once joined back together,
-// line breaks and other control/format characters are flattened, and long
-// values are cut.
+// non-ASCII characters stay percent-encoded, a decoded key or value has its
+// own "&", "=" and "%" re-escaped so it cannot be mistaken for another
+// key=value pair once joined back together, line breaks and other
+// control/format characters are flattened, and long values are cut.
 func MaskQuery(raw string) string {
 	pairs := splitRawQuery(raw)
 	if len(pairs) == 0 {
@@ -393,7 +393,7 @@ func MaskQuery(raw string) string {
 	var parts []string
 	for _, p := range pairs {
 		decodedKey := decodeQueryPart(p.Key)
-		k := escapeQuerySeparators(decodedKey)
+		k := escapeNonASCII(escapeQuerySeparators(decodedKey))
 		if !p.Has {
 			parts = append(parts, clip(k, 60))
 			continue
@@ -402,7 +402,7 @@ func MaskQuery(raw string) string {
 		if credentialLike(decodedKey) {
 			v = "***"
 		} else {
-			v = escapeQuerySeparators(v)
+			v = escapeNonASCII(escapeQuerySeparators(v))
 		}
 		parts = append(parts, clip(k, 40)+"="+clip(v, 60))
 	}
@@ -423,14 +423,33 @@ func escapeQuerySeparators(s string) string {
 
 // decodeQueryPart URL-decodes one query key or value and flattens line
 // breaks and other control/format characters, so decoding never lets the
-// agent add a line that looks like omac's. A part that fails to decode (bad
-// percent-encoding) is shown as received instead of being dropped.
+// agent add a line that looks like omac's. Non-ASCII characters are kept
+// percent-encoded by escapeNonASCII when the part is displayed. A part that
+// fails to decode (bad percent-encoding) is shown as received instead of
+// being dropped.
 func decodeQueryPart(s string) string {
 	decoded, err := url.QueryUnescape(s)
 	if err != nil {
 		return oneLine(s)
 	}
 	return oneLine(decoded)
+}
+
+// escapeNonASCII percent-escapes every byte outside printable ASCII, keeping
+// spaces readable: a non-ASCII character stays as its percent-encoding ("ä"
+// as "%C3%A4"), so a letter from another script that resembles a Latin one
+// (Cyrillic "о" for "o") cannot pass as normal text. printableASCII does the
+// same for text whose spaces should stay encoded too.
+func escapeNonASCII(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= ' ' && c < 0x7f {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }
 
 // credentialLikeWords are substrings of a query key that mark its value as

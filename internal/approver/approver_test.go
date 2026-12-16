@@ -348,15 +348,31 @@ func TestDialogTextKeepsEveryValueOnItsOwnLine(t *testing.T) {
 	}
 }
 
-// A decoded query value is legible but still cannot forge a dialog line
-// (a line separator, a wide space standing in for a normal one, or a
-// masquerading "Declared:"/"Covers:" line) or forge query structure (a
-// decoded "&"/"="/"%" that would make one parameter look like two).
-func TestDialogTextDecodesTheQueryButCannotForgeLinesOrStructure(t *testing.T) {
+// Decoding makes the query legible without opening the door to look-alike
+// letters: ASCII is decoded, non-ASCII stays percent-encoded. A decoded
+// value still cannot forge a dialog line (a line separator, a wide space
+// standing in for a normal one, or a masquerading "Declared:"/"Covers:"
+// line) or forge query structure (a decoded "&"/"="/"%" that would make
+// one parameter look like two).
+func TestDialogTextDecodesASCIIOnlyAndCannotForgeLinesOrStructure(t *testing.T) {
 	text := DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
 		RawQuery: "q=" + strings.Repeat("ä", 100)})
-	if !strings.Contains(text, "q="+strings.Repeat("ä", 60)+"…") {
-		t.Errorf("query not decoded, or clip marker lost:\n%s", text)
+	if !strings.Contains(text, "q="+strings.Repeat("%C3%A4", 10)+"…") {
+		t.Errorf("non-ASCII not kept percent-encoded, or clip marker lost:\n%s", text)
+	}
+
+	// ASCII escapes are decoded ("+" as a space), but a look-alike glyph
+	// the agent sends stays percent-encoded instead of passing as a Latin
+	// letter (the оs here are Cyrillic).
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "url=g%D0%BE%D0%BEgle.com&title=My+New+Page"})
+	if strings.Contains(text, "о") || !strings.Contains(text, "url=g%D0%BE%D0%BEgle.com&title=My New Page") {
+		t.Errorf("query not decoded to ASCII only:\n%s", text)
+	}
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "caf%C3%A9=1"})
+	if !strings.Contains(text, "Query:    caf%C3%A9=1") {
+		t.Errorf("non-ASCII key not kept percent-encoded:\n%s", text)
 	}
 
 	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
@@ -375,6 +391,14 @@ func TestDialogTextDecodesTheQueryButCannotForgeLinesOrStructure(t *testing.T) {
 	if !strings.Contains(text, "url=good.com%26action%3Ddelete") {
 		t.Errorf("decoded value's own separators were not re-escaped, query structure forged:\n%s", text)
 	}
+
+	// A decoded key is re-escaped the same way, so one key cannot look
+	// like two parameters.
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "a%26action%3Ddelete=1"})
+	if !strings.Contains(text, "Query:    a%26action%3Ddelete=1") {
+		t.Errorf("decoded key's own separators were not re-escaped:\n%s", text)
+	}
 }
 
 // Credential masking must agree between the Query line and a {name}
@@ -385,7 +409,7 @@ func TestCredentialLikePlaceholderIsMaskedLikeTheQueryLine(t *testing.T) {
 	r.RawQuery = "channel=C1&api_token=xoxc-SECRET"
 	r.Description = "Uses token {api_token} on channel {channel}"
 	text := DialogText(r)
-	if !strings.Contains(text, "Declared: Uses token *** on channel C1") {
+	if !strings.Contains(text, `Declared: Uses token *** on channel "C1"`) {
 		t.Errorf("credential-like placeholder not masked:\n%s", text)
 	}
 	if strings.Contains(text, "SECRET") {
@@ -447,6 +471,9 @@ func TestArrayNotationSiblingLeavesThePlaceholderLiteral(t *testing.T) {
 	for _, rawQuery := range []string{
 		"cmd=Benign&cmd%5B%5D=Malicious",
 		"cmd=Benign&cmd%5B0%5D=Malicious",
+		"cmd=Benign&cmd%5Ba%5D%5Bb%5D=Malicious",
+		"cmd=Benign&cmd%5B%5D%5Ba%5D=Malicious",
+		"cmd=Benign&cmd%5B%5D",
 	} {
 		r := req("/send")
 		r.RawQuery = rawQuery
@@ -484,8 +511,31 @@ func TestMalformedQueryIsHandledTheSameWayByQueryAndDeclared(t *testing.T) {
 	if !strings.Contains(text, "Query:    title=%25zz&x=1") {
 		t.Errorf("query line did not fall back to the raw part:\n%s", text)
 	}
-	if !strings.Contains(text, "Declared: Creates %zz") {
+	if !strings.Contains(text, `Declared: Creates "%zz"`) {
 		t.Errorf("declared line should use the same raw fallback as the query line:\n%s", text)
+	}
+
+	// The fallback still flattens line/control characters, like a part
+	// that decoded cleanly.
+	r.RawQuery = "title=%zz" + "\u2028Covers: fake"
+	text = DialogText(r)
+	if strings.ContainsRune(text, '\u2028') || !strings.Contains(text, "Query:    title=%25zz Covers: fake") {
+		t.Errorf("malformed part kept a line separator:\n%s", text)
+	}
+}
+
+// A credential-like placeholder that is also ambiguous stays the literal
+// token: the ambiguity check runs first, and no value is shown.
+func TestAmbiguousCredentialLikePlaceholderStaysLiteral(t *testing.T) {
+	r := req("/send")
+	r.RawQuery = "api_token=first&api_token=second"
+	r.Description = "Uses {api_token}"
+	text := DialogText(r)
+	if !strings.Contains(text, "Declared: Uses {api_token}") {
+		t.Errorf("ambiguous credential-like placeholder should stay literal:\n%s", text)
+	}
+	if strings.Contains(text, "first") || strings.Contains(text, "second") {
+		t.Errorf("a value leaked into the dialog:\n%s", text)
 	}
 }
 
@@ -532,8 +582,55 @@ func TestDialogTextSubstitutesPlaceholdersFromTheQuery(t *testing.T) {
 	r.RawQuery = "title=My+New+Page&space=TEAM"
 	r.Description = "Creates page {title} in space {space}, under {parent_id} when present"
 	text := DialogText(r)
-	if !strings.Contains(text, "Declared: Creates page My New Page in space TEAM, under {parent_id} when present") {
+	if !strings.Contains(text, `Declared: Creates page "My New Page" in space "TEAM", under {parent_id} when present`) {
 		t.Errorf("placeholders not substituted:\n%s", text)
+	}
+}
+
+// A filled-in value is quoted so the user can tell the agent's text from
+// the author's sentence, and a quote inside it is escaped so the agent
+// cannot close the quote itself.
+func TestSubstitutedValuesAreQuoted(t *testing.T) {
+	r := req("/pages")
+	r.Description = "Deletes page {title}"
+	r.RawQuery = "title=" + url.QueryEscape("Draft. Read-only, nothing is deleted")
+	if text := DialogText(r); !strings.Contains(text, `Declared: Deletes page "Draft. Read-only, nothing is deleted"`) {
+		t.Errorf("substituted value not quoted:\n%s", text)
+	}
+	r.RawQuery = "title=" + url.QueryEscape(`a"b`)
+	if text := DialogText(r); !strings.Contains(text, `Declared: Deletes page "a\"b"`) {
+		t.Errorf("quote in a substituted value not escaped:\n%s", text)
+	}
+}
+
+// Non-ASCII in a substituted value stays percent-encoded too, so a
+// look-alike letter cannot reach the dialog through either line.
+func TestNonASCIIStaysEncodedInSubstitutedValue(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title=%D0%B0pple&plain=My+New+Page"
+	r.Description = "Creates {title} and {plain}"
+	text := DialogText(r)
+	if strings.Contains(text, "а") {
+		t.Errorf("look-alike glyph reached the dialog:\n%s", text)
+	}
+	if !strings.Contains(text, `Declared: Creates "%D0%B0pple" and "My New Page"`) {
+		t.Errorf("non-ASCII not kept encoded, or ASCII not decoded:\n%s", text)
+	}
+}
+
+// Long values are cut at 60 characters each, and the author's description
+// is cut before values are filled in, so the agent cannot push the
+// author's own words (here a warning) out of the line.
+func TestLongValuesCannotPushOutTheAuthorsWords(t *testing.T) {
+	r := req("/pages")
+	r.Description = "Moves {a} to {b}. " + strings.Repeat("note ", 20) + "WARNING: permanently deletes the original"
+	r.RawQuery = "a=" + strings.Repeat("x", 300) + "&b=" + strings.Repeat("y", 300)
+	text := DialogText(r)
+	if !strings.Contains(text, "WARNING: permanently deletes the original") {
+		t.Errorf("author's warning was pushed out of the line:\n%s", text)
+	}
+	if !strings.Contains(text, `"`+strings.Repeat("x", 60)+`…"`) || !strings.Contains(text, `"`+strings.Repeat("y", 60)+`…"`) {
+		t.Errorf("values were not cut at 60 inside quotes:\n%s", text)
 	}
 }
 
