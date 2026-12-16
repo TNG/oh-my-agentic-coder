@@ -13,7 +13,8 @@ import (
 // When the sandbox is active it builds the protected-path checker from the
 // plan's already-resolved policy profile — the set the agent queries via
 // GET /sandbox/denied?path=X to tell a sandbox denial from a genuinely
-// missing file. Taking the plan rather than a profile name is the fix for
+// missing file. startProtectedWatch completes that set with the files the
+// launch scan finds by name. Taking the plan rather than a profile name is the fix for
 // #173: the callers hold a LAUNCHER profile name ("builtin"), which is not
 // a POLICY reference ("default"), and resolving the former as the latter
 // always failed — leaving the endpoint 404 on every default launch. A plan

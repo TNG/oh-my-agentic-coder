@@ -57,8 +57,8 @@ func TestWireFacadeSandboxDefaultProfileWiresChecker(t *testing.T) {
 	if !ok {
 		t.Errorf("IsProtected(%q) = false; baseline credentials path must be protected", creds)
 	}
-	if rule != "baseline" {
-		t.Errorf("rule = %q, want baseline", rule)
+	if rule != "builtin-path" {
+		t.Errorf("rule = %q, want builtin-path", rule)
 	}
 	if _, ok := f.ProtectedPathChecker.IsProtected(filepath.Join(home, "code", "main.go")); ok {
 		t.Error("an ordinary path must not be reported as protected")

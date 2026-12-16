@@ -18,9 +18,9 @@ func TestProtectedPathSetBaselineMatch(t *testing.T) {
 	}
 	// Find a baseline path that expands to an absolute path.
 	var sample string
-	for _, e := range set.entries {
-		if len(e) > 0 && e[0] == '/' {
-			sample = e
+	for _, e := range set.profileEntries {
+		if filepath.IsAbs(e.path) {
+			sample = e.path
 			break
 		}
 	}
@@ -31,8 +31,8 @@ func TestProtectedPathSetBaselineMatch(t *testing.T) {
 	if !ok {
 		t.Errorf("IsProtected(%q) = false; want true", sample)
 	}
-	if rule != "baseline" {
-		t.Errorf("rule = %q; want baseline", rule)
+	if rule != sandboxdeny.RuleBuiltinPath {
+		t.Errorf("rule = %q; want builtin-path", rule)
 	}
 }
 
@@ -40,9 +40,9 @@ func TestProtectedPathSetSubpathMatch(t *testing.T) {
 	prof := &sandboxprofile.Profile{}
 	set := NewProtectedPathSet(prof)
 	var sample string
-	for _, e := range set.entries {
-		if len(e) > 0 && e[0] == '/' {
-			sample = e
+	for _, e := range set.profileEntries {
+		if filepath.IsAbs(e.path) {
+			sample = e.path
 			break
 		}
 	}
@@ -54,8 +54,8 @@ func TestProtectedPathSetSubpathMatch(t *testing.T) {
 	if !ok {
 		t.Errorf("IsProtected(%q) = false; want true (subpath of %q)", sub, sample)
 	}
-	if rule != "baseline" {
-		t.Errorf("rule = %q; want baseline", rule)
+	if rule != sandboxdeny.RuleBuiltinPath {
+		t.Errorf("rule = %q; want builtin-path", rule)
 	}
 }
 
@@ -76,9 +76,9 @@ func TestProtectedPathSetProfileDeny(t *testing.T) {
 	}
 	set := NewProtectedPathSet(prof)
 	var found bool
-	for _, e := range set.entries {
-		rule, ok := set.IsProtected(e)
-		if ok && rule == "profile" {
+	for _, e := range set.profileEntries {
+		rule, ok := set.IsProtected(e.path)
+		if ok && rule == sandboxdeny.RuleProfilePath {
 			found = true
 			break
 		}
@@ -133,11 +133,13 @@ func writeNamedFiles(t *testing.T, root string, names ...string) {
 
 func TestProtectedPathSetReportsFilesMaskedByNameAtLaunch(t *testing.T) {
 	workdir := t.TempDir()
-	writeNamedFiles(t, workdir, ".env", "sub/.gacrc", "full/secret.txt", "readme.md")
+	writeNamedFiles(t, workdir, ".env", ".envrc", "sub/.gacrc", "certs/a.pem", "full/secret.txt", "readme.md")
 	fullPathDeny := filepath.Join(workdir, "full", "secret.txt")
 	prof := &sandboxprofile.Profile{
-		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
-		Filesystem: sandboxprofile.Filesystem{Deny: []string{".gacrc", fullPathDeny}},
+		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		// .envrc is a built-in name as well: removing it from the profile
+		// would not unprotect the file, so the built-in origin is reported.
+		Filesystem: sandboxprofile.Filesystem{Deny: []string{".gacrc", "*.pem", ".envrc", fullPathDeny}},
 	}
 	scan, err := ScanProtected(prof, workdir, "", nil)
 	if err != nil {
@@ -147,9 +149,11 @@ func TestProtectedPathSetReportsFilesMaskedByNameAtLaunch(t *testing.T) {
 	set.AddLaunchScan(scan)
 
 	for path, wantRule := range map[string]string{
-		filepath.Join(workdir, ".env"):          sandboxdeny.RuleProtectedName,
-		filepath.Join(workdir, "sub", ".gacrc"): sandboxdeny.RuleProtectedName,
-		fullPathDeny:                            "profile",
+		filepath.Join(workdir, ".env"):           sandboxdeny.RuleBuiltinName,
+		filepath.Join(workdir, ".envrc"):         sandboxdeny.RuleBuiltinName,
+		filepath.Join(workdir, "sub", ".gacrc"):  sandboxdeny.RuleProfileName,
+		filepath.Join(workdir, "certs", "a.pem"): sandboxdeny.RuleProfileName,
+		fullPathDeny:                             sandboxdeny.RuleProfilePath,
 	} {
 		if rule, ok := set.IsProtected(path); !ok || rule != wantRule {
 			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, wantRule)
@@ -173,7 +177,7 @@ func TestProtectedPathSetReportsNamesInFoldersHiddenByNameRule(t *testing.T) {
 	populateLargeTree(t, workdir)
 	prof := &sandboxprofile.Profile{
 		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
-		Filesystem: sandboxprofile.Filesystem{DenyScan: smallScanLimit()},
+		Filesystem: sandboxprofile.Filesystem{DenyScan: smallScanLimit(), Deny: []string{"*.pem"}},
 	}
 	scan, err := ScanProtected(prof, workdir, "", nil)
 	if err != nil {
@@ -188,18 +192,20 @@ func TestProtectedPathSetReportsNamesInFoldersHiddenByNameRule(t *testing.T) {
 	reportedMidSession := filepath.Join(workdir, "nested-grant", ".env")
 	set.Add(reportedMidSession, sandboxdeny.RuleMidSession)
 
-	for _, path := range []string{
-		filepath.Join(workdir, "deep", "er", ".env"),
-		filepath.Join(workdir, ".env", "inside"),
-		filepath.Join(workdir, "line\nbreak", ".env"),
-		reportedMidSession,
+	for path, wantRule := range map[string]string{
+		filepath.Join(workdir, "deep", "er", ".env"):  sandboxdeny.RuleBuiltinName,
+		filepath.Join(workdir, ".env", "inside"):      sandboxdeny.RuleBuiltinName,
+		filepath.Join(workdir, "line\nbreak", ".env"): sandboxdeny.RuleBuiltinName,
+		filepath.Join(workdir, "deep", "a.pem"):       sandboxdeny.RuleProfileName,
+		reportedMidSession:                            sandboxdeny.RuleBuiltinName,
 	} {
-		if rule, ok := set.IsProtected(path); !ok || rule != sandboxdeny.RuleProtectedName {
-			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, sandboxdeny.RuleProtectedName)
+		if rule, ok := set.IsProtected(path); !ok || rule != wantRule {
+			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, wantRule)
 		}
 	}
 	for _, path := range []string{
 		filepath.Join(workdir, "deep", "readme.md"),
+		filepath.Join(workdir, "deep", "a.pem.txt"),
 		filepath.Join(filepath.Dir(workdir), ".env"),
 	} {
 		if rule, ok := set.IsProtected(path); ok {
@@ -210,7 +216,7 @@ func TestProtectedPathSetReportsNamesInFoldersHiddenByNameRule(t *testing.T) {
 
 // A --deny flag with a path reaches the scan but not the profile the set
 // is built from.
-func TestProtectedPathSetTagsPathDenyFromLaunchScanAsProfile(t *testing.T) {
+func TestProtectedPathSetTagsPathDenyFromLaunchScanAsProfilePath(t *testing.T) {
 	workdir := t.TempDir()
 	writeNamedFiles(t, workdir, "full/secret.txt")
 	pathDeny := filepath.Join(workdir, "full", "secret.txt")
@@ -226,8 +232,8 @@ func TestProtectedPathSetTagsPathDenyFromLaunchScanAsProfile(t *testing.T) {
 	set := NewProtectedPathSet(policy)
 	set.AddLaunchScan(scan)
 
-	if rule, ok := set.IsProtected(pathDeny); !ok || rule != "profile" {
-		t.Errorf("IsProtected(%q) = %q, %v; want %q, true", pathDeny, rule, ok, "profile")
+	if rule, ok := set.IsProtected(pathDeny); !ok || rule != sandboxdeny.RuleProfilePath {
+		t.Errorf("IsProtected(%q) = %q, %v; want %q, true", pathDeny, rule, ok, sandboxdeny.RuleProfilePath)
 	}
 }
 
@@ -239,7 +245,7 @@ func TestProtectedPathSetAddLaunchScanNilSafe(t *testing.T) {
 
 func TestProtectedPathSetMidSessionReportWinsOverLaunchScan(t *testing.T) {
 	set := NewProtectedPathSet(&sandboxprofile.Profile{})
-	set.AddLaunchScan(&ProtectedScan{Matches: []string{"/proj/.env"}})
+	set.AddLaunchScan(&ProtectedScan{Matches: []string{"/proj/.env"}, builtinNames: []string{".env"}})
 	set.Add("/proj/.env", sandboxdeny.RuleMidSession)
 
 	if rule, ok := set.IsProtected("/proj/.env"); !ok || rule != sandboxdeny.RuleMidSession {
@@ -247,29 +253,24 @@ func TestProtectedPathSetMidSessionReportWinsOverLaunchScan(t *testing.T) {
 	}
 }
 
-func setIgnorePathCase(t *testing.T, on bool) {
-	t.Helper()
-	old := ignorePathCase.Swap(on)
-	t.Cleanup(func() { ignorePathCase.Store(old) })
-}
-
 // A default macOS disk opens /proj/.ENV as /proj/.env, so the sandbox
 // denies both spellings.
 func TestProtectedPathSetIgnoresLetterCaseWhereTheDiskDoes(t *testing.T) {
 	prof := &sandboxprofile.Profile{Filesystem: sandboxprofile.Filesystem{Deny: []string{"/Proj/Full/secret.txt"}}}
-	newSet := func() *ProtectedPathSet {
-		set := NewProtectedPathSet(prof)
-		set.AddLaunchScan(&ProtectedScan{Matches: []string{"/proj/.env"}, globs: []string{".env"}})
+	newSet := func(ignoreCase bool) *ProtectedPathSet {
+		set := newProtectedPathSet(prof, ignoreCase)
+		set.AddLaunchScan(&ProtectedScan{Matches: []string{"/proj/.env"}, builtinNames: []string{".env"}})
+		set.Add("/proj/Late/.env.local", sandboxdeny.RuleMidSession)
 		return set
 	}
 	otherSpellings := map[string]string{
-		"/proj/.ENV":            sandboxdeny.RuleProtectedName,
-		"/PROJ/.env/inside":     sandboxdeny.RuleProtectedName,
-		"/proj/full/SECRET.txt": "profile",
+		"/proj/.ENV":            sandboxdeny.RuleBuiltinName,
+		"/PROJ/.env/inside":     sandboxdeny.RuleBuiltinName,
+		"/proj/full/SECRET.txt": sandboxdeny.RuleProfilePath,
+		"/proj/late/.ENV.local": sandboxdeny.RuleMidSession,
 	}
 
-	setIgnorePathCase(t, true)
-	set := newSet()
+	set := newSet(true)
 	for path, wantRule := range otherSpellings {
 		if rule, ok := set.IsProtected(path); !ok || rule != wantRule {
 			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, wantRule)
@@ -279,8 +280,7 @@ func TestProtectedPathSetIgnoresLetterCaseWhereTheDiskDoes(t *testing.T) {
 		t.Errorf("IsProtected(/proj/.envx) = %q, true; want not protected", rule)
 	}
 
-	setIgnorePathCase(t, false)
-	set = newSet()
+	set = newSet(false)
 	for path := range otherSpellings {
 		if rule, ok := set.IsProtected(path); ok {
 			t.Errorf("case-sensitive disk: IsProtected(%q) = %q, true; want not protected", path, rule)
@@ -290,12 +290,38 @@ func TestProtectedPathSetIgnoresLetterCaseWhereTheDiskDoes(t *testing.T) {
 
 func TestProtectedPathSetNameRuleIgnoresLetterCaseOfTheFolder(t *testing.T) {
 	setDenyByName(t, true)
-	setIgnorePathCase(t, true)
-	scan := &ProtectedScan{ByNameRoots: []string{"/proj/big"}, globs: []string{".env"}}
-	set := NewProtectedPathSet(&sandboxprofile.Profile{})
+	scan := &ProtectedScan{ByNameRoots: []string{"/proj/big"}, builtinNames: []string{".env"}}
+	set := newProtectedPathSet(&sandboxprofile.Profile{}, true)
 	set.AddLaunchScan(scan)
 
-	if rule, ok := set.IsProtected("/Proj/BIG/deep/.env"); !ok || rule != sandboxdeny.RuleProtectedName {
-		t.Errorf("IsProtected = %q, %v; want %q, true", rule, ok, sandboxdeny.RuleProtectedName)
+	if rule, ok := set.IsProtected("/Proj/BIG/deep/.env"); !ok || rule != sandboxdeny.RuleBuiltinName {
+		t.Errorf("IsProtected = %q, %v; want %q, true", rule, ok, sandboxdeny.RuleBuiltinName)
+	}
+}
+
+// Many tools report the resolved path of the current folder, so a file
+// found below a symlinked workdir is asked about in either spelling.
+func TestProtectedPathSetReportsLaunchMatchInBothSpellingsOfASymlinkedFolder(t *testing.T) {
+	target, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeNamedFiles(t, target, ".env")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	prof := &sandboxprofile.Profile{Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite}}
+	scan, err := ScanProtected(prof, link, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := NewProtectedPathSet(prof)
+	set.AddLaunchScan(scan)
+
+	for _, path := range []string{filepath.Join(link, ".env"), filepath.Join(target, ".env")} {
+		if rule, ok := set.IsProtected(path); !ok || rule != sandboxdeny.RuleBuiltinName {
+			t.Errorf("IsProtected(%q) = %q, %v; want %q, true", path, rule, ok, sandboxdeny.RuleBuiltinName)
+		}
 	}
 }

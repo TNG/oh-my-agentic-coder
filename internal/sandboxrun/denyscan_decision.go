@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -37,13 +39,14 @@ type ProtectedScan struct {
 	Continued   bool
 	Entries     map[string]int64 // entries counted per root in the last pass
 
-	asked       []string // roots that hit the limit in any pass
-	profilePath string
-	cache       *denyScanCache
-	roots       []string
-	protected   []string
-	params      denyScanParams
-	globs       []string // the protected names the scan looked for
+	asked        []string // roots that hit the limit in any pass
+	profilePath  string
+	cache        *denyScanCache
+	roots        []string
+	protected    []string
+	params       denyScanParams
+	builtinNames []string
+	profileNames []string
 }
 
 // ScanProtected scans the folders the sandbox will grant for protected files
@@ -64,12 +67,13 @@ func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask S
 	globs := denyGlobs(p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny)
 
 	s := &ProtectedScan{
-		profilePath: profilePath,
-		cache:       newDenyScanCache(),
-		roots:       roots,
-		protected:   protected,
-		params:      denyScanParamsFor(p),
-		globs:       globs,
+		profilePath:  profilePath,
+		cache:        newDenyScanCache(),
+		roots:        roots,
+		protected:    protected,
+		params:       denyScanParamsFor(p),
+		builtinNames: denyGlobs(nil, base.WorkdirProtected, p.Filesystem.OverrideDeny),
+		profileNames: denyGlobs(p.Filesystem.Deny, nil, nil),
 	}
 	matches := map[string]bool{}
 	for {
@@ -114,6 +118,25 @@ func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask S
 	s.Limit = s.params.limit
 	s.Matches = slices.Sorted(maps.Keys(matches))
 	return s, nil
+}
+
+// nameRuleOf returns the rule for a file or folder name the scan looked
+// for, or "" for any other name. A name on both lists counts as built
+// in: removing it from the profile would not unprotect the file.
+func (s *ProtectedScan) nameRuleOf(name string) string {
+	matchesAny := func(globs []string) bool {
+		return slices.ContainsFunc(globs, func(g string) bool {
+			ok, _ := filepath.Match(g, name)
+			return ok
+		})
+	}
+	switch {
+	case matchesAny(s.builtinNames):
+		return sandboxdeny.RuleBuiltinName
+	case matchesAny(s.profileNames):
+		return sandboxdeny.RuleProfileName
+	}
+	return ""
 }
 
 // SandboxFlags passes the scan decision to `omac sandbox run`, so its own scan

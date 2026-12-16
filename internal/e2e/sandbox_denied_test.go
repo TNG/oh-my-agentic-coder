@@ -130,8 +130,8 @@ func TestE2ESandboxDeniedAnswersOnDefaultLaunch(t *testing.T) {
 	if denied, _ := body["denied"].(bool); !denied {
 		t.Errorf("denied = %v, want true for %s (body=%v)", body["denied"], protected, body)
 	}
-	if rule, _ := body["rule"].(string); rule != "baseline" {
-		t.Errorf("rule = %v, want baseline (body=%v)", body["rule"], body)
+	if rule, _ := body["rule"].(string); rule != "builtin-path" {
+		t.Errorf("rule = %v, want builtin-path (body=%v)", body["rule"], body)
 	}
 	if note, _ := body["note"].(string); note == "" {
 		t.Errorf("note must carry the denial guidance; body=%v", body)

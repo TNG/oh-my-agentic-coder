@@ -704,7 +704,7 @@ func TestStartProtectedWatchReportsLaunchMatchesAsDenied(t *testing.T) {
 	}
 	defer reportText(w)
 
-	if rule, ok := checker.IsProtected(dotenv); !ok || rule != sandboxdeny.RuleProtectedName {
-		t.Errorf("IsProtected(%q) = %q, %v; want %q, true", dotenv, rule, ok, sandboxdeny.RuleProtectedName)
+	if rule, ok := checker.IsProtected(dotenv); !ok || rule != sandboxdeny.RuleBuiltinName {
+		t.Errorf("IsProtected(%q) = %q, %v; want %q, true", dotenv, rule, ok, sandboxdeny.RuleBuiltinName)
 	}
 }
