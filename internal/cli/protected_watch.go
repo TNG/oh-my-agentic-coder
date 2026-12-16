@@ -198,9 +198,10 @@ func (w *protectedWatch) handle(paths []string, checker *sandboxrun.ProtectedPat
 	}
 }
 
-// observe tags and audit-logs every detection, then returns the paths the
-// user has not already dismissed. Auditing stays complete even for ignored
-// files: the exception suppresses the notice, not the security record.
+// observe tags and audit-logs every detection, then returns the paths to
+// report: those the user has not dismissed and that are not in the session
+// scratch directory. Auditing stays complete for skipped files: a skip
+// suppresses the notice, not the security record.
 func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPathSet, a audit.Auditor) []string {
 	fresh := make([]string, 0, len(paths))
 	for _, path := range paths {
@@ -214,7 +215,7 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 			a.Emit(audit.ControlMutation("protected-file-watch", stripControlChars(path), "created mid-session; readable until restart"))
 		}
 		canonical := pathutil.Canonical(path)
-		if pathutil.UnderCanonical(w.sessionScratch, canonical) {
+		if w.inSessionScratch(path, canonical) {
 			continue
 		}
 		if w.ignored[path] || w.ignored[canonical] || (w.prefs != nil &&
@@ -224,6 +225,14 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 		fresh = append(fresh, path)
 	}
 	return fresh
+}
+
+// inSessionScratch requires both the file and the folder that holds it to be
+// in the scratch directory: a .env link placed in the project that points
+// into the scratch directory is a new protected file in the project.
+func (w *protectedWatch) inSessionScratch(path, canonical string) bool {
+	return pathutil.UnderCanonical(w.sessionScratch, canonical) &&
+		pathutil.UnderCanonical(w.sessionScratch, pathutil.Canonical(filepath.Dir(path)))
 }
 
 // exceptionKind is the scope of a dialog choice.

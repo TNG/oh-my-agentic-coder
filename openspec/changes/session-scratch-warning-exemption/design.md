@@ -72,12 +72,16 @@ them.
 
 ## Matching rule
 
-`pathutil.UnderCanonical(scratchRoot, pathutil.Canonical(path))`, where
-`scratchRoot` is resolved once when the watch starts. The separator
-boundary keeps a sibling whose name only shares a prefix
-(`omac-sandbox-tmp-1` versus `omac-sandbox-tmp-10`) out. Containment
-follows the file, not the spelling: a link inside the directory that
-points outside it still warns.
+A path is exempt when both the file and the folder that holds it are below
+`scratchRoot`, which is resolved once when the watch starts:
+`pathutil.UnderCanonical(scratchRoot, pathutil.Canonical(path))` and the same
+for `filepath.Dir(path)`. The separator boundary keeps a sibling whose name
+only shares a prefix (`omac-sandbox-tmp-1` versus `omac-sandbox-tmp-10`) out.
+Checking both sides closes the two link directions: a link inside the
+directory that points outside it still warns, and so does a `.env` link in
+the project that points into it. Otherwise an agent could place a `.env` in
+the project without a warning, and anything later written into that file
+would land in a folder the agent can read.
 
 Re-resolving the root on every tick would let a process with write access
 to the parent replace the directory with a symlink to a broader tree and
