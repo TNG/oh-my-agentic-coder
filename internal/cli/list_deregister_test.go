@@ -403,7 +403,7 @@ func TestListDoesNotCallABrokenManifestStale(t *testing.T) {
 		}
 	}
 
-	env, read = captureEnv(t, wd)
+	env, _ = captureEnv(t, wd)
 	if code := runDeregister([]string{"--prune"}, env); code != ExitOK {
 		t.Fatalf("prune code = %d", code)
 	}
