@@ -825,7 +825,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
 			}
 		}
-		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxrun.WatchTuning{
+		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxTmp, sandboxrun.WatchTuning{
 			FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 			FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 		})
