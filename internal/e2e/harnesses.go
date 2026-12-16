@@ -842,19 +842,6 @@ command = "env | grep -E '^(OMAC_|GOCACHE=|GOMODCACHE=|NPM_CONFIG_CACHE=|NPM_CON
 	}
 }
 
-// withHome returns environ with HOME set to home, PATH augmented
-// with the harness global bin dirs under home, and NPM_CONFIG_PREFIX
-// set so `npm install -g` installs into the temp HOME (not the
-// system node prefix). Without NPM_CONFIG_PREFIX, npm's global
-// packages land in the host's node prefix, and platform-specific
-// optional deps (e.g. @openai/codex-linux-x64) may not resolve.
-//
-// npm's and bun's *download* caches are pointed at a location outside
-// the per-test temp HOME (see sharedInstallCacheRoot) so a package
-// already fetched by one subtest — or by a previous CI run, when
-// E2E_CACHE_DIR is restored from a workflow cache — doesn't need a
-// fresh registry round-trip. Registry flakiness under CI network
-// throttling is a leading cause of e2e infra failures.
 // e2eCacheBase is the shared /tmp parent for per-home cache roots;
 // TestMain removes it after the run.
 func e2eCacheBase() string { return filepath.Join("/tmp", "omac-e2e-cache") }
@@ -873,9 +860,13 @@ func e2eCacheHome(home string) string {
 	return filepath.Join(e2eCacheBase(), hex.EncodeToString(sum[:8]))
 }
 
+// withHome keeps global harness installs in the per-test home while
+// sharing package downloads. Bun can otherwise derive its install root
+// from the separately redirected XDG_CACHE_HOME.
 func withHome(environ []string, home string) []string {
+	bunRoot := filepath.Join(home, ".bun")
 	extraBins := []string{
-		filepath.Join(home, ".bun", "bin"),
+		filepath.Join(bunRoot, "bin"),
 		filepath.Join(home, "bin"),
 		filepath.Join(home, ".local", "bin"),
 	}
@@ -883,17 +874,20 @@ func withHome(environ []string, home string) []string {
 	cacheRoot := sharedInstallCacheRoot()
 	npmCacheDir := filepath.Join(cacheRoot, "npm")
 	bunCacheDir := filepath.Join(cacheRoot, "bun-install-cache")
-	out := make([]string, 0, len(environ)+8)
+	out := make([]string, 0, len(environ)+10)
 	seenHome, seenNpmPrefix, seenXDG, seenXDGData, seenXDGState, seenXDGCache := false, false, false, false, false, false
 	seenNpmCache, seenBunCache := false, false
+	var inheritedPath string
 	for _, kv := range environ {
 		switch {
 		case strings.HasPrefix(kv, "HOME="):
 			out = append(out, "HOME="+home)
 			seenHome = true
 		case strings.HasPrefix(kv, "PATH="):
-			existing := strings.TrimPrefix(kv, "PATH=")
-			out = append(out, "PATH="+strings.Join(extraBins, ":")+":"+existing)
+			inheritedPath = strings.TrimPrefix(kv, "PATH=")
+		case strings.HasPrefix(kv, "BUN_INSTALL="),
+			strings.HasPrefix(kv, "BUN_INSTALL_BIN="),
+			strings.HasPrefix(kv, "BUN_INSTALL_GLOBAL_DIR="):
 		case strings.HasPrefix(kv, "NPM_CONFIG_PREFIX="):
 			out = append(out, "NPM_CONFIG_PREFIX="+npmPrefix)
 			seenNpmPrefix = true
@@ -907,10 +901,6 @@ func withHome(environ []string, home string) []string {
 			out = append(out, "XDG_STATE_HOME="+filepath.Join(home, ".local", "state"))
 			seenXDGState = true
 		case strings.HasPrefix(kv, "XDG_CACHE_HOME="):
-			// Redirected like the other XDG vars, but outside the per-test
-			// HOME: writeSandboxProfile grants that home read-write, and the
-			// cache-root gate refuses a root inside a writable grant. See
-			// e2eCacheHome.
 			out = append(out, "XDG_CACHE_HOME="+e2eCacheHome(home))
 			seenXDGCache = true
 		case strings.HasPrefix(kv, "NPM_CONFIG_CACHE="):
@@ -947,7 +937,10 @@ func withHome(environ []string, home string) []string {
 	if !seenBunCache {
 		out = append(out, "BUN_INSTALL_CACHE_DIR="+bunCacheDir)
 	}
-	return out
+	if inheritedPath != "" {
+		extraBins = append(extraBins, inheritedPath)
+	}
+	return append(out, "BUN_INSTALL="+bunRoot, "PATH="+strings.Join(extraBins, string(os.PathListSeparator)))
 }
 
 // sharedInstallCacheRoot returns a directory outside any per-test temp
