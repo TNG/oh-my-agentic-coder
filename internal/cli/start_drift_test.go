@@ -395,13 +395,16 @@ func TestStartDeregistersVanishedSkills(t *testing.T) {
 	}
 }
 
-// A launch removes only the registrations its harness can load: the deleted
-// OpenCode skills stay registered when Claude Code starts.
+// A launch removes only the registrations its harness can load. When Claude
+// Code starts, its own deleted skill goes and the deleted OpenCode skills stay
+// registered: next to it in the project's registry, and alone in the
+// user-global one.
 func TestStartKeepsVanishedSkillOfOtherHarness(t *testing.T) {
 	isolateHome(t)
 	wd := t.TempDir()
 	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
 		{Name: "local", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "local")},
+		{Name: "mine", Harness: "claude-code", SkillDir: filepath.Join(".claude", "skills", "mine")},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -419,8 +422,9 @@ func TestStartKeepsVanishedSkillOfOtherHarness(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit = %d, want ExitOK\n%s", code, out)
 	}
-	if strings.Contains(out, "registration removed") {
-		t.Errorf("a registration of another harness was reported as removed:\n%s", out)
+	assertContains(t, out, "mine: "+filepath.Join(wd, ".claude", "skills", "mine", "omac.yaml")+" not found; registration removed")
+	if n := strings.Count(out, "registration removed"); n != 1 {
+		t.Errorf("%d registrations reported as removed, want only the Claude Code one:\n%s", n, out)
 	}
 	workdirReg, err := registry.Load(wd)
 	if err != nil {
@@ -430,8 +434,9 @@ func TestStartKeepsVanishedSkillOfOtherHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(workdirReg.Registered) != 1 || len(globalReg.Registered) != 1 {
-		t.Errorf("registrations after start: workdir %+v, global %+v; want both OpenCode entries kept",
+	if len(workdirReg.Registered) != 1 || workdirReg.Registered[0].Name != "local" ||
+		len(globalReg.Registered) != 1 || globalReg.Registered[0].Name != "global" {
+		t.Errorf("registrations after start: workdir %+v, global %+v; want only the two OpenCode entries kept",
 			workdirReg.Registered, globalReg.Registered)
 	}
 }

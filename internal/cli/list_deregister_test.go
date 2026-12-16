@@ -312,6 +312,30 @@ func TestDeregisterPruneRemovesStaleGlobalEntry(t *testing.T) {
 	}
 }
 
+// Unlike a launch, --prune is not limited to one harness: it also removes the
+// deleted skill of a harness that is not the default one.
+func TestDeregisterPruneRemovesDeletedSkillOfAnyHarness(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "mine", Harness: "claude-code", SkillDir: filepath.Join(".claude", "skills", "mine")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, _ := captureEnv(t, wd)
+	if code := runDeregister([]string{"--prune"}, env); code != ExitOK {
+		t.Fatalf("prune code = %d", code)
+	}
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Registered) != 0 {
+		t.Errorf("registry after --prune = %+v, want it empty", reg.Registered)
+	}
+}
+
 // With one skill name registered for two harnesses and one copy deleted, the
 // command `omac list` prints removes the deleted copy, not the live one.
 func TestListDeregisterHintKeepsOtherHarnessCopy(t *testing.T) {

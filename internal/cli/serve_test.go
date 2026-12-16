@@ -1418,8 +1418,9 @@ func TestCheckGlobalDriftDeregistersVanishedSkill(t *testing.T) {
 	}
 }
 
-// serve removes only the registrations its harness can load: a deleted
-// OpenCode skill stays registered when serve runs for Claude Code.
+// serve removes only the registrations its harness can load: when it runs for
+// Claude Code, a deleted Claude Code skill goes and a deleted OpenCode skill
+// in the same registry stays registered.
 func TestCheckGlobalDriftKeepsVanishedSkillOfOtherHarness(t *testing.T) {
 	s := newServeServerForTest(t)
 	claude, ok := config.LookupHarness("claude-code")
@@ -1433,8 +1434,10 @@ func TestCheckGlobalDriftKeepsVanishedSkillOfOtherHarness(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
+	mine := filepath.Join(claude.GlobalSkillsDir(), "mine")
 	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
 		{Name: "gone", Harness: "opencode", SkillDir: dir},
+		{Name: "mine", Harness: "claude-code", SkillDir: mine},
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -1442,15 +1445,16 @@ func TestCheckGlobalDriftKeepsVanishedSkillOfOtherHarness(t *testing.T) {
 	if code := s.checkGlobalDrift(); code != ExitOK {
 		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
 	}
-	if strings.Contains(stderr(), "registration removed") {
-		t.Errorf("a registration of another harness was reported as removed:\n%s", stderr())
+	assertContains(t, stderr(), "mine: "+filepath.Join(mine, "omac.yaml")+" not found; registration removed")
+	if n := strings.Count(stderr(), "registration removed"); n != 1 {
+		t.Errorf("%d registrations reported as removed, want only the Claude Code one:\n%s", n, stderr())
 	}
 	after, err := registry.LoadGlobal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := after.Find("gone"); e == nil {
-		t.Error("the OpenCode registration was removed by a Claude Code serve")
+	if len(after.Registered) != 1 || after.Registered[0].Name != "gone" {
+		t.Errorf("global registry after a Claude Code serve = %+v, want only the OpenCode entry kept", after.Registered)
 	}
 }
 
