@@ -336,6 +336,37 @@ func TestDeregisterPruneRemovesDeletedSkillOfAnyHarness(t *testing.T) {
 	}
 }
 
+// A project registration that points outside the project is still removed
+// from the project's registry: the commands `omac list` and `--prune` print for
+// it must not select the user-global one. "file" has a file where its folder
+// should be, so `omac list` calls its omac.yaml unusable and --prune keeps it.
+func TestDeregisterHintsStayInTheRegistryOfTheEntry(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "deleted", Harness: "opencode", SkillDir: filepath.Join(outside, "deleted")},
+		{Name: "file", Harness: "opencode", SkillDir: filepath.Join(outside, "file")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, wd)
+	runList(nil, env)
+	_, errOut := read()
+	assertContains(t, errOut,
+		"remove with: omac deregister deleted --harness opencode\n",
+		"or remove with: omac deregister file --harness opencode\n")
+
+	env, read = captureEnv(t, wd)
+	runDeregister([]string{"--prune"}, env)
+	out, _ := read()
+	assertContains(t, out, "To remove it anyway: omac deregister file --harness opencode\n")
+}
+
 // With one skill name registered for two harnesses and one copy deleted, the
 // command `omac list` prints removes the deleted copy, not the live one.
 func TestListDeregisterHintKeepsOtherHarnessCopy(t *testing.T) {

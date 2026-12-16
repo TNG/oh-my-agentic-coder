@@ -100,13 +100,13 @@ func skillCopyOf(e registry.Entry, absDir, workdir string) skillCopy {
 }
 
 // selectingFlags are the flags that make `omac register` and `omac deregister`
-// act on exactly this copy.
-func (c skillCopy) selectingFlags() []string {
+// act on one copy of a skill name.
+func selectingFlags(harness string, global bool) []string {
 	var flags []string
-	if c.Harness != "" {
-		flags = append(flags, "--harness", c.Harness)
+	if harness != "" {
+		flags = append(flags, "--harness", harness)
 	}
-	if c.Global {
+	if global {
 		flags = append(flags, "--global")
 	}
 	return flags
@@ -116,14 +116,16 @@ func (c skillCopy) selectingFlags() []string {
 // copy, in the flag order the command documents (see hints.go registerCmd).
 // extra flags are appended after the selecting ones.
 func (c skillCopy) registerCmd(extra ...string) string {
-	return registerCmd(c.Name, append(c.selectingFlags(), extra...)...)
+	return registerCmd(c.Name, append(selectingFlags(c.Harness, c.Global), extra...)...)
 }
 
-// deregisterCmd is the `omac deregister` invocation that removes exactly this
-// copy's registration. Without --harness, deregister removes the first entry
-// of that name in any harness, which can be a live copy of another harness.
-func (c skillCopy) deregisterCmd() string {
-	return deregisterCmd(c.Name, c.selectingFlags()...)
+// deregisterCmd is the `omac deregister` invocation that removes this copy's
+// registration. globalRegistry says which registry holds it: deregister selects
+// the registry with --global, wherever the folder is, while register selects
+// the folder. Without --harness, deregister removes the first entry of that
+// name in any harness, which can be a live copy of another harness.
+func (c skillCopy) deregisterCmd(globalRegistry bool) string {
+	return deregisterCmd(c.Name, selectingFlags(c.Harness, globalRegistry)...)
 }
 
 // displayDir is the copy's folder for printing. The folder comes from the

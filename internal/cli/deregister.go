@@ -273,17 +273,13 @@ func runDeregisterPrune(env *Env) int {
 			if err != nil {
 				return err
 			}
-			// deregister selects the registry layer with --global, wherever
-			// the entry points.
 			copyOf := func(e registry.Entry) skillCopy {
-				c := skillCopyOf(e, skillDirOf(env.Workdir, e), env.Workdir)
-				c.Global = global
-				return c
+				return skillCopyOf(e, skillDirOf(env.Workdir, e), env.Workdir)
 			}
 			removed, unchecked := dropVanished(env.Workdir, reg, everySkill)
 			for _, u := range unchecked {
 				fmt.Fprintf(env.Stdout, "[warn] could not check registration %s (%s): %s; kept it. To remove it anyway: %s\n",
-					u.Entry.Name, layer, stripControlChars(u.Err.Error()), copyOf(u.Entry).deregisterCmd())
+					u.Entry.Name, layer, stripControlChars(u.Err.Error()), copyOf(u.Entry).deregisterCmd(global))
 			}
 			uncheckable += len(unchecked)
 			if len(removed) == 0 {

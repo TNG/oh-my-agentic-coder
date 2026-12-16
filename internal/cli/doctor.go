@@ -268,11 +268,8 @@ func doctorVanishedSkills(env *Env, layer *registry.Registry, global bool) {
 			continue
 		}
 		vanished := skillCopyOf(e, absDir, env.Workdir)
-		// deregister selects the registry layer with --global, wherever the
-		// entry points.
-		vanished.Global = global
 		fmt.Fprintf(env.Stdout, "  [warn] %s: %s not found; the next %s removes the registration, or run: %s\n",
-			e.Name, vanished.displayMetaPath(), pruningLaunches(absDir, global), vanished.deregisterCmd())
+			e.Name, vanished.displayMetaPath(), pruningLaunches(absDir, global), vanished.deregisterCmd(global))
 	}
 }
 

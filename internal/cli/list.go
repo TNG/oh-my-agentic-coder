@@ -99,9 +99,8 @@ func runList(args []string, env *Env) int {
 		}
 		absDir := skillDirOf(env.Workdir, e)
 		armed, problems := resolver.Inspect(e, absDir)
-		// A registration whose skill is deleted or cannot be read is not a
-		// live skill: listing it was the source of "deleted the .opencode dir
-		// but the skill still shows up". It is reported below instead.
+		// Not a live skill: left out here unless --all is given, and reported
+		// below.
 		usable := !skillstate.Has(problems, skillstate.MetaBroken)
 		if !usable && !*showAll {
 			continue
@@ -146,15 +145,11 @@ func runList(args []string, env *Env) int {
 	var stale, broken []unlistedSkill
 	for _, layer := range []struct {
 		reg    *registry.Registry
-		scope  string
 		global bool
-	}{{workdirReg, "workdir", false}, {globalReg, "global", true}} {
+	}{{workdirReg, false}, {globalReg, true}} {
 		for _, e := range layer.reg.Registered {
 			absDir := skillDirOf(env.Workdir, e)
-			unlisted := unlistedSkill{copy: skillCopyOf(e, absDir, env.Workdir), scope: layer.scope}
-			// deregister selects the registry layer with --global, wherever
-			// the entry points.
-			unlisted.copy.Global = layer.global
+			unlisted := unlistedSkill{copy: skillCopyOf(e, absDir, env.Workdir), global: layer.global}
 			if gone, _ := skillFolderGone(absDir); gone {
 				stale = append(stale, unlisted)
 				continue
@@ -174,16 +169,16 @@ func runList(args []string, env *Env) int {
 		fmt.Fprintf(env.Stderr, "\nomac list: %d stale registration(s) whose skill directory no longer exists:\n", len(stale))
 		for _, s := range stale {
 			fmt.Fprintf(env.Stderr, "  %s (%s, was %s) — remove with: %s\n",
-				s.copy.Name, s.scope, s.copy.displayDir(), s.copy.deregisterCmd())
+				s.copy.Name, s.scope(), s.copy.displayDir(), s.copy.deregisterCmd(s.global))
 		}
 		fmt.Fprintln(env.Stderr, "  or run `omac deregister --prune` to remove all stale registrations at once.")
 	}
 	if len(broken) > 0 {
 		fmt.Fprintf(env.Stderr, "\nomac list: %d registration(s) whose %s cannot be used:\n", len(broken), config.MetaFileName)
 		for _, s := range broken {
-			fmt.Fprintf(env.Stderr, "  %s (%s, %s) — %s\n", s.copy.Name, s.scope, s.copy.displayDir(), oneLine(s.cause))
+			fmt.Fprintf(env.Stderr, "  %s (%s, %s) — %s\n", s.copy.Name, s.scope(), s.copy.displayDir(), oneLine(s.cause))
 			fmt.Fprintf(env.Stderr, "    fix the file, then run: %s\n", s.copy.registerCmd("--force"))
-			fmt.Fprintf(env.Stderr, "    or remove with: %s\n", s.copy.deregisterCmd())
+			fmt.Fprintf(env.Stderr, "    or remove with: %s\n", s.copy.deregisterCmd(s.global))
 		}
 	}
 	return ExitOK
@@ -192,7 +187,16 @@ func runList(args []string, env *Env) int {
 // unlistedSkill is a registration `omac list` leaves out of its table: the
 // skill is deleted, or its omac.yaml cannot be used.
 type unlistedSkill struct {
-	copy  skillCopy
-	scope string // "workdir" | "global"
-	cause string // why omac.yaml cannot be used; "" for a deleted skill
+	copy   skillCopy
+	global bool   // registered in the user-global registry, not the project's
+	cause  string // why omac.yaml cannot be used; "" for a deleted skill
+}
+
+// scope names the registry that holds the registration, as the table's SCOPE
+// column does.
+func (u unlistedSkill) scope() string {
+	if u.global {
+		return "global"
+	}
+	return "workdir"
 }
