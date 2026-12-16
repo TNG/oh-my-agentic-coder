@@ -37,17 +37,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Go — match go.mod (1.25.x line; 1.25.0 at time of writing).
-# SHA-256 from https://go.dev/dl/?mode=json&include=all (go1.25.0, linux/amd64).
-ADD --checksum=sha256:2852af0cb20a13139b3448992e69b868e50ed0f8a1e5940ee1de9e19a123b613 \
-    https://go.dev/dl/go1.25.0.linux-amd64.tar.gz /tmp/go.tar.gz
+# Go — match go.mod (1.26.x line; go 1.26.0).
+# SHA-256 from https://go.dev/dl/?mode=json&include=all (go1.26.0, linux/amd64).
+ADD --checksum=sha256:aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235 \
+    https://go.dev/dl/go1.26.0.linux-amd64.tar.gz /tmp/go.tar.gz
 RUN tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
 
 # Bun v1.4.2 — opencode harness install needs it.
 # SHA-256 from https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/SHASUMS256.txt
 ADD --checksum=sha256:36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913 \
     https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip /tmp/bun.zip
-RUN unzip -j /tmp/bun.zip 'bun-linux-x64/bun' -d /root/.bun/bin \
+RUN mkdir -p /root/.bun/bin \
+    && unzip -j /tmp/bun.zip 'bun-linux-x64/bun' -d /root/.bun/bin \
     && chmod +x /root/.bun/bin/bun \
     && rm /tmp/bun.zip
 
@@ -69,6 +70,11 @@ RUN chmod +x /tmp/rustup-init \
     && rm /tmp/rustup-init
 
 WORKDIR /repo
+
+# The repo is bind-mounted owned by the host user; git refuses it
+# ("dubious ownership"), which breaks go build's VCS stamping outside
+# the e2e tests (those build via internal/testbuild with -buildvcs=false).
+RUN git config --system --add safe.directory /repo
 
 # Default: sleep so the container stays up; scripts/e2e-docker.sh execs into it.
 CMD ["sleep", "infinity"]

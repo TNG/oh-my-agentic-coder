@@ -476,7 +476,7 @@ func TestServeEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 }
 
 // TestServeDoesNotPassSandboxLogToOpaqueLauncher pins the native-only
-// contract on the serve path too: an external launcher (nono) rejects
+// contract on the serve path too: an opaque external launcher rejects
 // omac's --sandbox-log flag.
 func TestServeDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	isolateHome(t)

@@ -207,8 +207,8 @@ func TestSandboxPlanProfileLabel(t *testing.T) {
 	if got := (sandboxPlan{Name: "builtin", PolicyRef: "default"}).profileLabel(); got != "default" {
 		t.Errorf("with a policy profile: %q, want default", got)
 	}
-	if got := (sandboxPlan{Name: "nono"}).profileLabel(); got != "nono" {
-		t.Errorf("without a policy profile: %q, want nono", got)
+	if got := (sandboxPlan{Name: "ext-sandbox"}).profileLabel(); got != "ext-sandbox" {
+		t.Errorf("without a policy profile: %q, want ext-sandbox", got)
 	}
 }
 
@@ -224,7 +224,8 @@ type ptyLaunchSpec struct {
 	noSandbox bool
 	denyVars  []string
 	// customLauncher runs the capture script as the launcher, instead of
-	// `{{self}} sandbox run`, the way a nono launcher is configured.
+	// `{{self}} sandbox run`, the way a custom external launcher is
+	// configured.
 	customLauncher bool
 	// openCodeVersion, when set, names the inner stand-in opencode and makes
 	// it answer --version with this version, so omac classifies it.

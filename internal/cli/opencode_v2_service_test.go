@@ -330,7 +330,7 @@ func TestStartPassesHostSandboxLogToLauncher(t *testing.T) {
 
 // TestStartDoesNotPassSandboxLogToOpaqueLauncher pins the native-only
 // contract: --sandbox-log belongs to `omac sandbox run`; an external
-// launcher such as nono rejects it.
+// launcher rejects it.
 func TestStartDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	shortTmp := shortTmpDir(t)
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)

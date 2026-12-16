@@ -4,16 +4,17 @@
 # transports:
 #
 #   1. TCP loopback ($OMAC_ECHO_BASE = http://127.0.0.1:<port>/echo) —
-#      this is the form that works under nono proxy mode (auto-activated
-#      by tng-sandbox.json's custom_credentials block) thanks to
-#      --open-port in the launcher profile. NB: the value has no trailing
+#      this is the transport-robust form: works under every sandboxing
+#      mode and needs no filesystem grant, only the --open-port
+#      allowance in the launcher profile. NB: the value has no trailing
 #      slash; callers append "/<route>" themselves.
 #
 #   2. Unix socket ($OMAC_ECHO_SOCKET_BASE = http+unix://...) — the
-#      lower-overhead form. Works in --no-sandbox runs and in nono on
-#      Linux. On macOS under proxy mode, Seatbelt's `(deny network*)`
-#      blocks AF_UNIX connect(2), so this path is expected to fail
-#      there; we test it anyway so the failure is visible and explicit.
+#      lower-overhead form. Works in --no-sandbox runs and under every
+#      sandbox that grants the socket path (the builtin profile does).
+#      Under a sandbox that denies AF_UNIX without such a grant, e.g.
+#      macOS Seatbelt network-deny profiles, this path fails there; we
+#      test it anyway so the failure is visible and explicit.
 set -euo pipefail
 
 echo "=============================================================="
@@ -82,7 +83,7 @@ echo
 if [[ -n "${OMAC_SOCKET:-}" ]]; then
   echo
   echo "############# Unix-socket transport ($OMAC_SOCKET) #############"
-  echo "(expected to fail on macOS under nono proxy mode; works elsewhere)"
+  echo "(expected to fail on macOS under a Seatbelt network deny; works elsewhere)"
 
   section "GET /echo/status (unix)"
   try curl -sS --unix-socket "$OMAC_SOCKET" http://x/echo/status
