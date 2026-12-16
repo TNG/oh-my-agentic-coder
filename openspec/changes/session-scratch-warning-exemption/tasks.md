@@ -7,7 +7,7 @@ One pull request, `fix(cli): stop warning about protected files in the session s
 - [x] 1.1 Add the session scratch directory to `protectedWatch` and to the
       `startProtectedWatch` parameters; document why it is not a notice source.
 - [x] 1.2 In `observe`, keep the protected-set entry and the audit event, and
-      skip the path when `pathutil.Under(scratch, canonical(path))` holds.
+      skip the path when the matching rule in `design.md` holds.
 - [x] 1.3 An empty scratch path keeps the previous behavior.
 - [x] 1.4 Refuse a native launch that passes no scratch directory, so a call
       site cannot lose the exemption by dropping the argument.

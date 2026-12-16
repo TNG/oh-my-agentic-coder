@@ -94,4 +94,7 @@ callers and unit tests.
   audit event, entry in the protected set.
 - Detected paths outside it, including a prefix sibling: reported as
   before.
+- A symlink inside the directory that points outside it: reported.
+- Replacing the directory with a symlink to a broader tree: reported,
+  because the root is pinned at launch.
 - `startProtectedWatch` stores the directory it receives.
