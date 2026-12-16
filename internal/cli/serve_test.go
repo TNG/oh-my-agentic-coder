@@ -16,6 +16,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
+	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
@@ -1384,6 +1385,264 @@ func TestCheckGlobalDriftRefusesUnregistered(t *testing.T) {
 	}
 	if code != ExitPrerequisiteMissing {
 		t.Errorf("exit code = %d, want ExitPrerequisiteMissing (%d)", code, ExitPrerequisiteMissing)
+	}
+}
+
+func TestCheckGlobalDriftDeregistersVanishedSkill(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "gone")
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "gone", Harness: "opencode", SkillDir: dir, BundleHash: bundleHashOf(t, dir)},
+	}}
+	if err := registry.SaveGlobal(reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
+	}
+	assertContains(t, stderr(),
+		"gone: "+filepath.Join(dir, "omac.yaml")+" not found; registration removed",
+		"If the folder comes back, register it again: omac register gone --harness opencode --global")
+	after, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := after.Find("gone"); e != nil {
+		t.Errorf("registration survived: %+v", e)
+	}
+}
+
+// serve removes only the registrations its harness can load: when it runs for
+// Claude Code, a deleted Claude Code skill goes and a deleted OpenCode skill
+// in the same registry stays registered.
+func TestCheckGlobalDriftKeepsVanishedSkillOfOtherHarness(t *testing.T) {
+	s := newServeServerForTest(t)
+	claude, ok := config.LookupHarness("claude-code")
+	if !ok {
+		t.Fatal("no claude-code harness")
+	}
+	s.harness = claude
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "gone")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(claude.GlobalSkillsDir(), "mine")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "gone", Harness: "opencode", SkillDir: dir},
+		{Name: "mine", Harness: "claude-code", SkillDir: mine},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, stderr())
+	}
+	assertContains(t, stderr(), "mine: "+filepath.Join(mine, "omac.yaml")+" not found; registration removed")
+	if n := strings.Count(stderr(), "registration removed"); n != 1 {
+		t.Errorf("%d registrations reported as removed, want only the Claude Code one:\n%s", n, stderr())
+	}
+	after, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Registered) != 1 || after.Registered[0].Name != "gone" {
+		t.Errorf("global registry after a Claude Code serve = %+v, want only the OpenCode entry kept", after.Registered)
+	}
+}
+
+func TestCheckGlobalDriftNamesBrokenMetaCauseAndFolder(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "broken")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "broken", Harness: "opencode", SkillDir: dir, BundleHash: bundleHashOf(t, dir)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code == ExitOK {
+		t.Fatal("serve started with a broken omac.yaml")
+	}
+	assertContains(t, stderr(),
+		"omac.yaml broken (fix the file, then re-register):",
+		"broken — omac.yaml no longer has a sidecar block (in "+dir+")")
+}
+
+// A global skill omac cannot check (here a file where its folder should be)
+// is refused as broken, naming its folder once, and --skip-unregistered
+// starts without it.
+func TestCheckGlobalDriftSkipsSkillThatCannotBeChecked(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "file")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "file", Harness: "opencode", SkillDir: dir, BundleHash: "sha256:x"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code == ExitOK {
+		t.Fatalf("serve started with a skill it cannot check\n%s", stderr())
+	}
+	assertContains(t, stderr(), "omac.yaml broken (fix the file, then re-register):")
+	if n := strings.Count(stderr(), dir); n != 1 {
+		t.Errorf("folder printed %d times, want 1:\n%s", n, stderr())
+	}
+
+	s.skipUnregistered = true
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("with --skip-unregistered: exit = %d, want ExitOK\n%s", code, stderr())
+	}
+}
+
+// serve refuses to start when the files of a registered user-global skill
+// changed since it was registered, and --skip-unregistered starts without it.
+func TestCheckGlobalDriftRefusesDriftedGlobal(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "changed")
+	writeSidecarManifest(t, dir, "changed")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "changed", Harness: "opencode", SkillDir: dir, BundleHash: "sha256:stale"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code != ExitConfigInvalid {
+		t.Fatalf("exit = %d, want ExitConfigInvalid\n%s", code, stderr())
+	}
+	assertContains(t, stderr(),
+		"files changed since register",
+		"changed — re-register: omac register changed --harness opencode --global --force")
+
+	s.skipUnregistered = true
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Fatalf("with --skip-unregistered: exit = %d, want ExitOK\n%s", code, stderr())
+	}
+}
+
+// With one skill name registered for two harnesses, `omac register <name>
+// --force` is refused as ambiguous. The command serve prints for the broken
+// copy selects that copy, so it works once the file is fixed.
+func TestCheckGlobalDriftRegisterHintSelectsTheBrokenCopy(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	env, stderr := launchTestEnv(t, wd)
+	s.env = env
+	broken := stageUserGlobalSkill(t, "dup")
+	claude, ok := config.LookupHarness("claude-code")
+	if !ok {
+		t.Fatal("no claude-code harness")
+	}
+	live := filepath.Join(claude.GlobalSkillsDir(), "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, live, "dup")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: live, BundleHash: bundleHashOf(t, live)},
+		{Name: "dup", Harness: "opencode", SkillDir: broken, BundleHash: bundleHashOf(t, broken)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := s.checkGlobalDrift(); code == ExitOK {
+		t.Fatal("serve started with a broken omac.yaml")
+	}
+	_, hint, found := strings.Cut(stderr(), "re-register: omac register ")
+	if !found {
+		t.Fatalf("serve printed no register command:\n%s", stderr())
+	}
+	hint, _, _ = strings.Cut(hint, "\n")
+	if hint != "dup --harness opencode --global --force" {
+		t.Errorf("hint = omac register %s, want omac register dup --harness opencode --global --force", hint)
+	}
+
+	writeSidecarManifest(t, broken, "dup")
+	registerEnv, read := captureEnv(t, wd)
+	if code := runRegister(append(strings.Fields(hint), "--no-secrets", "--no-fields"), registerEnv); code != ExitOK {
+		out, errOut := read()
+		t.Fatalf("omac register %s: exit = %d\n%s%s", hint, code, out, errOut)
+	}
+	if code := s.checkGlobalDrift(); code != ExitOK {
+		t.Errorf("after the printed command: exit = %d, want ExitOK\n%s", code, stderr())
+	}
+}
+
+// A user-global skill deleted while serve runs is deregistered by the next
+// reload of the global skills, as at startup, and its route goes away.
+func TestReloadGlobalsDeregistersVanishedSkill(t *testing.T) {
+	s := newServeServerForTest(t)
+	env, stderr := launchTestEnv(t, t.TempDir())
+	s.env = env
+	dir := stageUserGlobalSkill(t, "gone")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "gone", Harness: "opencode", SkillDir: dir, BundleHash: bundleHashOf(t, dir)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadGlobals(); err != nil {
+		t.Fatalf("reloadGlobals: %v", err)
+	}
+	if _, mounted := s.global["gone"]; !mounted {
+		t.Fatal("the skill has no route while its folder exists")
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadGlobals(); err != nil {
+		t.Fatalf("reloadGlobals after the folder was deleted: %v", err)
+	}
+	if sr, mounted := s.global["gone"]; mounted {
+		t.Errorf("the deleted skill still has a route: state=%s detail=%q", sr.State, sr.Detail)
+	}
+	after, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := after.Find("gone"); e != nil {
+		t.Errorf("registration survived the reload: %+v", e)
+	}
+	assertContains(t, stderr(), "gone: "+filepath.Join(dir, "omac.yaml")+" not found; registration removed")
+}
+
+// The route of a skill whose omac.yaml cannot be used tells the agent the
+// cause and the folder, so it can pass both on to the user.
+func TestBringUpBrokenManifestRouteNamesCauseAndFolder(t *testing.T) {
+	s := newServeServerForTest(t)
+	dir := stageUserGlobalSkill(t, "broken")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "broken", Harness: "opencode", SkillDir: dir, BundleHash: bundleHashOf(t, dir)},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadGlobals(); err != nil {
+		t.Fatalf("reloadGlobals: %v", err)
+	}
+	sr, mounted := s.global["broken"]
+	if !mounted {
+		t.Fatal("the broken skill has no route")
+	}
+	if want := "omac.yaml no longer has a sidecar block (in " + dir + ")"; sr.Detail != want {
+		t.Errorf("route detail = %q, want %q", sr.Detail, want)
 	}
 }
 

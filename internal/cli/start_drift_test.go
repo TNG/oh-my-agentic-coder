@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
@@ -92,12 +93,12 @@ func TestAutoDeregisterMissing_DeletesGoneSkills(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false)
+	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false, everySkill)
 	if err != nil {
 		t.Fatalf("autoDeregisterMissing: %v", err)
 	}
-	if !reflect.DeepEqual(pruned, []string{"bravo"}) {
-		t.Errorf("pruned = %v, want [bravo]", pruned)
+	if len(pruned) != 1 || pruned[0].Name != "bravo" {
+		t.Errorf("pruned = %+v, want only bravo", pruned)
 	}
 
 	// Caller's view must be updated: only alpha remains.
@@ -120,7 +121,7 @@ func TestAutoDeregisterMissing_NoOpWhenAllPresent(t *testing.T) {
 		{Name: "alpha", SkillDir: ".opencode/skills/alpha"},
 		{Name: "bravo", SkillDir: ".opencode/skills/bravo"},
 	}}
-	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false)
+	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false, everySkill)
 	if err != nil {
 		t.Fatalf("autoDeregisterMissing: %v", err)
 	}
@@ -135,7 +136,7 @@ func TestAutoDeregisterMissing_NoOpWhenAllPresent(t *testing.T) {
 func TestAutoDeregisterMissing_EmptyRegistry(t *testing.T) {
 	dir := stageWorkdir(t)
 	reg := &registry.Registry{}
-	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false)
+	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false, everySkill)
 	if err != nil {
 		t.Fatalf("autoDeregisterMissing: %v", err)
 	}
@@ -266,5 +267,215 @@ func TestFindUnregisteredSkills_WorkdirHidesUserGlobalDup(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Errorf("user-global dup should be hidden by workdir; got %v", got)
+	}
+}
+
+// The same skill name can be registered once per harness. When only one of
+// those folders is gone, the prune must remove that entry and keep the live
+// one, not the first entry of that name.
+func TestAutoDeregisterMissing_KeepsLiveEntryOfOtherHarness(t *testing.T) {
+	isolateHome(t)
+	live := filepath.Join(t.TempDir(), "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(live, "omac.yaml"), []byte("name: dup\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: live},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "gone")},
+	}}
+	if err := registry.SaveGlobal(reg); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := autoDeregisterMissing(makeEnv(t.TempDir()), reg, true, everySkill); err != nil {
+		t.Fatalf("autoDeregisterMissing: %v", err)
+	}
+	persisted, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted.Registered) != 1 || persisted.Registered[0].Harness != "claude-code" {
+		t.Errorf("persisted registry = %+v, want only the live claude-code entry", persisted.Registered)
+	}
+}
+
+// A skill folder omac cannot check is not deleted: the prune keeps it without
+// an error, so the skill checks report it and --skip-unregistered can skip it.
+// A file where the folder should be gives such an error for root as well.
+func TestAutoDeregisterMissing_KeepsSkillThatCannotBeChecked(t *testing.T) {
+	dir := stageWorkdir(t)
+	if err := os.MkdirAll(filepath.Join(dir, ".opencode", "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".opencode", "skills", "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := &registry.Registry{Registered: []registry.Entry{{Name: "file", SkillDir: ".opencode/skills/file"}}}
+
+	pruned, err := autoDeregisterMissing(makeEnv(dir), reg, false, everySkill)
+	if err != nil || len(pruned) != 0 {
+		t.Errorf("pruned = %+v, err = %v; want the entry kept without an error", pruned, err)
+	}
+}
+
+// The prune decides on the registry as reloaded under the lock. Here a
+// parallel `omac register` has moved the skill to a folder that exists after
+// the caller loaded its copy: nothing is removed and nothing is reported.
+func TestAutoDeregisterMissing_DecidesOnReloadedRegistry(t *testing.T) {
+	isolateHome(t)
+	moved := filepath.Join(t.TempDir(), "moved")
+	if err := os.MkdirAll(moved, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(moved, "omac.yaml"), []byte("name: skill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "skill", Harness: "opencode", SkillDir: moved},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	stale := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "skill", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "old")},
+	}}
+
+	removed, err := autoDeregisterMissing(makeEnv(t.TempDir()), stale, true, everySkill)
+	if err != nil || len(removed) != 0 {
+		t.Errorf("removed = %+v, err = %v; want nothing removed", removed, err)
+	}
+	persisted, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(persisted.Registered) != 1 || persisted.Registered[0].SkillDir != moved {
+		t.Errorf("persisted registry = %+v, want the moved entry kept", persisted.Registered)
+	}
+	if len(stale.Registered) != 1 || stale.Registered[0].SkillDir != moved {
+		t.Errorf("caller's registry = %+v, want it updated to the saved one", stale.Registered)
+	}
+}
+
+// omac start removes the registrations of deleted workdir-local and
+// user-global skills and starts.
+func TestStartDeregistersVanishedSkills(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "local", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "local")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	globalDir := filepath.Join(t.TempDir(), "global")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "global", Harness: "opencode", SkillDir: globalDir},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := launchSkills(t, wd)
+	if code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out,
+		"local: "+filepath.Join(wd, ".opencode", "skills", "local", "omac.yaml")+" not found; registration removed",
+		"global: "+filepath.Join(globalDir, "omac.yaml")+" not found; registration removed")
+	workdirReg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalReg, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(workdirReg.Registered)+len(globalReg.Registered) != 0 {
+		t.Errorf("registrations left: workdir %+v, global %+v", workdirReg.Registered, globalReg.Registered)
+	}
+}
+
+// A launch removes only the registrations its harness can load. When Claude
+// Code starts, its own deleted skill goes and the deleted OpenCode skills stay
+// registered: next to it in the project's registry, and alone in the
+// user-global one.
+func TestStartKeepsVanishedSkillOfOtherHarness(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "local", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "local")},
+		{Name: "mine", Harness: "claude-code", SkillDir: filepath.Join(".claude", "skills", "mine")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	globalDir := stageUserGlobalSkill(t, "global")
+	if err := os.RemoveAll(globalDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "global", Harness: "opencode", SkillDir: globalDir},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := launchSkills(t, wd, "claude")
+	if code != ExitOK {
+		t.Fatalf("exit = %d, want ExitOK\n%s", code, out)
+	}
+	assertContains(t, out, "mine: "+filepath.Join(wd, ".claude", "skills", "mine", "omac.yaml")+" not found; registration removed")
+	if n := strings.Count(out, "registration removed"); n != 1 {
+		t.Errorf("%d registrations reported as removed, want only the Claude Code one:\n%s", n, out)
+	}
+	workdirReg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalReg, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(workdirReg.Registered) != 1 || workdirReg.Registered[0].Name != "local" ||
+		len(globalReg.Registered) != 1 || globalReg.Registered[0].Name != "global" {
+		t.Errorf("registrations after start: workdir %+v, global %+v; want only the two OpenCode entries kept",
+			workdirReg.Registered, globalReg.Registered)
+	}
+}
+
+// When the registry cannot be rewritten, the launch stops with an error that
+// names the registry layer.
+func TestDeregisterVanishedReportsRegistryError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		global bool
+		want   string
+	}{
+		{"workdir", false, "omac start: auto-deregister: "},
+		{"global", true, "omac start: auto-deregister (global): "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateHome(t)
+			wd := t.TempDir()
+			path := registry.Path(wd)
+			if tc.global {
+				path = filepath.Join(registry.GlobalDir(), filepath.Base(path))
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			loadedEarlier := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+				{Name: "gone", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "gone")},
+			}}
+
+			env, read := captureEnv(t, wd)
+			if deregisterVanished(env, "omac start", loadedEarlier, tc.global, config.DefaultHarness()) {
+				t.Error("deregisterVanished reported success with an unreadable registry")
+			}
+			if _, errOut := read(); !strings.Contains(errOut, tc.want) {
+				t.Errorf("stderr = %q, want it to contain %q", errOut, tc.want)
+			}
+		})
 	}
 }

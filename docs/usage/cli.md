@@ -133,12 +133,19 @@ Removes a skill's registration. Source files are kept on disk. After deregisteri
 
 ```bash
 omac deregister <skill>
-omac deregister <skill> --purge-secrets   # also remove secrets from the keychain
+omac deregister <skill> --purge-secrets --purge-fields --purge-defaults   # also delete its stored secrets and settings
+omac deregister --prune                                                   # remove the registrations of deleted skills
 ```
 
 | Flag | Default | Description |
 |---|---|---|
+| `--global` | false | Remove the registration of a user-global skill. |
+| `--harness <name>` | — | Remove only the registration for this harness. Use it when one skill name is registered for several harnesses. |
 | `--purge-secrets` | false | Also delete the skill's secrets from the keychain. |
+| `--purge-fields` | false | Also delete the skill's stored settings. |
+| `--purge-defaults` | false | Also delete the secrets and settings omac remembered as defaults for this skill. |
+| `--prune` | false | Remove every registration whose skill folder was deleted. Takes no `<skill>`. |
+| `--yes` | false | Do not ask before deleting the folder of a skill that is not registered. |
 
 For all flags: `omac deregister --help`.
 
@@ -148,8 +155,10 @@ Shows registered skills, their mount points, and whether the sidecar binary is p
 
 ```bash
 omac list
-omac list --all   # include stale registrations whose directory has been deleted
+omac list --all   # also show registrations whose skill was deleted or whose omac.yaml cannot be used
 ```
+
+Below the table, `omac list` names each registration whose skill folder was deleted, with the `omac deregister` command that removes it. `omac deregister --prune` removes all of them at once. A registration whose `omac.yaml` cannot be used is named there too, with the cause.
 
 ### omac secrets
 
