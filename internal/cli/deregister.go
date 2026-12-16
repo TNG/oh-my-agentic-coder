@@ -258,33 +258,37 @@ func deleteUnregisteredSource(env *Env, name, harnessKey string, assumeYes bool)
 	return true, dir, nil
 }
 
-// runDeregisterPrune removes every registry entry, in both the workdir
-// and user-global layers, whose skill folder is gone, by the same rule as
-// the launch-time auto-prune (dropVanished). Secrets and config values are
-// kept, as there.
+// runDeregisterPrune removes every registry entry, in both the workdir and
+// user-global layers, whose skill folder is gone. Stored secrets and config
+// values are kept.
 func runDeregisterPrune(env *Env) int {
-	total := 0
+	pruned, uncheckable := 0, 0
 	prune := func(global bool) error {
+		layer := "workdir"
+		if global {
+			layer = "global"
+		}
 		return withRegistryLock(env.Workdir, global, func() error {
 			reg, err := loadRegistry(env.Workdir, global)
 			if err != nil {
 				return err
 			}
-			removed := dropVanished(env.Workdir, reg)
+			removed, unchecked := dropVanished(env.Workdir, reg, everySkill)
+			for _, u := range unchecked {
+				fmt.Fprintf(env.Stdout, "[warn] could not check registration %s (%s): %s\n",
+					u.Entry.Name, layer, stripControlChars(u.Err.Error()))
+			}
+			uncheckable += len(unchecked)
 			if len(removed) == 0 {
 				return nil
 			}
 			if err := saveRegistry(env.Workdir, global, reg); err != nil {
 				return err
 			}
-			layer := "workdir"
-			if global {
-				layer = "global"
-			}
 			for _, e := range removed {
 				fmt.Fprintf(env.Stdout, "[ok] pruned stale registration %s (%s)\n", e.Name, layer)
 			}
-			total += len(removed)
+			pruned += len(removed)
 			return nil
 		})
 	}
@@ -296,8 +300,10 @@ func runDeregisterPrune(env *Env) int {
 		fmt.Fprintln(env.Stderr, "omac deregister --prune:", err)
 		return ExitIOError
 	}
-	if total == 0 {
-		fmt.Fprintln(env.Stdout, "[noop] no stale registrations found")
+	if pruned == 0 {
+		if uncheckable == 0 {
+			fmt.Fprintln(env.Stdout, "[noop] no stale registrations found")
+		}
 		return ExitOK
 	}
 	// Nudge a running serve to drop the pruned skills.

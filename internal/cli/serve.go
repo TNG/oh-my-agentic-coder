@@ -1289,7 +1289,7 @@ func (s *serveServer) checkGlobalDrift() int {
 		fmt.Fprintln(s.env.Stderr, "omac serve: global registry:", err)
 		return ExitIOError
 	}
-	if !deregisterVanished(s.env, "omac serve", gReg, true) {
+	if !deregisterVanished(s.env, "omac serve", gReg, true, s.harness) {
 		return ExitIOError
 	}
 	registered := map[string]struct{}{}
@@ -1322,10 +1322,8 @@ func (s *serveServer) checkGlobalDrift() int {
 		return ExitOK
 	}
 
-	// 2. Bundle-hash drift + broken meta on registered globals, judged by the
-	//    same rule `omac start` applies.
-	var drifted []string
-	var brokenMeta []skillstate.Problem
+	// 2. Bundle-hash drift + broken meta on registered globals.
+	var drifted, brokenMeta []skillstate.Problem
 	resolver := skillstate.New(skillstate.Options{})
 	for _, e := range gReg.Registered {
 		absDir := e.SkillDir
@@ -1336,21 +1334,26 @@ func (s *serveServer) checkGlobalDrift() int {
 			continue // not loadable by this harness; activateGlobals skips it too
 		}
 		_, problems := resolver.Inspect(e, absDir)
+		reregister := skillCopyOf(e, absDir, s.env.Workdir).registerCmd("--force")
 		if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
 			broken := *p
-			if !strings.Contains(broken.Detail, absDir) {
-				broken.Detail += " (in " + absDir + ")"
-			}
+			broken.Detail = brokenMetaDetail(broken, absDir)
+			broken.Fix = reregister
 			brokenMeta = append(brokenMeta, broken)
 			continue
 		}
-		if skillstate.Has(problems, skillstate.BundleDrift) {
-			drifted = append(drifted, e.Name)
+		if p := skillstate.First(problems, skillstate.BundleDrift); p != nil {
+			changed := *p
+			changed.Fix = reregister
+			drifted = append(drifted, changed)
 		}
 	}
-	sort.Strings(drifted)
-	brokenMeta = sanitizeProblems(brokenMeta)
-	sort.Slice(brokenMeta, func(i, j int) bool { return brokenMeta[i].Skill < brokenMeta[j].Skill })
+	bySkill := func(problems []skillstate.Problem) []skillstate.Problem {
+		problems = sanitizeProblems(problems)
+		sort.Slice(problems, func(i, j int) bool { return problems[i].Skill < problems[j].Skill })
+		return problems
+	}
+	drifted, brokenMeta = bySkill(drifted), bySkill(brokenMeta)
 
 	if len(unregistered) == 0 && len(drifted) == 0 && len(brokenMeta) == 0 {
 		return ExitOK
@@ -1362,8 +1365,7 @@ func (s *serveServer) checkGlobalDrift() int {
 	if len(brokenMeta) > 0 {
 		fmt.Fprintln(s.env.Stderr, "\n  "+config.MetaFileName+" broken (fix the file, then re-register):")
 		for _, p := range brokenMeta {
-			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, p.Skill+" — "+p.Detail,
-				"re-register", registerCmd(p.Skill, "--force")))
+			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, p.Skill+" — "+p.Detail, "re-register", p.Fix))
 		}
 	}
 	if len(unregistered) > 0 {
@@ -1374,9 +1376,8 @@ func (s *serveServer) checkGlobalDrift() int {
 	}
 	if len(drifted) > 0 {
 		fmt.Fprintln(s.env.Stderr, "\n  files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):")
-		for _, n := range drifted {
-			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, n,
-				"re-register", registerCmd(n, "--force")))
+		for _, p := range drifted {
+			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, p.Skill, "re-register", p.Fix))
 		}
 	}
 	fmt.Fprintln(s.env.Stderr)
@@ -1385,6 +1386,16 @@ func (s *serveServer) checkGlobalDrift() int {
 		return ExitPrerequisiteMissing
 	}
 	return ExitConfigInvalid
+}
+
+// brokenMetaDetail is why a skill's omac.yaml cannot be used, with the skill's
+// folder when the cause does not name it. Example:
+// "omac.yaml no longer has a sidecar block (in /home/me/.config/opencode/skills/x)".
+func brokenMetaDetail(p skillstate.Problem, absDir string) string {
+	if strings.Contains(p.Detail, absDir) {
+		return p.Detail
+	}
+	return p.Detail + " (in " + absDir + ")"
 }
 
 // loadWorkdirConfig merges a project's config with the host-only global layer,
@@ -1446,11 +1457,20 @@ func (s *serveServer) activateGlobals() ([]skillstate.Problem, error) {
 	return refused, nil
 }
 
-// reloadGlobals tears down every currently-mounted global skill (routes +
-// sidecars) and re-runs activateGlobals, so a newly registered/deregistered
-// global skill is picked up without restarting serve. This is the global
-// counterpart to deactivate+activate for a directory.
+// reloadGlobals removes the registrations of deleted global skills as the cold
+// start does, tears down every currently-mounted global skill (routes +
+// sidecars) and re-runs activateGlobals, so a registered, deregistered or
+// deleted global skill is picked up without restarting serve. This is the
+// global counterpart to deactivate+activate for a directory.
 func (s *serveServer) reloadGlobals() error {
+	gReg, err := registry.LoadGlobal()
+	if err != nil {
+		return err
+	}
+	if !deregisterVanished(s.env, "omac serve", gReg, true, s.harness) {
+		return errors.New("could not remove the registrations of deleted skills; omac serve's output has the cause")
+	}
+
 	// Snapshot and clear the current global set under the lock.
 	s.mu.Lock()
 	old := s.global
@@ -1468,7 +1488,7 @@ func (s *serveServer) reloadGlobals() error {
 
 	// Re-activate from the (now-current) global registry. Only the cold start
 	// prints the refusals.
-	_, err := s.activateGlobals()
+	_, err = s.activateGlobals()
 	return err
 }
 
@@ -1794,7 +1814,8 @@ func (s *serveServer) bringUp(e registry.Entry, absDir, workdir, namespace, secr
 	if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
 		refusal := *p
 		refusal.Fix = copyOnDisk.registerCmd("--force")
-		sr := &skillRoute{Name: e.Name, Mount: e.Name, Namespace: namespace, SkillDir: absDir, State: facade.RouteBroken, Detail: "omac.yaml invalid or missing sidecar", refusal: &refusal}
+		sr := &skillRoute{Name: e.Name, Mount: e.Name, Namespace: namespace, SkillDir: absDir, State: facade.RouteBroken,
+			Detail: stripControlChars(brokenMetaDetail(refusal, absDir)), refusal: &refusal}
 		s.installRoute(sr, 0)
 		return sr
 	}

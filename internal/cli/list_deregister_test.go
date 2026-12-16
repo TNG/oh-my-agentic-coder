@@ -132,8 +132,11 @@ func TestDeregisterPruneRemovesStale(t *testing.T) {
 		t.Fatalf("prune code = %d", code)
 	}
 	out, _ := read()
-	if !strings.Contains(out, "pruned stale registration dead") {
+	if !strings.Contains(out, "pruned stale registration dead (workdir)") {
 		t.Errorf("prune output = %q", out)
+	}
+	if !strings.Contains(out, "[warn] could not check registration file (workdir): ") {
+		t.Errorf("prune kept an entry it could not check without saying so: %q", out)
 	}
 
 	reg, err := registry.Load(wd)
@@ -237,7 +240,7 @@ func TestDeregisterGlobalRemovesStaleGlobalEntry(t *testing.T) {
 	env, read := captureEnv(t, wd)
 	runList(nil, env)
 	_, errOut := read()
-	if !strings.Contains(errOut, "ghost") || !strings.Contains(errOut, "omac deregister --global ghost") {
+	if !strings.Contains(errOut, "ghost") || !strings.Contains(errOut, "omac deregister ghost --global") {
 		t.Errorf("stale global notice missing: %q", errOut)
 	}
 
@@ -255,5 +258,160 @@ func TestDeregisterGlobalRemovesStaleGlobalEntry(t *testing.T) {
 	}
 	if _, idx := g.Find("ghost"); idx != -1 {
 		t.Error("ghost survived deregister --global")
+	}
+}
+
+// Without anything to remove, an entry that could not be checked must not be
+// summed up as "no stale registrations".
+func TestDeregisterPruneDoesNotCallAnUncheckableEntryClean(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	stageRegisteredSkill(t, wd, "file")
+	fileSkill := filepath.Join(wd, ".opencode", "skills", "file")
+	if err := os.RemoveAll(fileSkill); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileSkill, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, wd)
+	if code := runDeregister([]string{"--prune"}, env); code != ExitOK {
+		t.Fatalf("prune code = %d", code)
+	}
+	out, _ := read()
+	if !strings.Contains(out, "[warn] could not check registration file (workdir): ") || strings.Contains(out, "[noop]") {
+		t.Errorf("prune output = %q, want the warning and no [noop]", out)
+	}
+}
+
+func TestDeregisterPruneRemovesStaleGlobalEntry(t *testing.T) {
+	isolateHome(t)
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "ghost", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "gone")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, t.TempDir())
+	if code := runDeregister([]string{"--prune"}, env); code != ExitOK {
+		t.Fatalf("prune code = %d", code)
+	}
+	if out, _ := read(); !strings.Contains(out, "pruned stale registration ghost (global)") {
+		t.Errorf("prune output = %q", out)
+	}
+	g, err := registry.LoadGlobal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Registered) != 0 {
+		t.Errorf("global registry after prune = %+v, want it empty", g.Registered)
+	}
+}
+
+// With one skill name registered for two harnesses and one copy deleted, the
+// command `omac list` prints removes the deleted copy, not the live one.
+func TestListDeregisterHintKeepsOtherHarnessCopy(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	live := filepath.Join(wd, ".claude", "skills", "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, live, "dup")
+	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: filepath.Join(".claude", "skills", "dup")},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "dup")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, wd)
+	runList(nil, env)
+	_, errOut := read()
+	hint := deregisterHint(t, errOut, "remove with: ")
+	if hint != "dup --harness opencode" {
+		t.Errorf("hint = omac deregister %s, want omac deregister dup --harness opencode", hint)
+	}
+
+	env, _ = captureEnv(t, wd)
+	if code := runDeregister(strings.Fields(hint), env); code != ExitOK {
+		t.Fatalf("omac deregister %s: exit = %d", hint, code)
+	}
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Registered) != 1 || reg.Registered[0].Harness != "claude-code" {
+		t.Errorf("after omac deregister %s, registry = %+v, want only the live claude-code entry", hint, reg.Registered)
+	}
+}
+
+// A deleted user-global copy behind a live copy of the same name is listed as
+// stale, although the table shows only the live one.
+func TestListReportsStaleSkillBehindLiveCopyOfSameName(t *testing.T) {
+	isolateHome(t)
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	live := filepath.Join(configHome, "claude", "skills", "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, live, "dup")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: live},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(configHome, "opencode", "skills", "dup")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, t.TempDir())
+	runList(nil, env)
+	_, errOut := read()
+	if hint := deregisterHint(t, errOut, "remove with: "); hint != "dup --harness opencode --global" {
+		t.Errorf("hint = omac deregister %s, want omac deregister dup --harness opencode --global", hint)
+	}
+}
+
+// A skill whose omac.yaml is present but broken is not stale: `omac deregister
+// --prune` keeps it, so `omac list` must not call it deleted or point there.
+func TestListDoesNotCallABrokenManifestStale(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	stageRegisteredSkill(t, wd, "broken")
+	manifest := filepath.Join(wd, ".opencode", "skills", "broken", "omac.yaml")
+	if err := os.WriteFile(manifest, []byte("name: broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, wd)
+	if code := runList(nil, env); code != ExitOK {
+		t.Fatalf("list code = %d", code)
+	}
+	out, errOut := read()
+	for _, unwanted := range []string{"stale", "no longer exists", "--prune"} {
+		if strings.Contains(out+errOut, unwanted) {
+			t.Errorf("list output contains %q for a skill whose folder exists:\n%s%s", unwanted, out, errOut)
+		}
+	}
+	for _, want := range []string{
+		"broken (workdir, " + filepath.Dir(manifest) + ") — omac.yaml no longer has a sidecar block",
+		"fix the file, then run: omac register broken --force",
+		"or remove with: omac deregister broken",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("list stderr lacks %q:\n%s", want, errOut)
+		}
+	}
+
+	env, read = captureEnv(t, wd)
+	if code := runDeregister([]string{"--prune"}, env); code != ExitOK {
+		t.Fatalf("prune code = %d", code)
+	}
+	reg, err := registry.Load(wd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, idx := reg.Find("broken"); idx == -1 {
+		t.Error("--prune removed a skill whose folder exists")
 	}
 }

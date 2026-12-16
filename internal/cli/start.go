@@ -322,8 +322,8 @@ func runLaunch(env *Env, opts launchOpts) int {
 		return ExitIOError
 	}
 
-	if !deregisterVanished(env, prefix, workdirReg, false) ||
-		!deregisterVanished(env, prefix, globalReg, true) {
+	if !deregisterVanished(env, prefix, workdirReg, false, harness) ||
+		!deregisterVanished(env, prefix, globalReg, true, harness) {
 		return ExitIOError
 	}
 
@@ -1169,21 +1169,24 @@ func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[
 	}
 }
 
-// deregisterVanished removes the registrations in reg whose omac.yaml is gone
-// and reports each one. Every launch path calls it before its skill checks,
-// so deleting a skill folder never blocks a launch. Reports false after
+// deregisterVanished removes the registrations in reg that harness can load
+// and whose omac.yaml is gone, and reports each one. Reports false after
 // printing the error when the registry could not be updated.
-func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global bool) bool {
-	pruned, err := autoDeregisterMissing(env, reg, global)
+func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global bool, harness config.Harness) bool {
+	pruned, err := autoDeregisterMissing(env, reg, global, loadableBy(harness))
 	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister:", err)
+		label := "auto-deregister"
+		if global {
+			label += " (global)"
+		}
+		fmt.Fprintln(env.Stderr, prefix+": "+label+":", err)
 		return false
 	}
 	for _, e := range pruned {
-		dir := skillDirOf(env.Workdir, e)
+		vanished := skillCopyOf(e, skillDirOf(env.Workdir, e), env.Workdir)
 		fmt.Fprintf(env.Stderr,
 			"[info] %s: %s not found; registration removed. Its stored secrets and settings were kept. If the folder comes back, register it again: %s\n",
-			e.Name, filepath.Join(dir, config.MetaFileName), skillCopyOf(e, dir, env.Workdir).registerCmd())
+			e.Name, vanished.displayMetaPath(), vanished.registerCmd())
 	}
 	return true
 }
@@ -1199,26 +1202,41 @@ func skillDirOf(workdir string, e registry.Entry) string {
 
 // skillFolderGone reports whether the skill at absDir has been deleted: its
 // omac.yaml does not exist. A folder without omac.yaml counts too, because
-// nothing is left to repair and register again. Any other error, such as a
-// folder omac may not read, is not "gone": the skill checks report it.
-func skillFolderGone(absDir string) bool {
-	_, err := os.Stat(filepath.Join(absDir, config.MetaFileName))
-	return errors.Is(err, os.ErrNotExist)
+// nothing is left to repair and register again. err is any other failure of
+// the check, such as a folder omac may not read. Such a skill is not gone:
+// the skill checks report it.
+func skillFolderGone(absDir string) (gone bool, err error) {
+	_, err = os.Stat(filepath.Join(absDir, config.MetaFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
 }
 
-// autoDeregisterMissing removes the registry entries whose skill folder is
-// gone (see skillFolderGone) from the layer reg was loaded from, and returns
-// them. Secrets and skill-config entries are deliberately NOT touched: an
-// accidental `rm -rf` shouldn't lose values.
+// everySkill is the prune scope of `omac deregister --prune`.
+func everySkill(string) bool { return true }
+
+// loadableBy is the prune scope of a launch: the skill folders harness loads
+// skills from. A launch leaves the registrations of other harnesses alone.
+func loadableBy(harness config.Harness) func(absDir string) bool {
+	return func(absDir string) bool { return skillsource.DirInHarnessScope(absDir, harness) }
+}
+
+// autoDeregisterMissing removes the registry entries in scope whose skill
+// folder is gone (see skillFolderGone) from the layer reg was loaded from,
+// and returns them. Secrets and skill-config entries are deliberately NOT
+// touched: an accidental `rm -rf` shouldn't lose values.
 //
 // reg only tells whether there is anything to do, so a launch with no
 // deleted skill takes no lock. The decision itself is made again under the
 // registry lock on the reloaded registry: a parallel `omac register` may have
 // restored or moved a skill since reg was loaded. reg is updated to the
 // registry as saved.
-func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]registry.Entry, error) {
+func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool, inScope func(absDir string) bool) ([]registry.Entry, error) {
 	if !slices.ContainsFunc(reg.Registered, func(e registry.Entry) bool {
-		return skillFolderGone(skillDirOf(env.Workdir, e))
+		dir := skillDirOf(env.Workdir, e)
+		gone, _ := skillFolderGone(dir)
+		return gone && inScope(dir)
 	}) {
 		return nil, nil
 	}
@@ -1228,7 +1246,7 @@ func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]reg
 		if err != nil {
 			return err
 		}
-		removed = dropVanished(env.Workdir, fresh)
+		removed, _ = dropVanished(env.Workdir, fresh, inScope)
 		reg.Registered = fresh.Registered
 		if len(removed) == 0 {
 			return nil
@@ -1240,20 +1258,31 @@ func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]reg
 	return removed, nil
 }
 
-// dropVanished removes from reg every entry whose skill folder is gone and
-// returns the removed entries. Callers hold the registry lock. It matches
-// each entry on its own folder, so of a skill name registered once per
-// harness only the entry whose folder is gone goes.
-func dropVanished(workdir string, reg *registry.Registry) []registry.Entry {
-	var removed []registry.Entry
+// uncheckedSkill is a registration whose skill folder could not be checked.
+type uncheckedSkill struct {
+	Entry registry.Entry
+	Err   error
+}
+
+// dropVanished removes from reg every entry in scope whose skill folder is
+// gone. It returns the removed entries, and the entries it kept because their
+// folder could not be checked. Callers hold the registry lock.
+func dropVanished(workdir string, reg *registry.Registry, inScope func(absDir string) bool) (removed []registry.Entry, unchecked []uncheckedSkill) {
 	reg.Registered = slices.DeleteFunc(reg.Registered, func(e registry.Entry) bool {
-		if skillFolderGone(skillDirOf(workdir, e)) {
-			removed = append(removed, e)
-			return true
+		dir := skillDirOf(workdir, e)
+		if !inScope(dir) {
+			return false
 		}
-		return false
+		gone, err := skillFolderGone(dir)
+		if err != nil {
+			unchecked = append(unchecked, uncheckedSkill{Entry: e, Err: err})
+		}
+		if gone {
+			removed = append(removed, e)
+		}
+		return gone
 	})
-	return removed
+	return removed, unchecked
 }
 
 // mergeRegistries returns a registry whose entries are the union of the
@@ -1315,11 +1344,7 @@ func filterRegistryByHarness(reg *registry.Registry, workdir string, harness con
 	}
 	out := &registry.Registry{Version: reg.Version}
 	for _, e := range reg.Registered {
-		dir := e.SkillDir
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(workdir, dir)
-		}
-		if skillsource.DirInHarnessScope(dir, harness) {
+		if skillsource.DirInHarnessScope(skillDirOf(workdir, e), harness) {
 			out.Registered = append(out.Registered, e)
 		}
 	}
@@ -1383,10 +1408,7 @@ func preflightSkills(opts skillstate.Options, reg *registry.Registry, workdir st
 	var broken []brokenSkill
 	gateable := make([]skillstate.Armed, 0, len(reg.Registered))
 	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(workdir, absDir)
-		}
+		absDir := skillDirOf(workdir, e)
 		var a skillstate.Armed
 		var probs []skillstate.Problem
 		if skipUnregistered {

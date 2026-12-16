@@ -20,6 +20,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillconfig"
+	"github.com/TNG/oh-my-agentic-coder/internal/skillsource"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 )
 
@@ -115,18 +116,12 @@ func runDoctor(args []string, env *Env) int {
 		Scope:          keychain.WorkdirID(env.Workdir),
 		SkipBundleHash: true,
 	})
+	doctorVanishedSkills(env, workdirReg, false)
+	doctorVanishedSkills(env, globalReg, true)
 	failures := 0
 	for _, e := range reg.Registered {
 		absDir := skillDirOf(env.Workdir, e)
-		if skillFolderGone(absDir) {
-			_, workdirIdx := workdirReg.Find(e.Name)
-			global := workdirIdx < 0
-			remover := "omac start"
-			if global {
-				remover = "omac start or omac serve"
-			}
-			fmt.Fprintf(env.Stdout, "  [warn] %s: %s not found; the next %s removes the registration, or run: %s\n",
-				e.Name, filepath.Join(absDir, config.MetaFileName), remover, skillCopyOf(e, absDir, env.Workdir).deregisterCmd())
+		if gone, _ := skillFolderGone(absDir); gone {
 			continue
 		}
 		armed, problems := resolver.Load(e, absDir, cfgStore)
@@ -141,7 +136,7 @@ func runDoctor(args []string, env *Env) int {
 		armed.Zero()
 
 		if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
-			fmt.Fprintf(env.Stdout, "  [fail] %s: %s\n", e.Name, p.Detail)
+			fmt.Fprintf(env.Stdout, "  [fail] %s: %s\n", e.Name, stripControlChars(p.Detail))
 			failures++
 			continue
 		}
@@ -261,6 +256,47 @@ func runDoctor(args []string, env *Env) int {
 	return ExitOK
 }
 
+// doctorVanishedSkills warns about every registration of one registry layer
+// whose omac.yaml is gone, and names the launches and the command that remove
+// it. It reads the layer itself, not the merged view the other checks use:
+// that view holds one copy per skill name and would hide a deleted copy behind
+// a live one.
+func doctorVanishedSkills(env *Env, layer *registry.Registry, global bool) {
+	for _, e := range layer.Registered {
+		absDir := skillDirOf(env.Workdir, e)
+		if gone, _ := skillFolderGone(absDir); !gone {
+			continue
+		}
+		vanished := skillCopyOf(e, absDir, env.Workdir)
+		// deregister selects the registry layer with --global, wherever the
+		// entry points.
+		vanished.Global = global
+		fmt.Fprintf(env.Stdout, "  [warn] %s: %s not found; the next %s removes the registration, or run: %s\n",
+			e.Name, vanished.displayMetaPath(), pruningLaunches(absDir, global), vanished.deregisterCmd())
+	}
+}
+
+// pruningLaunches names the launches that remove the registration of a deleted
+// skill: `omac start`, and `omac serve` for a user-global skill, of a harness
+// that loads skills from absDir. Example: "omac start for opencode".
+func pruningLaunches(absDir string, global bool) string {
+	launches := "omac start"
+	if global {
+		launches = "omac start or omac serve"
+	}
+	all := config.AllHarnesses()
+	var loaders []string
+	for _, h := range all {
+		if skillsource.DirInHarnessScope(absDir, h) {
+			loaders = append(loaders, h.Name)
+		}
+	}
+	if len(loaders) == len(all) {
+		return launches
+	}
+	return launches + " for " + strings.Join(loaders, " or ")
+}
+
 // doctorSpawnGate runs the launch's spawn-approval gate over every registered
 // skill and prints the refusals as warnings, grouped the way the launch report
 // groups them, with the harness-aware `omac register` command per skill. It is
@@ -278,8 +314,8 @@ func doctorSpawnGate(env *Env, reg *registry.Registry) {
 	checked := 0
 	for _, e := range reg.Registered {
 		absDir := skillDirOf(env.Workdir, e)
-		if skillFolderGone(absDir) {
-			continue // reported once by the per-skill check
+		if gone, _ := skillFolderGone(absDir); gone {
+			continue // reported by doctorVanishedSkills
 		}
 		checked++
 		if _, refusal := approvedSpawnDir(skillCopyOf(e, absDir, env.Workdir), ""); refusal != nil {

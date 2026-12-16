@@ -94,16 +94,14 @@ func skillCopyOf(e registry.Entry, absDir, workdir string) skillCopy {
 	if h, ok := config.LookupHarness(e.Harness); ok {
 		harness = h.Name
 	}
-	// Dir stays the real path: it is what the gate hashes. Terminal controls
-	// are stripped where the path is printed (String), which every text built
-	// from the copy goes through.
+	// Dir stays the real path: it is what the gate hashes. Text built from the
+	// copy prints it through displayDir.
 	return skillCopy{Name: e.Name, Harness: harness, Dir: absDir, Global: global, RecordedHash: e.BundleHash}
 }
 
-// registerCmd is the `omac register` invocation that resolves to exactly this
-// copy, in the flag order the command documents (see hints.go registerCmd).
-// extra flags are appended after the selecting ones.
-func (c skillCopy) registerCmd(extra ...string) string {
+// selectingFlags are the flags that make `omac register` and `omac deregister`
+// act on exactly this copy.
+func (c skillCopy) selectingFlags() []string {
 	var flags []string
 	if c.Harness != "" {
 		flags = append(flags, "--harness", c.Harness)
@@ -111,21 +109,33 @@ func (c skillCopy) registerCmd(extra ...string) string {
 	if c.Global {
 		flags = append(flags, "--global")
 	}
-	return registerCmd(c.Name, append(flags, extra...)...)
+	return flags
+}
+
+// registerCmd is the `omac register` invocation that resolves to exactly this
+// copy, in the flag order the command documents (see hints.go registerCmd).
+// extra flags are appended after the selecting ones.
+func (c skillCopy) registerCmd(extra ...string) string {
+	return registerCmd(c.Name, append(c.selectingFlags(), extra...)...)
 }
 
 // deregisterCmd is the `omac deregister` invocation that removes exactly this
 // copy's registration. Without --harness, deregister removes the first entry
 // of that name in any harness, which can be a live copy of another harness.
 func (c skillCopy) deregisterCmd() string {
-	cmd := "omac deregister"
-	if c.Harness != "" {
-		cmd += " --harness " + c.Harness
-	}
-	if c.Global {
-		cmd += " --global"
-	}
-	return cmd + " " + c.Name
+	return deregisterCmd(c.Name, c.selectingFlags()...)
+}
+
+// displayDir is the copy's folder for printing. The folder comes from the
+// registry, which the agent can write, so characters that change what a
+// terminal shows are stripped. Never use it to reach the folder.
+func (c skillCopy) displayDir() string {
+	return stripControlChars(c.Dir)
+}
+
+// displayMetaPath is the copy's omac.yaml for printing, see displayDir.
+func (c skillCopy) displayMetaPath() string {
+	return stripControlChars(filepath.Join(c.Dir, config.MetaFileName))
 }
 
 // String renders the copy for a refusal line: the quoted name, then the
@@ -141,9 +151,7 @@ func (c skillCopy) String() string {
 		where = append(where, "global")
 	}
 	if c.Dir != "" {
-		// The directory name is agent-chosen and this text reaches the
-		// terminal (reload line, audit trail) without another sanitizer.
-		where = append(where, stripControlChars(c.Dir))
+		where = append(where, c.displayDir())
 	}
 	if len(where) == 0 {
 		return q

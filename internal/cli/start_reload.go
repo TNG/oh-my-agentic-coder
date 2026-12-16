@@ -458,10 +458,7 @@ func (r *startReloader) reload() []string {
 		if r.isMounted(e.Name) {
 			continue
 		}
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(r.env.Workdir, absDir)
-		}
+		absDir := skillDirOf(r.env.Workdir, e)
 
 		// Inspect first, Fill after the approval gate: a sidecar that is about
 		// to be refused must not cost a keychain read (one blocking
