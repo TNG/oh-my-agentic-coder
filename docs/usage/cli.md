@@ -155,10 +155,10 @@ Shows registered skills, their mount points, and whether the sidecar binary is p
 
 ```bash
 omac list
-omac list --all   # include stale registrations whose directory has been deleted
+omac list --all   # also show registrations whose skill was deleted or whose omac.yaml cannot be used
 ```
 
-Below the table, `omac list` names each registration whose skill folder was deleted, with the `omac deregister` command that removes it. `omac deregister --prune` removes all of them at once.
+Below the table, `omac list` names each registration whose skill folder was deleted, with the `omac deregister` command that removes it. `omac deregister --prune` removes all of them at once. A registration whose `omac.yaml` cannot be used is named there too, with the cause.
 
 ### omac secrets
 

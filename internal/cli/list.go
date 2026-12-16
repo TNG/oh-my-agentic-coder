@@ -54,7 +54,7 @@ func skillArtifactCandidate(command []string) string {
 func runList(args []string, env *Env) int {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
-	showAll := fs.Bool("all", false, "Also list stale registrations whose skill directory no longer exists on disk.")
+	showAll := fs.Bool("all", false, "Also list registrations whose skill was deleted or whose omac.yaml cannot be used.")
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage: omac list [--all]")
 		fs.PrintDefaults()
@@ -179,7 +179,7 @@ func runList(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, "  or run `omac deregister --prune` to remove all stale registrations at once.")
 	}
 	if len(broken) > 0 {
-		fmt.Fprintf(env.Stderr, "\nomac list: %d registration(s) not listed because their %s cannot be used:\n", len(broken), config.MetaFileName)
+		fmt.Fprintf(env.Stderr, "\nomac list: %d registration(s) whose %s cannot be used:\n", len(broken), config.MetaFileName)
 		for _, s := range broken {
 			fmt.Fprintf(env.Stderr, "  %s (%s, %s) — %s\n", s.copy.Name, s.scope, s.copy.displayDir(), oneLine(s.cause))
 			fmt.Fprintf(env.Stderr, "    fix the file, then run: %s\n", s.copy.registerCmd("--force"))

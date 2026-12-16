@@ -132,7 +132,7 @@ func TestDeregisterPruneRemovesStale(t *testing.T) {
 		t.Fatalf("prune code = %d", code)
 	}
 	out, _ := read()
-	if !strings.Contains(out, "pruned stale registration dead (workdir)") {
+	if !strings.Contains(out, "pruned stale registration dead (workdir, was "+filepath.Join(wd, ".opencode", "skills", "dead")+")") {
 		t.Errorf("prune output = %q", out)
 	}
 	if !strings.Contains(out, "[warn] could not check registration file (workdir): ") {
@@ -283,6 +283,9 @@ func TestDeregisterPruneDoesNotCallAnUncheckableEntryClean(t *testing.T) {
 	if !strings.Contains(out, "[warn] could not check registration file (workdir): ") || strings.Contains(out, "[noop]") {
 		t.Errorf("prune output = %q, want the warning and no [noop]", out)
 	}
+	if !strings.Contains(out, "; kept it. To remove it anyway: omac deregister file\n") {
+		t.Errorf("prune output = %q, want the warning to name a way out", out)
+	}
 }
 
 func TestDeregisterPruneRemovesStaleGlobalEntry(t *testing.T) {
@@ -297,7 +300,7 @@ func TestDeregisterPruneRemovesStaleGlobalEntry(t *testing.T) {
 	if code := runDeregister([]string{"--prune"}, env); code != ExitOK {
 		t.Fatalf("prune code = %d", code)
 	}
-	if out, _ := read(); !strings.Contains(out, "pruned stale registration ghost (global)") {
+	if out, _ := read(); !strings.Contains(out, "pruned stale registration ghost (global, was ") {
 		t.Errorf("prune output = %q", out)
 	}
 	g, err := registry.LoadGlobal()
@@ -413,5 +416,29 @@ func TestListDoesNotCallABrokenManifestStale(t *testing.T) {
 	}
 	if _, idx := reg.Find("broken"); idx == -1 {
 		t.Error("--prune removed a skill whose folder exists")
+	}
+}
+
+// With --all the table shows a registration with a broken omac.yaml, so the
+// notice below it must not claim that it is left out.
+func TestListAllShowsBrokenManifestWithoutCallingItUnlisted(t *testing.T) {
+	isolateHome(t)
+	wd := t.TempDir()
+	stageRegisteredSkill(t, wd, "broken")
+	manifest := filepath.Join(wd, ".opencode", "skills", "broken", "omac.yaml")
+	if err := os.WriteFile(manifest, []byte("name: broken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	env, read := captureEnv(t, wd)
+	if code := runList([]string{"--all"}, env); code != ExitOK {
+		t.Fatalf("list --all code = %d", code)
+	}
+	out, errOut := read()
+	if !strings.Contains(out, "(broken: omac.yaml cannot be used)") {
+		t.Errorf("--all does not show the broken registration in the table:\n%s", out)
+	}
+	if strings.Contains(errOut, "not listed") || !strings.Contains(errOut, "fix the file, then run: omac register broken --force") {
+		t.Errorf("list --all stderr = %q, want the fix without a claim that the skill is not listed", errOut)
 	}
 }
