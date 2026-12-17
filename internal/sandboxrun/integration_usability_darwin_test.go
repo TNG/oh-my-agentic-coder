@@ -110,9 +110,9 @@ func (pr usabilityProbe) expect(sc usabilityScenario) string {
 }
 
 // usabilityFixture holds the folders, sockets and servers the probes use.
-// Most folders lie under /tmp, which the baseline makes readable but not
-// writable, so a write there succeeds only through a grant; /tmp also keeps
-// socket paths below the 104-byte limit. tmp is a session's private temp
+// Most folders lie under /tmp, which no baseline grants, so an access there
+// succeeds only through a grant; /tmp also keeps socket paths below the
+// 104-byte limit. tmp is a session's private temp
 // directory and cache its twin, handed over as `omac start` does.
 type usabilityFixture struct {
 	workdir, rw, ro, unixDir, sockGrant, prot, tmp, cache, home string

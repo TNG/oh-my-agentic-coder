@@ -175,7 +175,6 @@ func darwinBaseline() Baseline {
 			"/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt",
 			// user tools
 			"~/.local/bin",
-			"/tmp", "/private/tmp",
 		},
 		Write: []string{
 			"/dev",

@@ -143,6 +143,24 @@ func TestIntegrationHostTempAndCacheUnreachable(t *testing.T) {
 	}
 }
 
+// TestIntegrationSharedTmpUnreachable: /tmp is shared by every program on
+// the machine. A session reaches a folder there only through a grant.
+func TestIntegrationSharedTmpUnreachable(t *testing.T) {
+	s := privateTempSession(t)
+	probe := hostFile(t, "/tmp")
+
+	if out, code := s.run(t, "/bin/cat", probe); code == 0 {
+		t.Errorf("the session read %s:\n%s", probe, out)
+	}
+	if out, code := s.run(t, "/bin/ls", "/tmp"); code == 0 {
+		t.Errorf("the session listed /tmp:\n%s", out)
+	}
+	if out, code := s.run(t, "/bin/sh", "-c", `echo changed >> "$1"`, "sh", probe); code == 0 {
+		t.Errorf("the session wrote %s:\n%s", probe, out)
+	}
+	assertHostFileUntouched(t, probe)
+}
+
 func TestIntegrationOtherSessionPairUnreachable(t *testing.T) {
 	s := privateTempSession(t)
 	other, err := privatetmp.Create()

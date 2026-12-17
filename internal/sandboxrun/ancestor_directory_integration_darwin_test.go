@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,8 +33,6 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Not in /tmp: the baseline grants it, so a denied listing there would
-	// prove nothing.
 	root, err := os.MkdirTemp(hostHome, ".omac-oc2-")
 	if err != nil {
 		t.Fatal(err)
@@ -110,12 +109,10 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 		AllowPaths: []string{workdir}, ProtectedPaths: []string{filepath.Join(home, ".ssh")},
 		NetworkMode: sandboxprofile.ModeBlocked,
 	}
-	roots := append([]string{"/tmp", "/private/tmp"}, read...)
-	roots = append(roots, write...)
-	for _, root := range roots {
+	for _, root := range append(slices.Clone(read), write...) {
 		for _, form := range pathForms(root) {
 			if rel, err := filepath.Rel(form, canonicalRoot); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				t.Fatalf("fixture %s is covered by baseline/temp grant %s", canonicalRoot, form)
+				t.Fatalf("fixture %s is covered by baseline grant %s", canonicalRoot, form)
 			}
 		}
 	}

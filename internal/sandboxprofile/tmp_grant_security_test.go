@@ -36,13 +36,14 @@ func TestSecurityBaselineDoesNotGrantHostTmp(t *testing.T) {
 }
 
 // TestSecurityDarwinBaselineGrantsNoTempTree asserts that the macOS baseline
-// reaches none of the user's temp and cache trees, neither for reading nor
-// for writing: not the tree itself, not a folder above it, not one inside.
+// reaches no temp or cache tree, neither for reading nor for writing: not
+// the tree itself, not a folder above it, not one inside.
 func TestSecurityDarwinBaselineGrantsNoTempTree(t *testing.T) {
 	// The per-user temp and cache directory both lie in /var/folders, which
 	// is /private/var/folders behind a symlink. $TMPDIR is the launching
-	// process's temp directory: by default the whole per-user one.
-	tempTrees := []string{"$TMPDIR", "/var/folders", "/private/var/folders"}
+	// process's temp directory: by default the whole per-user one. /tmp
+	// (/private/tmp behind a symlink) is shared by all users and programs.
+	tempTrees := []string{"$TMPDIR", "/var/folders", "/private/var/folders", "/tmp", "/private/tmp"}
 
 	base := darwinBaseline()
 	for list, entries := range map[string][]string{"Read": base.Read, "Write": base.Write} {
