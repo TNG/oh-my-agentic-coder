@@ -190,6 +190,12 @@ func Run(opts Options) int {
 	// Only this launcher sets the marker; other backends must guard config-reading commands themselves.
 	injected[pathutil.HiddenConfigDirsEnv] = pathutil.HiddenConfigDirsValue(grants.ProtectedPaths)
 
+	removeMktempShim, err := setupMktempShim(runtime.GOOS, opts.Flags, grants, injected, os.Getenv)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer removeMktempShim()
+
 	// Audit sink for network decisions. This subprocess is separate from
 	// the parent omac, so it opens its own append-only handle to the same
 	// persistent audit file (append-safe across processes). Non-strict
