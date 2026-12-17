@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -111,11 +112,11 @@ func (pr usabilityProbe) expect(sc usabilityScenario) string {
 // usabilityFixture holds the folders, sockets and servers the probes use.
 // Most folders lie under /tmp, which the baseline makes readable but not
 // writable, so a write there succeeds only through a grant; /tmp also keeps
-// socket paths below the 104-byte limit. tmp and home lie under $TMPDIR,
-// like a session's temp folder.
+// socket paths below the 104-byte limit. tmp is a session's private temp
+// directory and cache its twin, handed over as `omac start` does.
 type usabilityFixture struct {
-	workdir, rw, ro, unixDir, sockGrant, prot, tmp, home string
-	proxyPort, openPort, otherPort, listenPort           int
+	workdir, rw, ro, unixDir, sockGrant, prot, tmp, cache, home string
+	proxyPort, openPort, otherPort, listenPort                  int
 }
 
 func newUsabilityFixture(t *testing.T) *usabilityFixture {
@@ -125,11 +126,11 @@ func newUsabilityFixture(t *testing.T) *usabilityFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	tmp, err := os.MkdirTemp("", "omac-um-")
+	pair, err := privatetmp.Create()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	t.Cleanup(pair.Remove)
 	fx := &usabilityFixture{
 		workdir:   filepath.Join(root, "wd"),
 		rw:        filepath.Join(root, "rw"),
@@ -137,7 +138,8 @@ func newUsabilityFixture(t *testing.T) *usabilityFixture {
 		unixDir:   filepath.Join(root, "ud"),
 		sockGrant: filepath.Join(root, "sg"),
 		prot:      filepath.Join(root, "prot"),
-		tmp:       tmp,
+		tmp:       pair.Temp,
+		cache:     pair.Cache,
 		home:      stagedHome(t),
 	}
 	for _, d := range []string{fx.workdir, fx.rw, fx.ro, fx.unixDir, fx.sockGrant, fx.prot, filepath.Join(fx.home, ".ssh")} {
@@ -203,7 +205,8 @@ func (fx *usabilityFixture) grants(t *testing.T, sc usabilityScenario) *Grants {
 	if sc.listen {
 		p.Network.ListenPort = []int{fx.listenPort}
 	}
-	g, err := ResolveGrants(p, fx.workdir, nil)
+	merged, _ := sandboxprofile.Merge(p, &sandboxprofile.Flags{PrivateTmp: fx.tmp, PrivateCache: fx.cache})
+	g, err := ResolveGrants(merged, fx.workdir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

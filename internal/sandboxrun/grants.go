@@ -37,6 +37,10 @@ type Grants struct {
 	WritePaths []string // write-only
 	AllowPaths []string // read+write
 
+	// ReadFiles are single files that are readable although their folder is
+	// not, also when they do not exist at launch. macOS only.
+	ReadFiles []string
+
 	// ProtectedPaths are denied even under broader grants (expanded;
 	// override_deny holes already punched). Not existence-filtered:
 	// a missing ~/.ssh today may exist tomorrow.

@@ -40,7 +40,9 @@ func GenerateSBPL(g *Grants) string {
 	b.WriteString("(allow signal (target same-sandbox))\n\n")
 
 	// Mach: allow lookups generally but wall off the Keychain daemons
-	// (`security` and friends fail cleanly).
+	// (`security` and friends fail cleanly) and com.apple.bsd.dirhelper,
+	// which creates a missing per-user temp or cache directory outside the
+	// sandbox on the caller's behalf.
 	//
 	// com.apple.SecurityServer (securityd) stays reachable: Security.framework
 	// needs it to read Apple's root certificates, so TLS clients built on
@@ -54,6 +56,7 @@ func GenerateSBPL(g *Grants) string {
 		"com.apple.security.keychaind",
 		"com.apple.secd",
 		"com.apple.security.agent",
+		"com.apple.bsd.dirhelper",
 	} {
 		fmt.Fprintf(&b, "(deny mach-lookup (global-name %s))\n", sbplQuote(svc))
 	}
@@ -73,6 +76,11 @@ func GenerateSBPL(g *Grants) string {
 	for _, p := range readable {
 		for _, fp := range pathForms(p) {
 			fmt.Fprintf(&b, "(allow file-read* (subpath %s))\n", sbplQuote(fp))
+		}
+	}
+	for _, file := range g.ReadFiles {
+		for _, fp := range pathForms(file) {
+			fmt.Fprintf(&b, "(allow file-read* (literal %s))\n", sbplQuote(fp))
 		}
 	}
 	// Metadata, not data, on every directory above the working directory

@@ -135,6 +135,24 @@ func TestEnsurePrivateTempFailureIsAnError(t *testing.T) {
 	}
 }
 
+func TestXcrunCacheFile(t *testing.T) {
+	withTemp := &sandboxprofile.Flags{PrivateTmp: "/r/T/omac-sandbox-tmp-1"}
+	cases := map[string]struct {
+		goos  string
+		flags *sandboxprofile.Flags
+		want  string
+	}{
+		"macOS session":            {"darwin", withTemp, "/r/T/xcrun_db"},
+		"linux":                    {"linux", withTemp, ""},
+		"no private temp on macOS": {"darwin", &sandboxprofile.Flags{}, ""},
+	}
+	for name, tc := range cases {
+		if got := xcrunCacheFile(tc.goos, tc.flags); got != tc.want {
+			t.Errorf("%s: got %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestPrivateTempEnv(t *testing.T) {
 	const tmp = "/r/T/omac-sandbox-tmp-7"
 	cases := map[string]struct {

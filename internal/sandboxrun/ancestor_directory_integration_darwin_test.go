@@ -32,8 +32,8 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Not in a temp directory: the baseline grants /tmp and /var/folders,
-	// so a denied listing there would prove nothing.
+	// Not in /tmp: the baseline grants it, so a denied listing there would
+	// prove nothing.
 	root, err := os.MkdirTemp(hostHome, ".omac-oc2-")
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +110,7 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 		AllowPaths: []string{workdir}, ProtectedPaths: []string{filepath.Join(home, ".ssh")},
 		NetworkMode: sandboxprofile.ModeBlocked,
 	}
-	roots := append([]string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders"}, read...)
+	roots := append([]string{"/tmp", "/private/tmp"}, read...)
 	roots = append(roots, write...)
 	for _, root := range roots {
 		for _, form := range pathForms(root) {

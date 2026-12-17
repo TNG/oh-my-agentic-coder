@@ -143,6 +143,9 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
+	if file := xcrunCacheFile(runtime.GOOS, opts.Flags); file != "" {
+		grants.ReadFiles = append(grants.ReadFiles, file)
+	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile
 	grants.DenialDirName = den.MarkerDirName

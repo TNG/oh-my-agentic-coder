@@ -410,13 +410,10 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	// Keep the runtime dir under shortTmp so the bridge socket path stays
 	// short enough for the kernel's Unix socket limit (104/108 bytes).
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
-	// The cache-home markers need their own base under /tmp: shortTmp is
-	// also TMPDIR here, and the darwin baseline grants $TMPDIR writable,
-	// so a cache root staged below it makes the launch's cache-root gate
-	// refuse the start. t.TempDir() is no alternative on macOS (it sits
-	// under /var/folders, also a baseline write). /tmp itself is outside
-	// every platform baseline's write trees — the same reason the e2e
-	// suite stages its homes there (see e2eShortBase).
+	// The cache-home markers get their own base under /tmp: shortTmp is
+	// also TMPDIR here, so the session's temp directory is created below
+	// it, and a cache root staged in that directory makes the launch's
+	// cache-root gate refuse the start.
 	markerBase, err := os.MkdirTemp("/tmp", "omac-cli-cache-")
 	if err != nil {
 		t.Fatal(err)

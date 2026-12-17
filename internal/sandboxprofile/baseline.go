@@ -12,7 +12,8 @@ import (
 type Baseline struct {
 	// Read: read-only system paths required for process execution.
 	Read []string
-	// Write: temp/device paths that must stay writable.
+	// Write: device paths that must stay writable. Never a temp tree: a
+	// session gets its temp space as an explicit per-launch grant.
 	Write []string
 	// ProtectedPaths are denied even when covered by a broader grant,
 	// unless listed in filesystem.override_deny.
@@ -174,14 +175,10 @@ func darwinBaseline() Baseline {
 			"/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt",
 			// user tools
 			"~/.local/bin",
-			"$TMPDIR",
 			"/tmp", "/private/tmp",
-			"/var/folders", "/private/var/folders",
 		},
 		Write: []string{
-			"/private/var/folders", "/var/folders",
 			"/dev",
-			"$TMPDIR",
 		},
 		ProtectedPaths: append(protectedCommon(),
 			// container sockets: root-equivalent host access if reachable
