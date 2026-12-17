@@ -191,6 +191,28 @@ func TestIntegrationOwnPairReadWrite(t *testing.T) {
 	}
 }
 
+// TestIntegrationSocketWithoutFolderGrant: the builtin launcher grants the
+// facade socket and not the runtime directory around it.
+func TestIntegrationSocketWithoutFolderGrant(t *testing.T) {
+	dir, sock, log := runtimeFolderWithSocket(t)
+	s := newTestSession(t, &sandboxprofile.Profile{
+		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{Allow: []string{sock}},
+		Network:    sandboxprofile.Network{Mode: sandboxprofile.ModeFiltered},
+	}, t.TempDir())
+
+	out, code := s.run(t, "/usr/bin/curl", "-sS", "--noproxy", "*", "--max-time", "3", "--unix-socket", sock, "http://x/")
+	if code != 0 || !strings.Contains(out, "facade-reached") {
+		t.Errorf("the session cannot reach the socket without a grant on its folder: exit %d\n%s", code, out)
+	}
+	if out, code := s.run(t, "/bin/ls", dir); code == 0 {
+		t.Errorf("the session listed the socket's folder:\n%s", out)
+	}
+	if out, code := s.run(t, "/bin/cat", log); code == 0 {
+		t.Errorf("the session read a sidecar log:\n%s", out)
+	}
+}
+
 // TestIntegrationSuffixRedirectsSystemLookup: a program that asks macOS for
 // the temp or cache directory instead of reading TMPDIR (Foundation, the
 // clang module cache) gets the session's pair. The helper stands for a

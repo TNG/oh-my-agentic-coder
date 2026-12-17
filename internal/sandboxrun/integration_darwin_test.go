@@ -512,17 +512,3 @@ func TestIntegrationDeniedFileInGrantedDir(t *testing.T) {
 		})
 	}
 }
-
-// serveUnixSocket answers every HTTP request on the Unix socket at sock
-// with body, until the test ends.
-func serveUnixSocket(t *testing.T, sock, body string) {
-	t.Helper()
-	l, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, body)
-	}))
-}
