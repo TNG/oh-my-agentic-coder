@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -253,18 +255,23 @@ func ruleKind(r facade.ApprovalRequest) string {
 	return KindRequired
 }
 
-// DialogText is built only from what omac observed and declared; the
-// description is the skill author's one sentence and is shown as such.
-// Every value stays on its own line: the agent's method, path and query are
-// shown as printable ASCII, and the skill's text has its line breaks
-// flattened. Otherwise either could add a line that looks like omac's, such
-// as a second "Declared:" or "Covers:".
+// DialogText is built only from what omac observed and declared. The
+// skill's description is mostly the author's own sentence, but a {name}
+// token in it is filled in with that query parameter's decoded value (see
+// substitutePlaceholders), so it is partly agent-supplied the same way the
+// query already is; the filled-in value is quoted so the user can tell it
+// from the author's words. Every value stays on its own line: the agent's
+// method and path are shown as printable ASCII, the query is decoded to
+// ASCII with its own separators re-escaped, and both the description and
+// any value substituted into it have their line breaks flattened.
+// Otherwise any of them could add a line that looks like omac's, such as
+// a second "Declared:" or "Covers:".
 func DialogText(r facade.ApprovalRequest) string {
 	var b strings.Builder
 	b.WriteString("The sandboxed agent wants a skill's sidecar to do this:\n\n")
 	fmt.Fprintf(&b, "    Skill:    %s\n", oneLine(clip(r.Skill, 80)))
 	fmt.Fprintf(&b, "    Request:  %s %s\n", clip(printableASCII(r.Method), 16), clip(printableASCII(r.Path), 160))
-	if q := MaskQuery(printableASCII(r.RawQuery)); q != "" {
+	if q := MaskQuery(r.RawQuery); q != "" {
 		fmt.Fprintf(&b, "    Query:    %s\n", q)
 	}
 	if r.Upgrade != "" {
@@ -274,7 +281,7 @@ func DialogText(r facade.ApprovalRequest) string {
 	case r.Unlisted:
 		b.WriteString("    Declared: no, the skill does not list this route\n")
 	case r.Description != "":
-		fmt.Fprintf(&b, "    Declared: %s\n", oneLine(clip(r.Description, 200)))
+		fmt.Fprintf(&b, "    Declared: %s\n", oneLine(substitutePlaceholders(clip(r.Description, 200), r.RawQuery)))
 	}
 	if !r.Unlisted && r.Match != r.Method+" "+r.Path {
 		// "for the session" and "always" cover the whole declared entry,
@@ -286,33 +293,174 @@ func DialogText(r facade.ApprovalRequest) string {
 	return b.String()
 }
 
-// MaskQuery renders a raw query string for the dialog: values of
-// credential-like keys are replaced, long values are cut.
-func MaskQuery(raw string) string {
+// placeholderPattern matches a {name} token in a skill's declared
+// description, e.g. {title}, {space}, {parent_id}. This covers every
+// placeholder seen in a skill so far; widen it only once a skill actually
+// needs a name this charset excludes.
+var placeholderPattern = regexp.MustCompile(`\{([A-Za-z0-9_]+)\}`)
+
+// queryPair is one key/value pair as it appeared in a raw query string, not
+// yet decoded. Has reports whether an "=" was present; a bare key ("?flag")
+// has no value, which MaskQuery and substitutePlaceholders both treat as "no
+// value for this key" rather than an empty string.
+type queryPair struct {
+	Key, Value string
+	Has        bool
+}
+
+// splitRawQuery splits a raw query string into pairs in the order they
+// appeared, without decoding. MaskQuery and substitutePlaceholders both
+// build on this so a malformed or unusual query (a stray "%", a repeated
+// key, a bare flag) is read the same way by both, instead of one silently
+// giving up where the other does not.
+func splitRawQuery(raw string) []queryPair {
 	if raw == "" {
-		return ""
+		return nil
 	}
-	var parts []string
+	var pairs []queryPair
 	for _, kv := range strings.Split(raw, "&") {
 		if kv == "" {
 			continue
 		}
 		k, v, has := strings.Cut(kv, "=")
-		if has && credentialLike(k) {
-			v = "***"
+		pairs = append(pairs, queryPair{Key: k, Value: v, Has: has})
+	}
+	return pairs
+}
+
+// substitutePlaceholders fills {name} tokens in desc with the matching query
+// parameter's decoded value, quoted so the user can tell it from the
+// author's words, so a description template reads as a sentence about the
+// actual request instead of showing the literal placeholder.
+// A {name} is left as-is when: no query parameter of that name has a value
+// (absent entirely, or present only as a bare key with no "="); the
+// parameter has a value and also repeats or appears bare elsewhere, or a
+// different key uses it under array notation ("name[]", "name[a][b]", ...),
+// since a sidecar may fold any of those into one value the dialog cannot
+// guess; or the name reads as credential-like (matching MaskQuery's own
+// judgment on the same decoded key, so the same secret is never masked in
+// one line and shown in the other), in which case it is replaced with
+// "***" instead. A substituted value is cut at 60 characters, like one in
+// the Query: line, so a long value cannot push the author's own words out
+// of view. It is not re-escaped the way Query: re-escapes "&"/"="/"%":
+// Declared: is prose with no key=value&... structure for a decoded value
+// to be mistaken for.
+func substitutePlaceholders(desc, rawQuery string) string {
+	if !strings.Contains(desc, "{") {
+		return desc
+	}
+	values := map[string][]string{}
+	bare := map[string]bool{}
+	arrayKey := map[string]bool{}
+	for _, p := range splitRawQuery(rawQuery) {
+		key := decodeQueryPart(p.Key)
+		if i := strings.IndexByte(key, '['); i > 0 && strings.HasSuffix(key, "]") {
+			arrayKey[key[:i]] = true
 		}
-		if has {
-			parts = append(parts, clip(k, 40)+"="+clip(v, 60))
-		} else {
+		if !p.Has {
+			bare[key] = true
+			continue
+		}
+		values[key] = append(values[key], p.Value)
+	}
+	return placeholderPattern.ReplaceAllStringFunc(desc, func(m string) string {
+		name := m[1 : len(m)-1]
+		vs, ok := values[name]
+		switch {
+		case !ok:
+			return m
+		case len(vs) > 1 || bare[name] || arrayKey[name]:
+			return m
+		case credentialLike(name):
+			return "***"
+		default:
+			return fmt.Sprintf("%q", clip(escapeNonASCII(decodeQueryPart(vs[0])), 60))
+		}
+	})
+}
+
+// MaskQuery renders a raw query string for the dialog: each key and value is
+// URL-decoded for readability, values of credential-like keys are replaced,
+// non-ASCII characters stay percent-encoded, a decoded key or value has its
+// own "&", "=" and "%" re-escaped so it cannot be mistaken for another
+// key=value pair once joined back together, line breaks and other
+// control/format characters are flattened, and long values are cut.
+func MaskQuery(raw string) string {
+	pairs := splitRawQuery(raw)
+	if len(pairs) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, p := range pairs {
+		decodedKey := decodeQueryPart(p.Key)
+		k := escapeNonASCII(escapeQuerySeparators(decodedKey))
+		if !p.Has {
 			parts = append(parts, clip(k, 60))
+			continue
 		}
+		v := decodeQueryPart(p.Value)
+		if credentialLike(decodedKey) {
+			v = "***"
+		} else {
+			v = escapeNonASCII(escapeQuerySeparators(v))
+		}
+		parts = append(parts, clip(k, 40)+"="+clip(v, 60))
 	}
 	return clip(strings.Join(parts, "&"), 300)
 }
 
+// querySeparatorEscaper re-escapes the characters MaskQuery's own
+// "key=value&key=value" layout treats as structural, so a value decoded
+// from, say, "good.com%26action%3Ddelete" stays one value instead of
+// rendering as a second "&action=delete" pair that was never actually sent.
+// Built once: escapeQuerySeparators runs on every key and value in a query,
+// and strings.NewReplacer's setup cost is not negligible on a long one.
+var querySeparatorEscaper = strings.NewReplacer("%", "%25", "&", "%26", "=", "%3D")
+
+func escapeQuerySeparators(s string) string {
+	return querySeparatorEscaper.Replace(s)
+}
+
+// decodeQueryPart URL-decodes one query key or value and flattens line
+// breaks and other control/format characters, so decoding never lets the
+// agent add a line that looks like omac's. Non-ASCII characters are kept
+// percent-encoded by escapeNonASCII when the part is displayed. A part that
+// fails to decode (bad percent-encoding) is shown as received instead of
+// being dropped.
+func decodeQueryPart(s string) string {
+	decoded, err := url.QueryUnescape(s)
+	if err != nil {
+		return oneLine(s)
+	}
+	return oneLine(decoded)
+}
+
+// escapeNonASCII percent-escapes every byte outside printable ASCII, keeping
+// spaces readable: a non-ASCII character stays as its percent-encoding ("ä"
+// as "%C3%A4"), so a letter from another script that resembles a Latin one
+// (Cyrillic "о" for "o") cannot pass as normal text. printableASCII does the
+// same for text whose spaces should stay encoded too.
+func escapeNonASCII(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= ' ' && c < 0x7f {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// credentialLikeWords are substrings of a query key that mark its value as
+// a secret: MaskQuery replaces the value with "***", and
+// substitutePlaceholders refuses to substitute a {name} matching one of
+// them, so the same key is never masked in one line and shown in the other.
+var credentialLikeWords = []string{"token", "key", "secret", "pass", "auth", "sig", "cred", "session", "cookie", "bearer", "pwd", "jwt"}
+
 func credentialLike(key string) bool {
 	k := strings.ToLower(key)
-	for _, w := range []string{"token", "key", "secret", "pass", "auth", "sig", "cred", "session", "cookie", "bearer"} {
+	for _, w := range credentialLikeWords {
 		if strings.Contains(k, w) {
 			return true
 		}

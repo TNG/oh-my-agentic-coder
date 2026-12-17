@@ -22,7 +22,7 @@ type ApprovalRequest struct {
 	Namespace string
 	Method    string
 	Path      string // cleaned, as forwarded
-	RawQuery  string // as received; the approver must mask credentials
+	RawQuery  string // as received; the approver must mask credentials and may substitute values from it into Description
 	// Upgrade is the protocol the request asks to switch to (its Upgrade
 	// header, e.g. "websocket"), or "" for a plain request. An allowed
 	// upgrade stays open, and its frames are not checked.

@@ -13,4 +13,6 @@ shows up in a new place.
 
 | Rule | Enforced by |
 | --- | --- |
+| A sandbox session that hides omac's config folder refuses commands by default; commands opt in only for invocations that can run there. | `TestSessionSafeCommands`, `TestSandboxAllowedInSession`, and `TestRunRefusesCommandsInASessionThatHidesConfig` in `internal/cli/session_guard_test.go` |
 | When docs repeat a path, flag or command that the code decides, a test reads the doc page and fails when the two differ. | Go tests that open a page under `docs/` and compare it with the values from the code: `grep -rln '\.\./\.\./docs/' --include='*_test.go' internal` |
+| A command that prints the folder of a registered skill strips the characters that change what a terminal shows. The project's registry is writable by the agent, and only its skill names are validated. | `TestRegisteredSkillDirIsStrippedBeforePrinting` in `internal/cli/display_sanitization_security_test.go` runs each such command on folders with every unsafe character. A new command that prints the folder has to be added to that test. |

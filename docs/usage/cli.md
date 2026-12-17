@@ -5,6 +5,8 @@ description: Commonly used omac subcommands and flags
 
 This page covers the most commonly used subcommands and flags. Run `omac --help` for a list of all subcommands, and `omac <subcommand> --help` for the full flag list of any subcommand.
 
+If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configuration, most commands exit 4 and ask you to rerun them from a host terminal. `version`, `manifest`, `sandbox stage2`, and help requests are exempt. Only `omac sandbox run` sets this diagnostic hint; it is not a security boundary.
+
 ## Global flags
 
 | Flag | Description |
@@ -28,7 +30,7 @@ omac start claude       # specific harness
 
 | Flag | Default | Description |
 |---|---|---|
-| `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended), `nono` (deprecated), `nono-netprofile` (deprecated), `no-sandbox-debug` (removes all isolation, debug only). |
+| `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended) or `no-sandbox-debug` (removes all isolation, debug only). |
 | `--no-sandbox` | false | Run the harness without sandboxing. Removes all isolation — debug use only. |
 | `--ephemeral-cache` | false | Use a temporary cache deleted when the session ends. Use this for a clean build environment or when you do not want the agent's package downloads to persist. |
 | `--cache-scope <scope>` | workdir | Which cache to use for the agent's package downloads (npm, pip, cargo, etc.). `global` shares one cache across all your projects, `config` shares it across projects using the same config file, `workdir` gives each project its own isolated cache. See [Cache](../advanced/cache.md). |
@@ -131,12 +133,19 @@ Removes a skill's registration. Source files are kept on disk. After deregisteri
 
 ```bash
 omac deregister <skill>
-omac deregister <skill> --purge-secrets   # also remove secrets from the keychain
+omac deregister <skill> --purge-secrets --purge-fields --purge-defaults   # also delete its stored secrets and settings
+omac deregister --prune                                                   # remove the registrations of deleted skills
 ```
 
 | Flag | Default | Description |
 |---|---|---|
+| `--global` | false | Remove the registration of a user-global skill. |
+| `--harness <name>` | — | Remove only the registration for this harness. Use it when one skill name is registered for several harnesses. |
 | `--purge-secrets` | false | Also delete the skill's secrets from the keychain. |
+| `--purge-fields` | false | Also delete the skill's stored settings. |
+| `--purge-defaults` | false | Also delete the secrets and settings omac remembered as defaults for this skill. |
+| `--prune` | false | Remove every registration whose skill folder was deleted. Takes no `<skill>`. |
+| `--yes` | false | Do not ask before deleting the folder of a skill that is not registered. |
 
 For all flags: `omac deregister --help`.
 
@@ -146,8 +155,10 @@ Shows registered skills, their mount points, and whether the sidecar binary is p
 
 ```bash
 omac list
-omac list --all   # include stale registrations whose directory has been deleted
+omac list --all   # also show registrations whose skill was deleted or whose omac.yaml cannot be used
 ```
+
+Below the table, `omac list` names each registration whose skill folder was deleted, with the `omac deregister` command that removes it. `omac deregister --prune` removes all of them at once. A registration whose `omac.yaml` cannot be used is named there too, with the cause.
 
 ### omac secrets
 
@@ -164,7 +175,7 @@ omac secrets import <skill> --from <file>      # set multiple secrets from a KEY
 
 ### omac approvals
 
-A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these from a host terminal, outside the sandbox:
+A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these outside the session:
 
 ```bash
 omac approvals list         # each stored answer: id, skill, route, project, date

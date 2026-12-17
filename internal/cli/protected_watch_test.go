@@ -538,6 +538,146 @@ func TestProjectExceptionCoversNewWorktreeAndKeepsAudit(t *testing.T) {
 	}
 }
 
+// TestObserveSilencesSessionScratch pins the exemption: files the session
+// writes in its own TMPDIR are still audited and still protected, but never
+// reported, while a path outside that directory warns as before. The prefix
+// sibling guards the separator boundary.
+func TestObserveSilencesSessionScratch(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := t.TempDir()
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: pathutil.Canonical(scratch)}
+	auditor := &recordingAuditor{}
+	checker := sandboxrun.UnrestrictedProtectedPathSet()
+
+	inside := writeProtectedFile(t, scratch, "clone/.env")
+	outside := writeProtectedFile(t, t.TempDir(), ".env")
+	sibling := writeProtectedFile(t, scratch+"-other", ".env")
+
+	fresh := w.observe([]string{inside, outside, sibling}, checker, auditor)
+	if !slices.Equal(fresh, []string{outside, sibling}) {
+		t.Fatalf("fresh = %v, want only the paths outside the scratch dir", fresh)
+	}
+	if len(auditor.events) != 3 {
+		t.Fatalf("audit events = %d, want one per detected path", len(auditor.events))
+	}
+	for i, want := range []string{inside, outside, sibling} {
+		ev := auditor.events[i]
+		if ev.Action != "protected-file-watch" || ev.Dir != want {
+			t.Errorf("event %d = %+v, want protected-file-watch on %s", i, ev, want)
+		}
+	}
+	if rule, ok := checker.IsProtected(inside); !ok || rule != sandboxdeny.RuleMidSession {
+		t.Fatalf("scratch lookup = %q %v, want the mid-session rule", rule, ok)
+	}
+}
+
+// TestObserveScratchSymlinkEscapingItStillWarns pins that containment is
+// decided on the target: a link inside the scratch dir that points outside
+// it still warns, because the file really lives outside.
+func TestObserveScratchSymlinkEscapingItStillWarns(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := t.TempDir()
+	target := writeProtectedFile(t, t.TempDir(), "real/.env")
+	link := filepath.Join(scratch, ".env")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: pathutil.Canonical(scratch)}
+	if fresh := w.observe([]string{link}, nil, nil); !slices.Equal(fresh, []string{link}) {
+		t.Fatalf("fresh = %v, want the link to a path outside the scratch dir", fresh)
+	}
+}
+
+// TestObserveLinkIntoScratchStillWarns pins the other direction: a .env
+// placed outside the scratch dir as a link into it is a new protected file in
+// that outside folder, so it warns even though its target is exempt.
+func TestObserveLinkIntoScratchStillWarns(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := t.TempDir()
+	target := writeProtectedFile(t, scratch, "x/.env")
+	link := filepath.Join(t.TempDir(), ".env")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: pathutil.Canonical(scratch)}
+	if fresh := w.observe([]string{link}, nil, nil); !slices.Equal(fresh, []string{link}) {
+		t.Fatalf("fresh = %v, want the link outside the scratch dir reported", fresh)
+	}
+}
+
+// TestObserveReplacedScratchRootDoesNotWiden pins that the root is resolved
+// once at launch. An agent can replace its scratch directory with a symlink
+// (its parent is writable on macOS); the exemption must not follow that link
+// to a broader tree.
+func TestObserveReplacedScratchRootDoesNotWiden(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := pathutil.Canonical(t.TempDir())
+	w := &protectedWatch{ignored: map[string]bool{}, sessionScratch: scratch}
+	workdir := t.TempDir()
+	if err := os.RemoveAll(scratch); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(workdir, scratch); err != nil {
+		t.Skipf("symlink not available: %v", err)
+	}
+	path := writeProtectedFile(t, workdir, ".env")
+	if fresh := w.observe([]string{path}, nil, nil); !slices.Equal(fresh, []string{path}) {
+		t.Fatalf("fresh = %v, want the path under the link target reported", fresh)
+	}
+}
+
+// TestHandleScratchBatchNeitherAsksNorReports walks the production path: no
+// dialog, no fallback popup, and an empty session-end report.
+func TestHandleScratchBatchNeitherAsksNorReports(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	scratch := t.TempDir()
+	w := newReportableWatch()
+	w.ignored = map[string]bool{}
+	w.ctx = context.Background()
+	w.sessionScratch = pathutil.Canonical(scratch)
+	w.choose = func(context.Context, string, string, []string) (string, error) {
+		t.Fatal("a scratch detection must not open the dialog")
+		return "", nil
+	}
+	w.alert = func(string, string) { t.Fatal("a scratch detection must not show an alert") }
+	w.notify = func(string, string) { t.Fatal("a scratch detection must not notify") }
+
+	auditor := &recordingAuditor{}
+	path := writeProtectedFile(t, scratch, "clone/.env")
+	w.handle([]string{path}, sandboxrun.UnrestrictedProtectedPathSet(), auditor)
+	if len(w.paths) != 0 {
+		t.Fatalf("recorded paths = %v, want none", w.paths)
+	}
+	if got := reportText(w); got != "" {
+		t.Fatalf("session-end report = %q, want no line", got)
+	}
+	if len(auditor.events) != 1 {
+		t.Fatalf("audit events = %d, want one", len(auditor.events))
+	}
+}
+
+func TestObserveWithoutSessionScratchReportsEverything(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	w := &protectedWatch{ignored: map[string]bool{}}
+	path := writeProtectedFile(t, t.TempDir(), ".env")
+	if fresh := w.observe([]string{path}, nil, nil); !slices.Equal(fresh, []string{path}) {
+		t.Fatalf("fresh = %v, want the path without a scratch dir configured", fresh)
+	}
+}
+
+// TestStartProtectedWatchRequiresSessionScratch keeps a call site from
+// silently losing the exemption: a native launch must pass the directory it
+// created.
+func TestStartProtectedWatchRequiresSessionScratch(t *testing.T) {
+	isolateHome(t)
+	plan := sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{}}
+	argv := []string{"/omac", "sandbox", "run", "--", "true"}
+	w, _, err := startProtectedWatch(&Env{}, audit.Nop(), nil, plan, argv, t.TempDir(), "", sandboxrun.WatchTuning{})
+	if w != nil || err == nil || !strings.Contains(err.Error(), "session scratch") {
+		t.Fatalf("watch=%v err=%v, want a refusal naming the scratch directory", w, err)
+	}
+}
+
 type recordingAuditor struct {
 	events []audit.Event
 }
@@ -549,12 +689,12 @@ func (r *recordingAuditor) NextSeq() uint64     { return 0 }
 
 func TestStartProtectedWatchSkipsNonNative(t *testing.T) {
 	env := &Env{}
-	if w, _, err := startProtectedWatch(env, audit.Nop(), nil, sandboxPlan{Name: "nono"}, nil, "/workdir", sandboxrun.WatchTuning{}); w != nil || err != nil {
+	if w, _, err := startProtectedWatch(env, audit.Nop(), nil, sandboxPlan{Name: "ext-sandbox"}, nil, "/workdir", "", sandboxrun.WatchTuning{}); w != nil || err != nil {
 		t.Fatalf("non-native plan must not start a watch: %v", err)
 	}
 	argv := []string{"/omac", "not-sandbox", "run"}
 	plan := sandboxPlan{Name: "builtin", Native: true, Policy: &sandboxprofile.Profile{}}
-	w, got, err := startProtectedWatch(env, audit.Nop(), nil, plan, argv, "/workdir", sandboxrun.WatchTuning{})
+	w, got, err := startProtectedWatch(env, audit.Nop(), nil, plan, argv, "/workdir", "", sandboxrun.WatchTuning{})
 	if w != nil || err != nil {
 		t.Fatalf("argv that is not a sandbox run must not start a watch: %v", err)
 	}
@@ -614,14 +754,18 @@ func reportText(w *protectedWatch) string {
 func TestStartProtectedWatchInjectsDecision(t *testing.T) {
 	isolateHome(t)
 	root, p := overLimitWorkdir(t, 150)
+	scratch := t.TempDir()
 	calls := stubScanAsk(t, sandboxrun.ScanContinue)
 	argv := []string{"/omac", "sandbox", "run", "--profile", "default", "--", "true"}
 
-	w, got, err := startProtectedWatch(&Env{}, audit.Nop(), nil, sandboxPlan{Native: true, Policy: p}, argv, root, sandboxrun.WatchTuning{})
+	w, got, err := startProtectedWatch(&Env{}, audit.Nop(), nil, sandboxPlan{Native: true, Policy: p}, argv, root, scratch, sandboxrun.WatchTuning{})
 	if err != nil {
 		t.Fatalf("startProtectedWatch: %v", err)
 	}
 	defer reportText(w)
+	if w.sessionScratch != pathutil.Canonical(scratch) {
+		t.Errorf("sessionScratch = %q, want the canonical %q", w.sessionScratch, pathutil.Canonical(scratch))
+	}
 	if *calls != 1 {
 		t.Errorf("ask calls = %d, want 1", *calls)
 	}
@@ -651,7 +795,7 @@ func TestStartProtectedWatchNoTerminalRefuses(t *testing.T) {
 	plan := sandboxPlan{Native: true, Policy: p, PolicyPath: "/p/default.json"}
 	argv := []string{"/omac", "sandbox", "run", "--", "true"}
 
-	w, _, err := startProtectedWatch(&Env{Stdin: stdin, Stderr: stderr}, audit.Nop(), nil, plan, argv, root, sandboxrun.WatchTuning{})
+	w, _, err := startProtectedWatch(&Env{Stdin: stdin, Stderr: stderr}, audit.Nop(), nil, plan, argv, root, t.TempDir(), sandboxrun.WatchTuning{})
 	if w != nil {
 		reportText(w)
 		t.Fatal("a refused scan must not start the watch")
@@ -667,7 +811,7 @@ func TestStartProtectedWatchNotesAfterContinue(t *testing.T) {
 
 	root, p := overLimitWorkdir(t, 150)
 	stubScanAsk(t, sandboxrun.ScanContinue)
-	w, _, err := startProtectedWatch(&Env{}, audit.Nop(), nil, sandboxPlan{Native: true, Policy: p}, argv, root, sandboxrun.WatchTuning{})
+	w, _, err := startProtectedWatch(&Env{}, audit.Nop(), nil, sandboxPlan{Native: true, Policy: p}, argv, root, t.TempDir(), sandboxrun.WatchTuning{})
 	if err != nil {
 		t.Fatalf("startProtectedWatch: %v", err)
 	}
@@ -677,7 +821,7 @@ func TestStartProtectedWatchNotesAfterContinue(t *testing.T) {
 
 	root, p = overLimitWorkdir(t, 50)
 	calls := stubScanAsk(t)
-	w, _, err = startProtectedWatch(&Env{}, audit.Nop(), nil, sandboxPlan{Native: true, Policy: p}, argv, root, sandboxrun.WatchTuning{})
+	w, _, err = startProtectedWatch(&Env{}, audit.Nop(), nil, sandboxPlan{Native: true, Policy: p}, argv, root, t.TempDir(), sandboxrun.WatchTuning{})
 	if err != nil {
 		t.Fatalf("startProtectedWatch: %v", err)
 	}
@@ -698,7 +842,7 @@ func TestStartProtectedWatchReportsLaunchMatchesAsDenied(t *testing.T) {
 	checker := sandboxrun.NewProtectedPathSet(p)
 	argv := []string{"/omac", "sandbox", "run", "--", "true"}
 
-	w, _, err := startProtectedWatch(&Env{}, audit.Nop(), checker, sandboxPlan{Native: true, Policy: p}, argv, workdir, sandboxrun.WatchTuning{})
+	w, _, err := startProtectedWatch(&Env{}, audit.Nop(), checker, sandboxPlan{Native: true, Policy: p}, argv, workdir, t.TempDir(), sandboxrun.WatchTuning{})
 	if err != nil || w == nil {
 		t.Fatalf("watch did not start: %v", err)
 	}

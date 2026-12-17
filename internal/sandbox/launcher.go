@@ -75,7 +75,7 @@ func Expand(profile config.SandboxProfile, in Inputs) ([]string, error) {
 	// tmpdir_flags grants the sandbox read+write on the host temp dir that
 	// omac exports as TMPDIR. We splat it as a list so the flags vanish
 	// entirely when no temp dir is configured (rather than emitting
-	// `--read "" --write ""`, which would hand nono empty paths).
+	// `--read "" --write ""` with empty paths).
 	var tmpdirFlags []string
 	if in.TmpDir != "" {
 		tmpdirFlags = []string{"--read", in.TmpDir, "--write", in.TmpDir}
@@ -209,8 +209,8 @@ func envIdent(s string) string {
 // OmacSocketEnvName maps a mount like "himalaya-email" to
 // "OMAC_HIMALAYA_EMAIL_SOCKET_BASE" — the env var carrying the
 // http+unix:// URL form. The TCP form lives under OmacEnvName, which
-// is the default (because TCP is the transport that works under
-// nono proxy mode on macOS).
+// is the default (TCP works in every sandboxing mode, including
+// environments whose network filter blocks AF_UNIX connect).
 func OmacSocketEnvName(mount string) string {
 	// Strip the trailing "_BASE" we'd get from OmacEnvName and append
 	// "_SOCKET_BASE" instead, so the two forms have parallel suffixes.
@@ -223,8 +223,8 @@ func OmacEnvValue(mount, socket string) string {
 }
 
 // OmacTCPEnvValue returns the http://127.0.0.1:<port>/<mount> URL.
-// This is the form sandboxed clients should use when nono proxy mode
-// is active (or any other environment that blocks AF_UNIX connect).
+// This is the transport-robust form for sandboxed clients in
+// environments that block AF_UNIX connect.
 func OmacTCPEnvValue(mount string, port int) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/%s", port, mount)
 }
@@ -363,6 +363,9 @@ func ExecDetachedSession(argv []string, env []string, workdir string, onReady fu
 	return execChild(argv, env, workdir, onReady, true)
 }
 
+// snapshotTerminal is saveTerminal, swappable in tests.
+var snapshotTerminal = saveTerminal
+
 func execChild(argv []string, env []string, workdir string, onReady func(pid int), detached bool) (int, error) {
 	if len(argv) == 0 {
 		return 1, fmt.Errorf("empty argv")
@@ -393,9 +396,24 @@ func execChild(argv []string, env []string, workdir string, onReady func(pid int
 	}
 	defer signal.Stop(sigCh)
 
+	// Snapshot the terminal before the child can change it, and put it back
+	// once the child is gone, so a TUI that died without cleaning up does
+	// not leave the shell in raw mode with mouse reports turned on. Deferred
+	// before claimTerminalFor's restore so it runs after it: by then omac is
+	// the terminal's foreground group again. If the sandbox process cannot
+	// be started, nothing is written.
+	restoreTerminal := snapshotTerminal(os.Stdin, os.Stdout)
+	childStarted := false
+	defer func() {
+		if childStarted {
+			restoreTerminal()
+		}
+	}()
+
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("exec %s: %w", argv[0], err)
 	}
+	childStarted = true
 
 	pid := cmd.Process.Pid
 	pgid, err := syscall.Getpgid(pid)

@@ -7,9 +7,7 @@ import (
 )
 
 // Baseline is the implicit platform grant/deny set merged into every
-// resolved profile. It replaces nono's implicit default-profile groups
-// (deny_credentials, deny_keychains_*, system_read_*, system_write_*,
-// homebrew_*, user_tools, ...). Paths here are pre-expansion (may use ~
+// resolved profile. Paths here are pre-expansion (may use ~
 // and $VAR) and are filtered for existence at launch time.
 type Baseline struct {
 	// Read: read-only system paths required for process execution.
@@ -58,8 +56,8 @@ func SharedOpenCodePTYDir() string {
 	return fmt.Sprintf("/tmp/opencode-pty-%d", os.Getuid())
 }
 
-// protectedCommon is the cross-platform protected-path set (nono's
-// deny_credentials + deny_shell_history + deny_shell_configs groups).
+// protectedCommon is the cross-platform protected-path set
+// (credentials, shell history, shell configs).
 func protectedCommon() []string {
 	return append([]string{
 		// omac config dir: holds approvals.json and sandbox profiles;

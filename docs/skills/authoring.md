@@ -208,6 +208,30 @@ sidecar:
         description: "Sends a message"
 ```
 
+A `description` can name a query parameter with a `{name}` token, e.g.
+`"Creates page {title} in space {space}"`. `name` may use letters, digits
+and `_`. omac fills each token in with that parameter's decoded value from
+the actual request before showing the dialog, in quotes: the dialog reads
+`Creates page "My New Page" in space "TEAM"`. That way it reads as a
+sentence about this specific call instead of a generic template, and the
+user can tell the filled-in values from your own words.
+
+A `{name}` is left as the literal token — never substituted, never
+masked — whenever omac cannot be sure which value the sidecar will
+actually use: the parameter is absent, present only as a bare key with no
+`=`, repeats (including once bare and once with a value), or a different
+key uses it under array notation (`name[]`, `name[0]`, the convention
+several sidecar frameworks fold into one value under `name`). Only once
+none of that applies does omac check whether the name reads as
+credential-like; if it does, `***` is substituted instead of the value —
+the same masking the `Query:` line itself gets, so a secret is never shown
+in one line and masked in the other.
+
+Because this makes part of `Declared:` agent-supplied (the request's own
+query, not your static text), treat a description with placeholders the
+same way you treat the query itself: a reasonable sentence, not a promise
+that every word in it came from you.
+
 **What asks**
 
 - **Unlisted routes ask.** With the block present, a request that matches no entry asks the user, the same as `approval: required`. omac does not read your code: a route you add and forget to declare asks, it is not open.
@@ -227,7 +251,7 @@ sidecar:
 
 **What the user sees and answers**
 
-- The dialog shows what omac itself saw (method, cleaned path, query, and whether the request opens a WebSocket) and your `description`, one sentence. Credential-like query values are masked, and characters outside printable ASCII in the method, path and query are shown percent-encoded (`ä` as `%C3%A4`), so the agent cannot add a line that looks like omac's. Line breaks in `description` show as spaces. The request body is not shown.
+- The dialog shows what omac itself saw (method, cleaned path, query, and whether the request opens a WebSocket) and your `description`, one sentence. Credential-like query values are masked. Query keys and values, and the values substituted into `description`, are URL-decoded for readability (`%20` as a space, `+` as the space an HTML form submits), but only up to ASCII: a non-ASCII character stays percent-encoded (`ä` as `%C3%A4`), so a letter from another script that resembles a Latin one (Cyrillic `о` for `o`) cannot pass as normal text, and the method and path stay percent-encoded for the same reason. A decoded `&`, `=` or `%` is re-escaped so it cannot be mistaken for another `key=value` pair once shown in the `Query:` line's own `key=value&key=value` layout; this re-escaping does not apply to `description` or a value substituted into it, since that line is prose with no such structure to forge. A substituted value is quoted (`Creates page "My New Page"`) and cut at 60 characters, and the description is cut at 200 characters before the values are filled in, so one long value cannot push the rest of your sentence out of view. Every value — the decoded query, `description`, and the values substituted into its `{name}` tokens — has its line breaks and other control/format characters flattened to spaces, so the agent cannot add a line that looks like omac's. The request body is not shown.
 - The user can answer once, for the session, or always. "For the session" and "always" cover everything the matched entry covers, and the dialog names the entry when it is wider than the request. For an unlisted route, and for an entry on `ANY` or a `**` path, they cover only that exact method and path: allowing `GET /messages/123` does not allow `GET /messages/124`. Declare `GET /messages/{id}` if one answer should cover them all.
 - Only "always" is stored, on the host. It belongs to one project directory and to the entry's `match` text: rewording an entry, or using the skill in another project, asks again. In `omac serve`, a skill registered user-global is one route shared by all projects, so its "always" answers cover all projects too; the dialog does not name the project. The user lists and removes "always" answers with `omac approvals list` and `omac approvals revoke <id>`.
 - "For the session" and "deny everything from this skill" are kept in memory until `omac start` or `omac serve` stops; for `omac serve` that can be days. A plain "Deny" applies to that one request, so the next call asks again.
@@ -332,7 +356,7 @@ Before launching, `omac start` compares the skills on disk against what you regi
 - A **required config field** with no value. Run `omac register <skill> --reprompt-fields`.
 - A **config value you never approved** in `<workdir>/.opencode/skill-config.yaml`. The agent can write that file, so omac only accepts a value from it if it matches what you approved at `omac register`. For example, if `GH_ALLOW_WRITE` was `false` when you registered and the file now says `true`, the skill is refused. Run `omac register <skill> --reprompt-fields` to approve the current values; the prompt prints each stored value (and any workdir override), so check it before pressing Enter. Skills registered before omac v0.10.0 (or added with `--auto-register-skills`) have no approval on record yet, so they need this once if they keep values in that file.
 
-If a registered skill's directory has been deleted, omac auto-deregisters it and continues.
+If the folder of a registered skill was deleted, omac removes the registration and continues. Its stored secrets and settings stay. This covers only the skills the started harness loads: `omac start claude` leaves a deleted skill under `.opencode/skills` registered.
 
 ## Develop and test
 

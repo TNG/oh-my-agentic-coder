@@ -238,9 +238,8 @@ must be archived before this change is archived.
   protected path already; no new audit rule is needed.
 - **Tests**: see `tasks.md`. This change adds the first end-to-end test that
   runs a real OpenCode 2.x.
-- **Docs**: two rows in the access table of `docs/security.md` and a short
-  section in `docs/advanced/nono.md`. No troubleshooting entry, because a
-  user on a current omac has nothing to do.
+- **Docs**: two rows in the access table of `docs/security.md`. No
+  troubleshooting entry, because a user on a current omac has nothing to do.
 
 ## Risks
 

@@ -3,7 +3,11 @@
 package e2e
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -67,6 +71,58 @@ func TestRunArgsNonEmpty(t *testing.T) {
 		if len(args) == 0 {
 			t.Fatalf("%s: RunArgs returned empty", h.Name)
 		}
+	}
+}
+
+func TestWithHomeKeepsBunInstallOnPath(t *testing.T) {
+	home := t.TempDir()
+	hostBin := filepath.Join(t.TempDir(), "bin")
+	for _, tt := range []struct {
+		name string
+		env  []string
+		path []string
+	}{
+		{
+			name: "host settings",
+			env: []string{
+				"PATH=" + hostBin,
+				"XDG_CACHE_HOME=" + filepath.Join(hostBin, "cache"),
+				"BUN_INSTALL=" + filepath.Join(hostBin, "bun"),
+				"BUN_INSTALL_BIN=" + hostBin,
+				"BUN_INSTALL_GLOBAL_DIR=" + filepath.Join(hostBin, "packages"),
+			},
+			path: []string{hostBin},
+		},
+		{name: "missing PATH"},
+		{name: "empty PATH", env: []string{"PATH="}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := withHome(tt.env, home)
+			var bunRoots, paths []string
+			for _, entry := range env {
+				key, value, _ := strings.Cut(entry, "=")
+				switch key {
+				case "BUN_INSTALL":
+					bunRoots = append(bunRoots, value)
+				case "PATH":
+					paths = append(paths, value)
+				case "BUN_INSTALL_BIN", "BUN_INSTALL_GLOBAL_DIR":
+					t.Errorf("Bun can still redirect the global install via %s", key)
+				}
+			}
+			if want := []string{filepath.Join(home, ".bun")}; !slices.Equal(bunRoots, want) {
+				t.Fatalf("BUN_INSTALL values = %q, want %q", bunRoots, want)
+			}
+			wantBins := append([]string{
+				filepath.Join(bunRoots[0], "bin"),
+				filepath.Join(home, "bin"),
+				filepath.Join(home, ".local", "bin"),
+			}, tt.path...)
+			wantPath := []string{strings.Join(wantBins, string(os.PathListSeparator))}
+			if !slices.Equal(paths, wantPath) {
+				t.Errorf("PATH values = %q, want %q", paths, wantPath)
+			}
+		})
 	}
 }
 

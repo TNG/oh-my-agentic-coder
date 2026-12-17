@@ -323,9 +323,9 @@ func runServe(args []string, env *Env) int {
 	}
 	defer auditor.Close()
 
-	// Per-session sandbox temp dir exported as TMPDIR; the nono profile
-	// grants RW on it via {{tmpdir}} so Bun-built harnesses (opencode) can
-	// extract their embedded runtime. Removed on exit. See start.go.
+	// Per-session sandbox temp dir exported as TMPDIR; the builtin profile
+	// grants RW on it via {{tmpdir_flags}} so Bun-built harnesses (opencode)
+	// can extract their embedded runtime. Removed on exit. See start.go.
 	sandboxTmp, err := os.MkdirTemp("", "omac-sandbox-tmp-")
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve: sandbox temp dir:", err)
@@ -667,7 +667,7 @@ func runServe(args []string, env *Env) int {
 			warnOpenCodeAgentsAccess(env, argv, plan, ocClass)
 		}
 		if !noInner && !learn {
-			watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxrun.WatchTuning{
+			watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxTmp, sandboxrun.WatchTuning{
 				FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 				FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 			})
@@ -906,7 +906,7 @@ func serveSkillWorkdirs(launchDir, workdirFlag string) []string {
 // injectSandboxDenies splices --deny flags for each harness-declared path the
 // sandbox may neither read nor write (Harness.SandboxDenyPaths), so files the
 // harness does not need stay out of reach inside its granted dirs. --deny is a
-// flag of omac's native `sandbox run`; other backends (nono) get no flags.
+// flag of omac's native `sandbox run`; opaque launchers get no flags.
 func injectSandboxDenies(argv []string, paths []string, prof config.SandboxProfile) []string {
 	if _, native := prof.PolicyRef(); !native {
 		return argv
@@ -942,8 +942,8 @@ var emptyAllowVarsWarnDelay = 2 * time.Second
 func forwardHarnessEnv(env *Env, argv []string, harness config.Harness, plan sandboxPlan) []string {
 	if denied := planDeniedBaseVars(plan); len(denied) > 0 {
 		fmt.Fprintf(env.Stderr, "omac: sandbox profile %q denies operational base var(s): %s.\n", plan.PolicyRef, strings.Join(denied, ", "))
-		fmt.Fprintln(env.Stderr, "      deny_vars wins over everything, so these are stripped even though the harness")
-		fmt.Fprintln(env.Stderr, `      needs them to run. Remove them from deny_vars unless intended ("omac doctor").`)
+		fmt.Fprintln(env.Stderr, "      deny_vars can strip variables the harness needs to run. The hidden-config marker is exempt.")
+		fmt.Fprintln(env.Stderr, `      Remove these entries from deny_vars unless intended ("omac doctor").`)
 	}
 	if planAllowVarsEmpty(plan) {
 		fmt.Fprintf(env.Stderr, "omac: sandbox profile %q has an empty environment.allow_vars.\n", plan.PolicyRef)
@@ -998,12 +998,13 @@ func planDeniedBaseVars(plan sandboxPlan) []string {
 // restrictive allow_vars filter. Only the selected harness's vars are added.
 //
 // --allow-env is understood only by omac's native `sandbox run` backend
-// (where FilterEnv applies the allowlist); other backends (nono) do their
+// (where FilterEnv applies the allowlist); non-native launchers do their
 // own env filtering via their own profile, so injecting the flag there
 // would be meaningless and could fail on an unknown flag. Guarded by
 // plan.Native (config.SandboxProfile.PolicyRef anchors on the leading
-// template tokens, so a nono profile whose INNER command merely contains
-// "sandbox"/"run" is not misclassified). Empty/nil is a no-op.
+// template tokens, so an opaque launcher profile whose INNER command
+// merely contains "sandbox"/"run" is not misclassified). Empty/nil is
+// a no-op.
 func injectSandboxEnvAllow(argv []string, names []string, plan sandboxPlan) []string {
 	if !plan.Native {
 		return argv
@@ -1019,7 +1020,7 @@ func injectSandboxEnvAllow(argv []string, names []string, plan sandboxPlan) []st
 
 // injectUserOpenPorts splices user --open-port values into a native-sandbox
 // argv. On non-native backends it leaves argv untouched and warns once when
-// any port was requested (nono does not understand these flags).
+// any port was requested (opaque launchers do not understand these flags).
 func injectUserOpenPorts(env *Env, argv []string, ports []int, prof config.SandboxProfile) []string {
 	if len(ports) == 0 {
 		return argv
@@ -1268,6 +1269,9 @@ func (s *serveServer) auditSkippedUnregistered() {
 //   - registered but its bundle hash has drifted since register, or
 //   - registered but its omac.yaml is now broken/missing a sidecar block.
 //
+// Registrations whose skill folder is gone are removed first, as in
+// `omac start`, so they never reach the checks above.
+//
 // Global skills are a fixed, known-at-startup set, so surfacing these here
 // (with the same actionable `omac register` hints as start) is appropriate;
 // workdir-local skills remain lazy and auto-registered on activation.
@@ -1283,6 +1287,9 @@ func (s *serveServer) checkGlobalDrift() int {
 	gReg, err := registry.LoadGlobal()
 	if err != nil {
 		fmt.Fprintln(s.env.Stderr, "omac serve: global registry:", err)
+		return ExitIOError
+	}
+	if !deregisterVanished(s.env, "omac serve", gReg, true, s.harness) {
 		return ExitIOError
 	}
 	registered := map[string]struct{}{}
@@ -1316,7 +1323,8 @@ func (s *serveServer) checkGlobalDrift() int {
 	}
 
 	// 2. Bundle-hash drift + broken meta on registered globals.
-	var drifted, brokenMeta []string
+	var drifted, brokenMeta []skillstate.Problem
+	resolver := skillstate.New(skillstate.Options{})
 	for _, e := range gReg.Registered {
 		absDir := e.SkillDir
 		if !filepath.IsAbs(absDir) {
@@ -1325,17 +1333,27 @@ func (s *serveServer) checkGlobalDrift() int {
 		if !skillsource.DirInHarnessScope(absDir, s.harness) {
 			continue // not loadable by this harness; activateGlobals skips it too
 		}
-		m, merr := config.LoadMeta(filepath.Join(absDir, config.MetaFileName))
-		if merr != nil || m.Sidecar == nil {
-			brokenMeta = append(brokenMeta, e.Name)
+		_, problems := resolver.Inspect(e, absDir)
+		reregister := skillCopyOf(e, absDir, s.env.Workdir).registerCmd("--force")
+		if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
+			broken := *p
+			broken.Detail = brokenMetaDetail(broken, absDir)
+			broken.Fix = reregister
+			brokenMeta = append(brokenMeta, broken)
 			continue
 		}
-		if bundle, herr := config.BundleHash(absDir); herr == nil && bundle != e.BundleHash {
-			drifted = append(drifted, e.Name)
+		if p := skillstate.First(problems, skillstate.BundleDrift); p != nil {
+			changed := *p
+			changed.Fix = reregister
+			drifted = append(drifted, changed)
 		}
 	}
-	sort.Strings(drifted)
-	sort.Strings(brokenMeta)
+	bySkill := func(problems []skillstate.Problem) []skillstate.Problem {
+		problems = sanitizeProblems(problems)
+		sort.Slice(problems, func(i, j int) bool { return problems[i].Skill < problems[j].Skill })
+		return problems
+	}
+	drifted, brokenMeta = bySkill(drifted), bySkill(brokenMeta)
 
 	if len(unregistered) == 0 && len(drifted) == 0 && len(brokenMeta) == 0 {
 		return ExitOK
@@ -1345,10 +1363,9 @@ func (s *serveServer) checkGlobalDrift() int {
 	fmt.Fprintf(s.env.Stderr, "omac serve: refusing to start, %d global-skill problem(s):\n", total)
 	sErr := newStyler(s.env.Stderr)
 	if len(brokenMeta) > 0 {
-		fmt.Fprintln(s.env.Stderr, "\n  "+config.MetaFileName+" broken:")
-		for _, n := range brokenMeta {
-			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, n,
-				"re-register", registerCmd(n, "--force")))
+		fmt.Fprintln(s.env.Stderr, "\n  "+config.MetaFileName+" broken (fix the file, then re-register):")
+		for _, p := range brokenMeta {
+			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, p.Skill+" — "+p.Detail, "re-register", p.Fix))
 		}
 	}
 	if len(unregistered) > 0 {
@@ -1359,9 +1376,8 @@ func (s *serveServer) checkGlobalDrift() int {
 	}
 	if len(drifted) > 0 {
 		fmt.Fprintln(s.env.Stderr, "\n  files changed since register, so code and SKILL.md instructions are untrusted (review it on the host and re-register):")
-		for _, n := range drifted {
-			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, n,
-				"re-register", registerCmd(n, "--force")))
+		for _, p := range drifted {
+			fmt.Fprintln(s.env.Stderr, skillProblemLine(sErr, p.Skill, "re-register", p.Fix))
 		}
 	}
 	fmt.Fprintln(s.env.Stderr)
@@ -1370,6 +1386,16 @@ func (s *serveServer) checkGlobalDrift() int {
 		return ExitPrerequisiteMissing
 	}
 	return ExitConfigInvalid
+}
+
+// brokenMetaDetail is why a skill's omac.yaml cannot be used, with the skill's
+// folder when the cause does not name it. Example:
+// "omac.yaml no longer has a sidecar block (in /home/me/.config/opencode/skills/x)".
+func brokenMetaDetail(p skillstate.Problem, absDir string) string {
+	if strings.Contains(p.Detail, absDir) {
+		return p.Detail
+	}
+	return p.Detail + " (in " + absDir + ")"
 }
 
 // loadWorkdirConfig merges a project's config with the host-only global layer,
@@ -1431,11 +1457,20 @@ func (s *serveServer) activateGlobals() ([]skillstate.Problem, error) {
 	return refused, nil
 }
 
-// reloadGlobals tears down every currently-mounted global skill (routes +
-// sidecars) and re-runs activateGlobals, so a newly registered/deregistered
-// global skill is picked up without restarting serve. This is the global
-// counterpart to deactivate+activate for a directory.
+// reloadGlobals removes the registrations of deleted global skills as the cold
+// start does, tears down every currently-mounted global skill (routes +
+// sidecars) and re-runs activateGlobals, so a registered, deregistered or
+// deleted global skill is picked up without restarting serve. This is the
+// global counterpart to deactivate+activate for a directory.
 func (s *serveServer) reloadGlobals() error {
+	gReg, err := registry.LoadGlobal()
+	if err != nil {
+		return err
+	}
+	if !deregisterVanished(s.env, "omac serve", gReg, true, s.harness) {
+		return errors.New("could not remove the registrations of deleted skills; omac serve's output has the cause")
+	}
+
 	// Snapshot and clear the current global set under the lock.
 	s.mu.Lock()
 	old := s.global
@@ -1453,7 +1488,7 @@ func (s *serveServer) reloadGlobals() error {
 
 	// Re-activate from the (now-current) global registry. Only the cold start
 	// prints the refusals.
-	_, err := s.activateGlobals()
+	_, err = s.activateGlobals()
 	return err
 }
 
@@ -1779,7 +1814,8 @@ func (s *serveServer) bringUp(e registry.Entry, absDir, workdir, namespace, secr
 	if p := skillstate.First(problems, skillstate.MetaBroken); p != nil {
 		refusal := *p
 		refusal.Fix = copyOnDisk.registerCmd("--force")
-		sr := &skillRoute{Name: e.Name, Mount: e.Name, Namespace: namespace, SkillDir: absDir, State: facade.RouteBroken, Detail: "omac.yaml invalid or missing sidecar", refusal: &refusal}
+		sr := &skillRoute{Name: e.Name, Mount: e.Name, Namespace: namespace, SkillDir: absDir, State: facade.RouteBroken,
+			Detail: stripControlChars(brokenMetaDetail(refusal, absDir)), refusal: &refusal}
 		s.installRoute(sr, 0)
 		return sr
 	}
@@ -1897,7 +1933,7 @@ func (s *serveServer) baseEnv() map[string]string {
 		"OMAC_HARNESS":            s.harness.Name,
 		"OMAC_HARNESS_SKILLS_DIR": s.harness.WorkdirSkillsDir(),
 		// Sandbox-granted temp dir exported as TMPDIR (see start.go and
-		// the nono profile's {{tmpdir}} grant).
+		// the builtin profile's {{tmpdir_flags}} grant).
 		"TMPDIR": s.sandboxTmp,
 	}
 	for k, v := range s.cacheEnv {

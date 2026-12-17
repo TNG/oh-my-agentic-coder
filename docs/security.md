@@ -279,6 +279,14 @@ shared file lock so they cannot overwrite each other's choices.
 If no dialog backend is installed, omac falls
 back to the informational dialog and a desktop notification.
 
+The session's own scratch folder does not get these warnings. omac
+creates it when the session starts (`$TMPDIR/omac-sandbox-tmp-<n>` on the
+host), exports it to the agent as `TMPDIR`, and deletes it when the
+session ends. Detections there still reach the audit log; only the dialog
+and the session-end line are skipped. Accepted gap: another process of
+your user that knows the path can write into the folder, for example
+another sandbox on macOS, where `/var/folders` is writable by default.
+
 The 10-second scan pauses while a decision dialog is open; a protected
 file created then is caught on the next tick after it closes, except one
 created and deleted while the dialog is open.
@@ -342,7 +350,7 @@ agent calls that skill through the facade and never sees the actual token.
 
 A skill's sidecar runs on the host with the user's rights, so what the agent may ask it to do matters as much as what the agent can reach itself. A sidecar can declare its endpoints in `omac.yaml` (see [authoring](skills/authoring.md#approvals-which-routes-run-without-asking)).
 
-- **Asks.** For a skill with an `approvals` block, the facade (the proxy between the sandbox and the sidecars) holds every request until the user answers a native dialog, except those the block declares `approval: none`. A route the author forgot to declare therefore asks. The declaration comes from the copy of the skill made at `omac register`, outside the sandbox, so the agent cannot weaken it by editing the project copy.
+- **Asks.** For a skill with an `approvals` block, the facade (the proxy between the sandbox and the sidecars) holds every request until the user answers a native dialog, except those the block declares `approval: none`. A route the author forgot to declare therefore asks. The declaration comes from the copy of the skill made at `omac register`, outside the sandbox, so the agent cannot weaken it by editing the project copy — but a `{name}` token in the description is filled in with that request's own query value, so the sentence the dialog shows is partly agent-supplied the same way the query itself already is (see [authoring](skills/authoring.md#approvals-which-routes-run-without-asking)). Only ASCII is decoded for readability: non-ASCII characters in the query, or in a value substituted into the description, stay percent-encoded, so a script that visually resembles Latin letters (a homoglyph) reaches the dialog as `%XX` instead of a plausible letter.
 - **Answers.** The agent cannot create one: they come from the dialog only, "allow always" is stored under `~/.config/omac` (blocked in the sandbox), and no route reachable from the sandbox accepts an answer. Only "allow always" is stored; "for the session" and "deny everything from this skill" live in memory until `omac start` or `omac serve` stops, and a plain deny covers one request. In `omac serve`, a request that cannot be tied to a project is refused (503 `approval-unavailable`) and nothing is stored. The dialog does not name the project: for a user-global skill in `omac serve`, "allow always" covers every project, because one route serves them all. `omac approvals list` and `omac approvals revoke` manage stored answers.
 - **Does not ask.** A skill without the block (`omac register` says so). Frames on an allowed WebSocket; removing or replacing the skill's route closes its open WebSocket connections. Shell commands and file edits, which the sandbox grants cover as before.
 - **Not seen.** The dialog shows the method, path and query, not the body. An answer for one generic endpoint, such as a passthrough, therefore covers everything that endpoint can do.
@@ -381,7 +389,7 @@ can and cannot access.
 | The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses its own private `service.json` in the per-launch temp dir instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of both dirs stays read + write. On Linux the file is masked when it exists at launch |
 | `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
 | OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
-| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
+| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants. Only `omac sandbox run` sets the CLI's diagnostic hint; `no-sandbox-debug` and custom launchers do not set it, so commands may report defaults if their configuration is hidden. The hint does not enforce filesystem access. |
 | `~/.local/state/omac`, `$XDG_STATE_HOME/omac` when that variable is set, and on macOS `~/Library/Logs/omac` (sandbox log, audit trail) | **blocked** | The agent must not read or change the record of what sessions did; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
@@ -390,7 +398,8 @@ can and cannot access.
 | `network.allow_tcp_connect` | connect | Direct outbound TCP on those ports, to any host. Used for protocols the proxy cannot carry, such as SSH or database clients; the domain allow/deny list does not apply. Same entry syntax and 1000-port cap |
 | `network.open_port` | bind + connect | Localhost ports the agent may both listen on and connect to; the broadest of the three port grants. On Linux a granted port also permits outbound connections to any host on that port (see the accepted gap under [Network](#network)), and on macOS a non-empty list permits binding any port and accepting connections on it. Single ports only, no ranges |
 | Environment variables in `allow_vars` (`OMAC_*`, `HOME`, `PATH`, `LANG`, …) | passed through | Operational minimum |
-| All other environment variables (cloud secrets, `DOCKER_HOST`, `SSH_AUTH_SOCK`, …) | **stripped** | Not needed and potentially sensitive |
+| `OMAC_HIDDEN_CONFIG_DIRS` | injected by omac, even if matched by `deny_vars` | Lists omac's config folders hidden in the session so the CLI can explain why it refuses a command. Do not set it yourself. |
+| Other inherited environment variables outside `allow_vars` (cloud secrets, `DOCKER_HOST`, `SSH_AUTH_SOCK`, …) | **stripped** | Not needed and potentially sensitive |
 
 ### OpenCode v2 model state
 
@@ -496,7 +505,7 @@ This has limits:
   cannot check them. They carry no integrity guarantee: like `AGENTS.md` or
   any other file in your project, the agent can change them. Review changes to
   them as you would review code.
-- Hiding needs omac's built-in sandbox. With the deprecated nono backend, omac
+- Hiding needs omac's native sandbox. With a non-native sandbox profile, omac
   only prints a warning.
 
 When upgrading omac on a machine with existing registered skills, only

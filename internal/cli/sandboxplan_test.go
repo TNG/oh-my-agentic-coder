@@ -61,28 +61,73 @@ func TestResolveSandboxPlanLoadsPolicyFile(t *testing.T) {
 	}
 }
 
-// Opaque launchers (external nono, the no-sandbox debug shell) have no
-// inspectable omac policy: Native is false and no policy is resolved.
+// Opaque launchers (the no-sandbox debug shell, custom external launchers)
+// have no inspectable omac policy: Native is false and no policy is resolved.
 func TestResolveSandboxPlanOpaqueLaunchersHaveNoPolicy(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	for _, name := range []string{"nono", "no-sandbox-debug"} {
-		t.Run(name, func(t *testing.T) {
+
+	t.Run("built-in no-sandbox-debug", func(t *testing.T) {
+		plan, err := resolveSandboxPlan(config.DefaultLauncherConfig(), "no-sandbox-debug")
+		if err != nil {
+			t.Fatalf("resolveSandboxPlan: %v", err)
+		}
+		if !plan.Known || plan.Native {
+			t.Fatalf("Known = %v, Native = %v; want opaque known launcher", plan.Known, plan.Native)
+		}
+	})
+
+	t.Run("custom external launcher", func(t *testing.T) {
+		lc := config.DefaultLauncherConfig()
+		lc.Sandbox.Profiles["ext-sandbox"] = config.SandboxProfile{
+			Command: []string{"ext-sandbox", "run", "--", "{{inner_cmd}}"},
+		}
+		plan, err := resolveSandboxPlan(lc, "ext-sandbox")
+		if err != nil {
+			t.Fatalf("resolveSandboxPlan: %v", err)
+		}
+		if !plan.Known {
+			t.Error("a configured launcher profile must have Known = true")
+		}
+		if plan.Native || plan.Policy != nil || plan.PolicyRef != "" || plan.PolicyErr != nil {
+			t.Errorf("a custom external launcher must resolve no policy; got %+v", plan)
+		}
+	})
+}
+
+func TestResolveSandboxPlanRemovedProfilesError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Run("flag", func(t *testing.T) {
+		for _, name := range []string{"nono", "nono-netprofile"} {
 			plan, err := resolveSandboxPlan(config.DefaultLauncherConfig(), name)
-			if err != nil {
-				t.Fatalf("resolveSandboxPlan(%q): %v", name, err)
+			if err == nil {
+				t.Fatalf("expected a removal error for %q", name)
 			}
-			if !plan.Known {
-				t.Errorf("%q is a configured launcher profile; Known should be true", name)
+			if !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "builtin") {
+				t.Errorf("error must be the removal hint naming the builtin replacement, got: %v", err)
 			}
-			if plan.Native {
-				t.Errorf("%q must not be classified as omac's native sandbox", name)
+			if plan.Name != name || plan.Known || plan.Native {
+				t.Errorf("plan should be a bare named unknown: %+v", plan)
 			}
-			if plan.Policy != nil || plan.PolicyRef != "" || plan.PolicyErr != nil {
-				t.Errorf("%q must resolve no policy; got ref=%q policy=%v err=%v",
-					name, plan.PolicyRef, plan.Policy, plan.PolicyErr)
-			}
-		})
-	}
+		}
+	})
+
+	// The realistic upgrade path: a pre-removal global config that still
+	// points default_profile at nono reaches the same lookup via the empty
+	// flag argument.
+	t.Run("default_profile", func(t *testing.T) {
+		lc := config.DefaultLauncherConfig()
+		lc.Sandbox.DefaultProfile = "nono"
+		plan, err := resolveSandboxPlan(lc, "")
+		if err == nil {
+			t.Fatal("expected a removal error for default_profile: nono")
+		}
+		if !strings.Contains(err.Error(), "removed") || !strings.Contains(err.Error(), "builtin") {
+			t.Errorf("error must be the removal hint naming the builtin replacement, got: %v", err)
+		}
+		if plan.Name != "nono" || plan.Known || plan.Native {
+			t.Errorf("plan should be a bare named unknown: %+v", plan)
+		}
+	})
 }
 
 func TestResolveSandboxPlanUnknownProfileErrors(t *testing.T) {
@@ -170,8 +215,8 @@ func TestDefaultPolicyRef(t *testing.T) {
 	custom := config.LauncherConfig{Sandbox: config.SandboxConfig{
 		DefaultProfile: "builtin",
 		Profiles: map[string]config.SandboxProfile{
-			"builtin": {Command: []string{"{{self}}", "sandbox", "run", "--profile", "strict", "--", "{{inner_cmd}}"}},
-			"nono":    {Command: []string{"nono", "--", "{{inner_cmd}}"}},
+			"builtin":     {Command: []string{"{{self}}", "sandbox", "run", "--profile", "strict", "--", "{{inner_cmd}}"}},
+			"ext-sandbox": {Command: []string{"ext-sandbox", "--", "{{inner_cmd}}"}},
 		},
 	}}
 	if got := defaultPolicyRef(custom); got != "strict" {
@@ -179,7 +224,7 @@ func TestDefaultPolicyRef(t *testing.T) {
 	}
 
 	// Opaque or unconfigured default launcher: "" means the default policy.
-	custom.Sandbox.DefaultProfile = "nono"
+	custom.Sandbox.DefaultProfile = "ext-sandbox"
 	if got := defaultPolicyRef(custom); got != "" {
 		t.Errorf("opaque launcher: defaultPolicyRef = %q, want empty", got)
 	}

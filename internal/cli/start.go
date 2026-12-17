@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -309,8 +310,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// (~/.config/omac/sidecar.json). User-global skills register once,
 	// globally; workdir-local skills register per-workdir. We load both
 	// and merge them with the workdir layer winning on name collision
-	// (same precedence as skillsource). Auto-deregister still operates
-	// on the workdir layer only — see autoDeregisterMissing.
+	// (same precedence as skillsource).
 	workdirReg, err := registry.Load(env.Workdir)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+": registry:", err)
@@ -322,28 +322,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		return ExitIOError
 	}
 
-	// 2a. Auto-deregister skills whose source directory has vanished.
-	//     This is the only drift we silently fix; the user asked for
-	//     a log line and a hint about purging the leftover state, but
-	//     no exit-non-zero. Secrets and skill-config entries are
-	//     intentionally KEPT so an accidental `rm -rf` on the skills
-	//     dir doesn't lose values; the hint tells the user how to
-	//     purge them later.
-	pruned, err := autoDeregisterMissing(env, workdirReg, false)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister:", err)
+	if !deregisterVanished(env, prefix, workdirReg, false, harness) ||
+		!deregisterVanished(env, prefix, globalReg, true, harness) {
 		return ExitIOError
-	}
-	globalPruned, err := autoDeregisterMissing(env, globalReg, true)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister (global):", err)
-		return ExitIOError
-	}
-	for _, p := range append(pruned, globalPruned...) {
-		fmt.Fprintf(env.Stderr,
-			"[info] %s: skill directory missing on disk; auto-deregistered. "+
-				"Stored secrets and config remain. To purge: omac deregister --purge-secrets --purge-fields %s\n",
-			p, p)
 	}
 
 	// Harness scoping: drop registry entries whose skill dir belongs to
@@ -554,9 +535,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 
 	// Per-session sandbox temp dir. Bun-built harnesses (opencode) extract
 	// an embedded runtime into TMPDIR at startup; the sandbox must grant
-	// read+write on it (the nono profile does, via {{tmpdir}}) AND the inner
-	// command must see it as TMPDIR (set in `extra` below). We create a
-	// fresh, isolated dir per launch and remove it on exit.
+	// read+write on it (the builtin profile does, via {{tmpdir_flags}}) AND
+	// the inner command must see it as TMPDIR (set in `extra` below). We
+	// create a fresh, isolated dir per launch and remove it on exit.
 	sandboxTmp, err := os.MkdirTemp("", "omac-sandbox-tmp-")
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+": sandbox temp dir:", err)
@@ -667,8 +648,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// 7. Open both listeners (Unix socket + ephemeral 127.0.0.1 TCP) and
 	//    mount routes. We always bind both so clients can pick whichever
 	//    transport their environment permits — see internal/facade for
-	//    the rationale (proxy-mode Seatbelt blocks AF_UNIX connect on
-	//    macOS, and `--open-port` is the documented escape hatch).
+	//    the rationale (TCP needs no filesystem grant; sandboxes whose
+	//    network rules deny AF_UNIX without a path grant leave only the
+	//    `--open-port` transport).
 	f := facade.New(
 		socketPath,
 		"127.0.0.1:0",
@@ -825,7 +807,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
 			}
 		}
-		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxrun.WatchTuning{
+		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxTmp, sandboxrun.WatchTuning{
 			FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 			FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 		})
@@ -846,13 +828,13 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// facade and the supervised sidecars in order.
 
 	// Extra env passed into the sandbox runtime's own process environment.
-	// The runtime is expected to propagate parent env to the inner process
-	// (nono's default behavior; controllable via the profile's
-	// `environment.allow_vars` field — if set, OMAC_* must be in it).
+	// The native runtime is expected to propagate parent env to the inner
+	// process (controllable via the profile's `environment.allow_vars`
+	// field — if set, OMAC_* must be in it).
 	//
 	// Both transports are advertised to the sandbox. Clients should
-	// prefer OMAC_<SKILL>_BASE (TCP-based by default; that is what works
-	// under nono proxy mode), and fall back to OMAC_<SKILL>_SOCKET_BASE
+	// prefer OMAC_<SKILL>_BASE (TCP-based by default; TCP works in every
+	// sandboxing mode), and fall back to OMAC_<SKILL>_SOCKET_BASE
 	// for environments that prefer Unix sockets.
 	extra := map[string]string{
 		"OMAC_SOCKET":             socketPath,
@@ -864,9 +846,10 @@ func runLaunch(env *Env, opts launchOpts) int {
 		"OMAC_HARNESS":            harness.Name,
 		"OMAC_HARNESS_SKILLS_DIR": harness.WorkdirSkillsDir(),
 		// Point the inner command at the sandbox-granted temp dir. The
-		// nono profile grants RW on this path via {{tmpdir}}; exporting it
-		// as TMPDIR is what makes Bun-built harnesses (opencode) extract
-		// their runtime into a writable, allowed location.
+		// builtin profile grants RW on this path via {{tmpdir_flags}};
+		// exporting it as TMPDIR is what makes Bun-built harnesses
+		// (opencode) extract their runtime into a writable, allowed
+		// location.
 		"TMPDIR": sandboxTmp,
 	}
 	if ocPin != nil {
@@ -1186,73 +1169,120 @@ func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[
 	}
 }
 
-// autoDeregisterMissing prunes registry entries whose skill directory
-// no longer exists on disk. Returns the names of skills that were
-// pruned, in the order they appeared in the registry. Secrets and
-// skill-config entries are deliberately NOT touched: an accidental
-// `rm -rf` shouldn't lose values.
+// deregisterVanished removes the registrations in reg that harness can load
+// and whose omac.yaml is gone, and reports each one. Reports false after
+// printing the error when the registry could not be updated.
+func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global bool, harness config.Harness) bool {
+	pruned, err := autoDeregisterMissing(env, reg, global, loadableBy(harness))
+	if err != nil {
+		label := "auto-deregister"
+		if global {
+			label += " (global)"
+		}
+		fmt.Fprintln(env.Stderr, prefix+": "+label+":", err)
+		return false
+	}
+	for _, e := range pruned {
+		vanished := skillCopyOf(e, skillDirOf(env.Workdir, e), env.Workdir)
+		fmt.Fprintf(env.Stderr,
+			"[info] %s: %s not found; registration removed. Its stored secrets and settings were kept. If the folder comes back, register it again: %s\n",
+			e.Name, vanished.displayMetaPath(), vanished.registerCmd())
+	}
+	return true
+}
+
+// skillDirOf is the absolute folder of e's skill. Workdir-local entries store
+// it relative to the workdir, user-global entries as an absolute path.
+func skillDirOf(workdir string, e registry.Entry) string {
+	if filepath.IsAbs(e.SkillDir) {
+		return e.SkillDir
+	}
+	return filepath.Join(workdir, e.SkillDir)
+}
+
+// skillFolderGone reports whether the skill at absDir has been deleted: its
+// omac.yaml does not exist. A folder without omac.yaml counts too, because
+// nothing is left to repair and register again. err is any other failure of
+// the check, such as a folder omac may not read. Such a skill is not gone:
+// the skill checks report it.
+func skillFolderGone(absDir string) (gone bool, err error) {
+	_, err = os.Stat(filepath.Join(absDir, config.MetaFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+// everySkill is the prune scope of `omac deregister --prune`.
+func everySkill(string) bool { return true }
+
+// loadableBy is the prune scope of a launch: the skill folders harness loads
+// skills from. A launch leaves the registrations of other harnesses alone.
+func loadableBy(harness config.Harness) func(absDir string) bool {
+	return func(absDir string) bool { return skillsource.DirInHarnessScope(absDir, harness) }
+}
+
+// autoDeregisterMissing removes the registry entries in scope whose skill
+// folder is gone (see skillFolderGone) from the layer reg was loaded from,
+// and returns them. Secrets and skill-config entries are deliberately NOT
+// touched: an accidental `rm -rf` shouldn't lose values.
 //
-// The `global` flag selects which layer is being reconciled: the
-// user-global registry (~/.config/omac/sidecar.json) or the workdir
-// registry. Workdir-relative SkillDir paths only occur in the workdir
-// layer; global entries always store absolute paths, so joining with
-// env.Workdir for a non-absolute path is harmless either way.
-//
-// Operates under the matching flock so concurrent `omac register`
-// calls don't race with us.
-func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]string, error) {
-	if len(reg.Registered) == 0 {
+// reg only tells whether there is anything to do, so a launch with no
+// deleted skill takes no lock. The decision itself is made again under the
+// registry lock on the reloaded registry: a parallel `omac register` may have
+// restored or moved a skill since reg was loaded. reg is updated to the
+// registry as saved.
+func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool, inScope func(absDir string) bool) ([]registry.Entry, error) {
+	if !slices.ContainsFunc(reg.Registered, func(e registry.Entry) bool {
+		dir := skillDirOf(env.Workdir, e)
+		gone, _ := skillFolderGone(dir)
+		return gone && inScope(dir)
+	}) {
 		return nil, nil
 	}
-	var pruned []string
-	var keep []registry.Entry
-	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(env.Workdir, absDir)
-		}
-		// We require both the directory AND its omac.yaml to still
-		// exist; either alone is "broken", but a missing omac.yaml
-		// would have been caught later anyway. Treating both cases as
-		// "skill is gone" is simpler.
-		if _, err := os.Stat(filepath.Join(absDir, config.MetaFileName)); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				pruned = append(pruned, e.Name)
-				continue
-			}
-			return nil, fmt.Errorf("stat %s: %w", e.Name, err)
-		}
-		keep = append(keep, e)
-	}
-	if len(pruned) == 0 {
-		return nil, nil
-	}
-	reload := func() (*registry.Registry, error) { return registry.Load(env.Workdir) }
-	persist := func(r *registry.Registry) error { return registry.Save(env.Workdir, r) }
-	lock := func(fn func() error) error { return registry.WithLock(env.Workdir, fn) }
-	if global {
-		reload = registry.LoadGlobal
-		persist = registry.SaveGlobal
-		lock = registry.WithGlobalLock
-	}
-	if err := lock(func() error {
-		// Re-load under the lock and re-apply the prune. Don't reuse
-		// the in-memory reg (it might be stale relative to a parallel
-		// `omac register`).
-		fresh, err := reload()
+	var removed []registry.Entry
+	if err := withRegistryLock(env.Workdir, global, func() error {
+		fresh, err := loadRegistry(env.Workdir, global)
 		if err != nil {
 			return err
 		}
-		for _, name := range pruned {
-			fresh.Remove(name)
+		removed, _ = dropVanished(env.Workdir, fresh, inScope)
+		reg.Registered = fresh.Registered
+		if len(removed) == 0 {
+			return nil
 		}
-		return persist(fresh)
+		return saveRegistry(env.Workdir, global, fresh)
 	}); err != nil {
 		return nil, err
 	}
-	// Update caller's view so subsequent steps don't iterate pruned skills.
-	reg.Registered = keep
-	return pruned, nil
+	return removed, nil
+}
+
+// uncheckedSkill is a registration whose skill folder could not be checked.
+type uncheckedSkill struct {
+	Entry registry.Entry
+	Err   error
+}
+
+// dropVanished removes from reg every entry in scope whose skill folder is
+// gone. It returns the removed entries, and the entries it kept because their
+// folder could not be checked. Callers hold the registry lock.
+func dropVanished(workdir string, reg *registry.Registry, inScope func(absDir string) bool) (removed []registry.Entry, unchecked []uncheckedSkill) {
+	reg.Registered = slices.DeleteFunc(reg.Registered, func(e registry.Entry) bool {
+		dir := skillDirOf(workdir, e)
+		if !inScope(dir) {
+			return false
+		}
+		gone, err := skillFolderGone(dir)
+		if err != nil {
+			unchecked = append(unchecked, uncheckedSkill{Entry: e, Err: err})
+		}
+		if gone {
+			removed = append(removed, e)
+		}
+		return gone
+	})
+	return removed, unchecked
 }
 
 // mergeRegistries returns a registry whose entries are the union of the
@@ -1314,11 +1344,7 @@ func filterRegistryByHarness(reg *registry.Registry, workdir string, harness con
 	}
 	out := &registry.Registry{Version: reg.Version}
 	for _, e := range reg.Registered {
-		dir := e.SkillDir
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(workdir, dir)
-		}
-		if skillsource.DirInHarnessScope(dir, harness) {
+		if skillsource.DirInHarnessScope(skillDirOf(workdir, e), harness) {
 			out.Registered = append(out.Registered, e)
 		}
 	}
@@ -1382,10 +1408,7 @@ func preflightSkills(opts skillstate.Options, reg *registry.Registry, workdir st
 	var broken []brokenSkill
 	gateable := make([]skillstate.Armed, 0, len(reg.Registered))
 	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(workdir, absDir)
-		}
+		absDir := skillDirOf(workdir, e)
 		var a skillstate.Armed
 		var probs []skillstate.Problem
 		if skipUnregistered {

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 func TestParseFlagsAllowUnixDir(t *testing.T) {
@@ -314,7 +316,7 @@ func TestPromptDefaultsWhenObjectPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !p.Network.PromptEnabled() {
-		t.Error("prompt object present means enabled (nono semantics)")
+		t.Error("prompt object present means enabled")
 	}
 	if p.Network.PromptTimeoutSecs() != DefaultPromptTimeoutSecs {
 		t.Errorf("timeout = %d", p.Network.PromptTimeoutSecs())
@@ -1317,6 +1319,26 @@ func TestFilterEnvDenyVars(t *testing.T) {
 	got = envMap(FilterEnv(environ, []string{"HOME", "EDITOR"}, nil, nil))
 	if got["EDITOR"] != "vim" {
 		t.Error("nil deny_vars must not strip anything")
+	}
+}
+
+func TestEnvDeniedReportsProfileMatchForHiddenConfigMarker(t *testing.T) {
+	if !EnvDenied(pathutil.HiddenConfigDirsEnv, []string{"OMAC_*"}) {
+		t.Error("EnvDenied must report the profile's OMAC_* match for the hidden-config marker")
+	}
+}
+
+func TestFilterEnvRetainsHiddenConfigMarker(t *testing.T) {
+	injected := map[string]string{
+		pathutil.HiddenConfigDirsEnv: "/home/u/.config/omac",
+		"OMAC_BASE":                  "http://127.0.0.1:1/x",
+	}
+	got := envMap(FilterEnv(nil, []string{"HOME"}, []string{"OMAC_*"}, injected))
+	if got[pathutil.HiddenConfigDirsEnv] != "/home/u/.config/omac" {
+		t.Errorf("hidden config marker = %q, want /home/u/.config/omac", got[pathutil.HiddenConfigDirsEnv])
+	}
+	if _, ok := got["OMAC_BASE"]; ok {
+		t.Error("deny_vars must still strip the injected OMAC_BASE")
 	}
 }
 
