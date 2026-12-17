@@ -11,6 +11,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
@@ -44,13 +45,13 @@ func outsideBaselineCacheHome(t *testing.T) string {
 
 func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	sandboxTmp := t.TempDir()
+	scratch := privatetmp.Dirs{Temp: t.TempDir(), Cache: t.TempDir()}
 	readWrite := &sandboxprofile.Profile{Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite}}
 
 	refuse := func(t *testing.T, policy *sandboxprofile.Profile, workdir string) (int, string) {
 		t.Helper()
 		var stderr bytes.Buffer
-		code := refuseCacheRootInsideWritableGrants(&stderr, "start", policy, false, workdir, sandboxTmp)
+		code := refuseCacheRootInsideWritableGrants(&stderr, "start", policy, false, workdir, scratch)
 		return code, stderr.String()
 	}
 
@@ -76,12 +77,12 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 	})
 
 	t.Run("refuses when the root is inside the sandbox tmp", func(t *testing.T) {
-		t.Setenv("XDG_CACHE_HOME", filepath.Join(sandboxTmp, "cache"))
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(scratch.Temp, "cache"))
 		code, msg := refuse(t, readWrite, outsideWorkdir)
 		if code != ExitConfigInvalid {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
 		}
-		if !strings.Contains(msg, sandboxTmp) {
+		if !strings.Contains(msg, scratch.Temp) {
 			t.Errorf("message lacks the sandbox tmp grant: %q", msg)
 		}
 	})
@@ -227,10 +228,18 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses when the root is inside the session's cache directory", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(scratch.Cache, "xdg"))
+		code, msg := refuse(t, readWrite, outsideWorkdir)
+		if code != ExitConfigInvalid {
+			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+		}
+	})
+
 	t.Run("allows when no sandbox will run", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))
 		var stderr bytes.Buffer
-		if code := refuseCacheRootInsideWritableGrants(&stderr, "start", readWrite, true, outsideWorkdir, sandboxTmp); code != ExitOK {
+		if code := refuseCacheRootInsideWritableGrants(&stderr, "start", readWrite, true, outsideWorkdir, scratch); code != ExitOK {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitOK, stderr.String())
 		}
 		if stderr.Len() != 0 {
@@ -278,7 +287,7 @@ func TestWritableGrantsCoverResolveGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate := writableGrants(policy, workdir, "/omac-gate-test-outside-sandbox-tmp")
+	gate := writableGrants(policy, workdir, privatetmp.Dirs{Temp: "/omac-gate-test-outside-sandbox-tmp"})
 	for _, path := range append(append([]string{}, grants.WritePaths...), grants.AllowPaths...) {
 		covered := false
 		for _, grant := range gate {

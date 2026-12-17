@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
@@ -50,7 +51,7 @@ func TestProtectedWatchPresentationAndRawLookup(t *testing.T) {
 	checker := sandboxrun.UnrestrictedProtectedPathSet()
 	p := &sandboxprofile.Profile{}
 	p.Workdir.Access = sandboxprofile.AccessReadWrite
-	w, _, err := startProtectedWatch(&Env{}, a, checker, sandboxPlan{Native: true, Policy: p}, []string{"omac", "sandbox", "run", "--", "true"}, wd, t.TempDir(), sandboxrun.WatchTuning{})
+	w, _, err := startProtectedWatch(&Env{}, a, checker, sandboxPlan{Native: true, Policy: p}, []string{"omac", "sandbox", "run", "--", "true"}, wd, privatetmp.Dirs{Temp: t.TempDir()}, sandboxrun.WatchTuning{})
 	if err != nil || w == nil {
 		t.Fatalf("watch did not start: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -28,15 +29,15 @@ import (
 // for this launch: the policy's write/allow/unix-dir grants, the platform
 // baseline's write paths (which every launch gets, resolved policy or
 // not), the workdir when its access mode grants write, and the per-launch
-// sandbox tmp. With a nil policy (an external launcher, or resolution
+// scratch directories. With a nil policy (an external launcher, or resolution
 // failed) the profile's own grants are unknown, so the workdir, the
-// baseline writes and the tmp are checked; a launcher that applies no
+// baseline writes and the scratch directories are checked; a launcher that applies no
 // omac baseline can be over-refused. Not checked: harness runtime-dir
 // grants, git worktree admin grants, flags a custom launcher command
 // template adds (--allow, --write, --workdir-access), and learn mode —
 // and a direct `omac sandbox run` never runs this gate. The cache scope
 // leaf is injected below the root after this check and cannot contain it.
-func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy *sandboxprofile.Profile, skip bool, workdir, sandboxTmp string) int {
+func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy *sandboxprofile.Profile, skip bool, workdir string, scratch privatetmp.Dirs) int {
 	if skip {
 		return ExitOK
 	}
@@ -44,7 +45,7 @@ func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy 
 	if err != nil {
 		return ExitOK // a relative XDG_CACHE_HOME is the preflight's to refuse
 	}
-	for _, grant := range writableGrants(policy, workdir, sandboxTmp) {
+	for _, grant := range writableGrants(policy, workdir, scratch) {
 		if !pathutil.Under(grant, root) {
 			continue
 		}
@@ -63,8 +64,8 @@ func refuseCacheRootInsideWritableGrants(stderr io.Writer, label string, policy 
 // writableGrants expands the directories a launch under the given policy
 // grants the sandboxed harness read-write (see the gate's comment for what
 // this deliberately leaves out).
-func writableGrants(policy *sandboxprofile.Profile, workdir, sandboxTmp string) []string {
-	raw := []string{sandboxTmp}
+func writableGrants(policy *sandboxprofile.Profile, workdir string, scratch privatetmp.Dirs) []string {
+	raw := scratch.Paths()
 	// The baseline writes apply to every launch, resolved policy or not
 	// (resolveGrants starts from base.Write for every policy), so the
 	// gate checks them unconditionally; a launcher that applies no omac
