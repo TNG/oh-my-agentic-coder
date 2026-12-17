@@ -4,66 +4,78 @@
 // resolved protected paths that the facade (running in the parent
 // process) consults to answer "is this path protected?" queries from
 // the agent. The grants themselves are resolved inside the child
-// (`omac sandbox run`), but the protected set is cheap to re-derive
-// from the profile file: it needs only path expansion (no existence
-// checks, no walks), so the parent duplicates only the light part.
+// (`omac sandbox run`). The parent derives the path entries from the
+// profile file and takes the files protected by name from its own
+// launch scan (AddLaunchScan).
 package sandboxrun
 
 import (
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
 // ProtectedPathSet answers whether a given absolute path lies under any
 // protected path. It is the facade-side counterpart to the Grants
-// computed by ResolveGrants. Launch-derived entries are immutable; the
-// mid-session watch appends dynamic entries via Add. Safe for
-// concurrent use.
+// computed by ResolveGrants. The entries derived from the profile are
+// immutable; AddLaunchScan and the mid-session watch (Add) append the
+// rest. Safe for concurrent use.
 type ProtectedPathSet struct {
-	// entries are the expanded protected paths (absolute).
-	entries []string
-	// rule tags which layer each entry came from, parallel to entries.
-	// "baseline" for the platform default set, "profile" for user deny
-	// entries. This is a coarse tag — the goal is "tell the agent which
-	// knob to turn," not a full audit trail.
-	rules []string
-	// dyn* hold the entries Add appends while the session runs:
-	// protected-pattern matches created after launch. Guarded by dynMu.
-	dynMu      sync.Mutex
-	dynEntries []string
-	dynRules   []string
+	// ignoreCase is set where the disk treats /proj/.ENV and /proj/.env
+	// as the same file, as a default macOS disk does. Entries are then
+	// stored lower-cased.
+	ignoreCase bool
+
+	profileEntries []protectedEntry
+
+	mu          sync.Mutex
+	nameRules   []nameRule
+	lateEntries []protectedEntry
+}
+
+// protectedEntry protects path and everything below it. The rule is one
+// of the sandboxdeny.Rule* values.
+type protectedEntry struct {
+	path, rule string
+}
+
+// nameRule matches the paths the sandbox hides below one folder that was
+// too large to scan.
+type nameRule struct {
+	matches *regexp.Regexp
+	rule    string
 }
 
 // NewProtectedPathSet derives the protected set from a resolved profile.
 // It re-derives the baseline + user deny paths the same way
-// ResolveGrants does, but skips existence filtering and glob walks
-// (those need the workdir and granted trees; the facade doesn't have
-// them). Baseline and explicit path-form denies are enough to answer
-// "is this the kind of path the sandbox protects?" for the agent.
+// ResolveGrants does, but skips existence filtering. Files protected by
+// their name need a walk of the workdir and granted trees; AddLaunchScan
+// adds those.
 func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
-	base := sandboxprofile.PlatformBaseline()
-	protected := sandboxprofile.EffectiveProtectedPaths(base, p.Filesystem.OverrideDeny)
+	return newProtectedPathSet(p, runtime.GOOS == "darwin")
+}
 
-	set := &ProtectedPathSet{}
-	for _, pp := range protected {
+func newProtectedPathSet(p *sandboxprofile.Profile, ignoreCase bool) *ProtectedPathSet {
+	base := sandboxprofile.PlatformBaseline()
+	set := &ProtectedPathSet{ignoreCase: ignoreCase}
+	for _, pp := range sandboxprofile.EffectiveProtectedPaths(base, p.Filesystem.OverrideDeny) {
 		if exp, err := sandboxprofile.ExpandPath(pp); err == nil {
-			set.entries = append(set.entries, exp)
-			set.rules = append(set.rules, "baseline")
+			set.profileEntries = append(set.profileEntries, set.entry(exp, sandboxdeny.RuleBuiltinPath))
 		}
 	}
-	// User path-form denies (globs are skipped — they need a walk). Shared
-	// with ResolveGrants via pathFormDenies so both agree on which paths
-	// count as explicitly denied.
+	// Shared with ResolveGrants via pathFormDenies so both agree on which
+	// paths count as explicitly denied.
 	for _, exp := range pathFormDenies(p.Filesystem.Deny, nil) {
-		set.entries = append(set.entries, exp)
-		set.rules = append(set.rules, "profile")
+		set.profileEntries = append(set.profileEntries, set.entry(exp, sandboxdeny.RuleProfilePath))
 	}
 	for _, lit := range literalDenies(p) {
-		set.entries = append(set.entries, lit)
-		set.rules = append(set.rules, "profile")
+		set.profileEntries = append(set.profileEntries, set.entry(lit, sandboxdeny.RuleProfilePath))
 	}
 	return set
 }
@@ -74,7 +86,84 @@ func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
 // "/". Reporting the profile's static set during a learn session would tell
 // the agent that a genuinely missing file was blocked by the sandbox, which
 // is the confusion GET /sandbox/denied exists to remove.
-func UnrestrictedProtectedPathSet() *ProtectedPathSet { return &ProtectedPathSet{} }
+func UnrestrictedProtectedPathSet() *ProtectedPathSet {
+	return &ProtectedPathSet{ignoreCase: runtime.GOOS == "darwin"}
+}
+
+func (s *ProtectedPathSet) entry(path, rule string) protectedEntry {
+	return protectedEntry{path: s.comparable(path), rule: rule}
+}
+
+func (s *ProtectedPathSet) comparable(path string) string {
+	path = filepath.Clean(path)
+	if s.ignoreCase {
+		return strings.ToLower(path)
+	}
+	return path
+}
+
+func (e protectedEntry) covers(comparablePath string) bool {
+	return comparablePath == e.path || strings.HasPrefix(comparablePath, e.path+string(filepath.Separator))
+}
+
+// AddLaunchScan records what the launch scan found: the files and
+// folders the sandbox hides because of their name, and the folders it
+// hides by a name rule because they were too large to scan. Nil-safe.
+func (s *ProtectedPathSet) AddLaunchScan(scan *ProtectedScan) {
+	if s == nil || scan == nil {
+		return
+	}
+	nameRules := s.nameRulesFor(scan)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, match := range scan.Matches {
+		rule := scan.nameRuleOf(filepath.Base(match))
+		if rule == "" {
+			// A filesystem.deny entry with a path, which the scan lists
+			// among its matches as well.
+			rule = sandboxdeny.RuleProfilePath
+		}
+		// Many tools report the resolved path of a symlinked folder.
+		for _, spelling := range pathForms(match) {
+			s.lateEntries = append(s.lateEntries, s.entry(spelling, rule))
+		}
+	}
+	s.nameRules = append(s.nameRules, nameRules...)
+}
+
+// nameRulesFor compiles the expressions the sandbox itself hides paths
+// with, built-in names first so that they win over a profile entry for
+// the same name.
+func (s *ProtectedPathSet) nameRulesFor(scan *ProtectedScan) []nameRule {
+	// (?s): the sandbox's "." also matches a newline in a name.
+	flags := "(?s)"
+	if s.ignoreCase {
+		flags = "(?si)"
+	}
+	var rules []nameRule
+	for _, names := range []struct {
+		globs []string
+		rule  string
+	}{
+		{scan.builtinNames, sandboxdeny.RuleBuiltinName},
+		{scan.profileNames, sandboxdeny.RuleProfileName},
+	} {
+		for _, root := range scan.ByNameRoots {
+			for _, form := range pathForms(root) {
+				exprs, err := sbplNameRegex(form, names.globs)
+				if err != nil {
+					continue
+				}
+				for _, expr := range exprs {
+					if re, err := regexp.Compile(flags + expr); err == nil {
+						rules = append(rules, nameRule{matches: re, rule: names.rule})
+					}
+				}
+			}
+		}
+	}
+	return rules
+}
 
 // Add records a protected-pattern path discovered while the session runs
 // (the mid-session watch). The kernel mask was fixed at launch, so the
@@ -84,33 +173,38 @@ func (s *ProtectedPathSet) Add(absPath, rule string) {
 	if s == nil {
 		return
 	}
-	s.dynMu.Lock()
-	defer s.dynMu.Unlock()
-	s.dynEntries = append(s.dynEntries, filepath.Clean(absPath))
-	s.dynRules = append(s.dynRules, rule)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lateEntries = append(s.lateEntries, s.entry(absPath, rule))
 }
 
 // IsProtected reports whether absPath lies under (or equals) any
-// protected entry. Returns the rule tag of the first match.
+// protected entry, and the rule that protects it. The path is compared
+// as written, without following symlinks.
 func (s *ProtectedPathSet) IsProtected(absPath string) (rule string, ok bool) {
 	if s == nil {
 		return "", false
 	}
-	// Normalize: clean the path but don't follow symlinks (the agent
-	// queries with the path it tried; we match lexically).
-	absPath = filepath.Clean(absPath)
-	for i, entry := range s.entries {
-		entry = filepath.Clean(entry)
-		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
-			return s.rules[i], true
+	path := s.comparable(absPath)
+	for _, e := range s.profileEntries {
+		if e.covers(path) {
+			return e.rule, true
 		}
 	}
-	s.dynMu.Lock()
-	defer s.dynMu.Unlock()
-	for i, entry := range s.dynEntries {
-		entry = filepath.Clean(entry)
-		if absPath == entry || strings.HasPrefix(absPath, entry+string(filepath.Separator)) {
-			return s.dynRules[i], true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A name rule also hides files created during the session, so it
+	// outranks a mid-session report for the same path.
+	for _, r := range s.nameRules {
+		if r.matches.MatchString(path) {
+			return r.rule, true
+		}
+	}
+	// The latest report about a path wins: a file reported mid-session is
+	// readable, whatever the launch scan found at that path.
+	for _, e := range slices.Backward(s.lateEntries) {
+		if e.covers(path) {
+			return e.rule, true
 		}
 	}
 	return "", false

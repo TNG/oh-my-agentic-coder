@@ -45,10 +45,23 @@ type Text struct {
 	MidSessionNote string
 }
 
-// RuleMidSession tags a protected-pattern match created after the
-// sandbox launched: the launch-fixed mask does not cover it, so the
-// file is readable until the session is restarted.
-const RuleMidSession = "mid-session"
+// The rule in a GET /sandbox/denied answer says who protects the path
+// and how it was matched. The sandbox profile's filesystem.deny list is
+// the source of the "profile" rules; omac's own defaults, which
+// filesystem.override_deny can lift, are the source of the "builtin"
+// ones. A path rule matches one location, a name rule matches a file
+// or folder name anywhere in the granted folders.
+const (
+	RuleBuiltinPath = "builtin-path"
+	RuleBuiltinName = "builtin-name"
+	RuleProfilePath = "profile-path"
+	RuleProfileName = "profile-name"
+
+	// RuleMidSession tags a protected-pattern match created after the
+	// sandbox launched: the launch-fixed mask does not cover it, so the
+	// file is readable until the session is restarted.
+	RuleMidSession = "mid-session"
+)
 
 // Default returns the compiled-in denial text. Neutral wording: never
 // classifies the protected resource as a "secret" or "credential" —

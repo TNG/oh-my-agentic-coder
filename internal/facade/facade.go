@@ -208,9 +208,9 @@ type Facade struct {
 }
 
 // ProtectedPathChecker reports whether a given absolute path is covered
-// by the sandbox's protected-paths set. Rule is a short, neutral tag
-// identifying which policy layer denied it (e.g. "baseline",
-// "profile"). Returns ok=false when the path is not protected.
+// by the sandbox's protected-paths set. Rule is one of the
+// sandboxdeny.Rule* values. Returns ok=false when the path is not
+// protected.
 type ProtectedPathChecker interface {
 	IsProtected(absPath string) (rule string, ok bool)
 }

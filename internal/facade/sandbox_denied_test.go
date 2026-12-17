@@ -23,7 +23,7 @@ func (s stubChecker) IsProtected(absPath string) (rule string, ok bool) {
 func TestSandboxDeniedProtected(t *testing.T) {
 	f := &Facade{
 		ProtectedPathChecker: stubChecker{protected: map[string]string{
-			"/home/u/.aws/credentials": "baseline",
+			"/home/u/.aws/credentials": sandboxdeny.RuleBuiltinPath,
 		}},
 	}
 	req := httptest.NewRequest(http.MethodGet, "/sandbox/denied?path=/home/u/.aws/credentials", nil)
@@ -48,8 +48,8 @@ func TestSandboxDeniedProtected(t *testing.T) {
 	if !resp.Denied {
 		t.Error("denied = false; want true")
 	}
-	if resp.Rule != "baseline" {
-		t.Errorf("rule = %q; want baseline", resp.Rule)
+	if resp.Rule != sandboxdeny.RuleBuiltinPath {
+		t.Errorf("rule = %q; want %q", resp.Rule, sandboxdeny.RuleBuiltinPath)
 	}
 	if !strings.Contains(strings.ToLower(resp.Note), "intentionally") {
 		t.Errorf("note lacks deterrent wording: %q", resp.Note)
