@@ -1,0 +1,59 @@
+package sandboxrun
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+)
+
+// privateTempEnv points the session at its own temp directory and, when it
+// has one, at its own cache directory.
+func privateTempEnv(f *sandboxprofile.Flags) map[string]string {
+	if f.PrivateTmp == "" {
+		return nil
+	}
+	env := map[string]string{"TMPDIR": f.PrivateTmp}
+	if f.PrivateCache != "" {
+		env[privatetmp.SuffixEnv] = filepath.Base(f.PrivateTmp)
+	}
+	return env
+}
+
+// checkPrivateDirs stops a launch whose private directories are missing:
+// grant resolution would drop them without a word, and the session would
+// start with TMPDIR pointing at a folder it cannot use.
+func checkPrivateDirs(f *sandboxprofile.Flags) error {
+	for _, dir := range []string{f.PrivateTmp, f.PrivateCache} {
+		if dir == "" {
+			continue
+		}
+		info, err := os.Stat(dir)
+		if err == nil && !info.IsDir() {
+			err = errors.New("not a directory")
+		}
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		if err != nil {
+			return fmt.Errorf("private temp directory %s: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+// injectedFirst looks a variable up in the values the child will get before
+// falling back to this process's environment.
+func injectedFirst(injected map[string]string, getenv func(string) string) func(string) string {
+	return func(key string) string {
+		if v, ok := injected[key]; ok {
+			return v
+		}
+		return getenv(key)
+	}
+}

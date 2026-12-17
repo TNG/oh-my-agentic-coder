@@ -93,6 +93,10 @@ func Run(opts Options) int {
 		return 1
 	}
 
+	if err := checkPrivateDirs(opts.Flags); err != nil {
+		return fail("%v", err)
+	}
+
 	// WithScaffold: this is the launch path — the child the default
 	// launcher template invokes — so first run creates the user's editable
 	// default.json in sandboxprofile.ProfileDir. Every inspection
@@ -153,7 +157,8 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	maps.Copy(cacheEnv, toolBinPathEnv(cacheEnv, os.Getenv))
-	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), os.Getenv))
+	maps.Copy(cacheEnv, privateTempEnv(opts.Flags))
+	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), injectedFirst(cacheEnv, os.Getenv)))
 
 	// Learn mode: lift filesystem restrictions (network/env filtering
 	// stay active) and record the folders the session touches. The
