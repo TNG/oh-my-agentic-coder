@@ -13,6 +13,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/keychain"
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 	"github.com/TNG/oh-my-agentic-coder/internal/prefs"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
@@ -147,6 +148,12 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 		osSection = "macOS"
 		redirect("TMPDIR")
 		check(osSection, must(runtimeDirBase()), "runtimeDirBase")
+		// A session's temp and cache folder lie in the per-user temp and
+		// cache directory, which the page cannot spell as a fixed path; it
+		// names them by the folder name.
+		if body, _ := markdownSection(doc, osSection); !strings.Contains(body, "`"+privatetmp.NamePrefix+"*`") {
+			t.Errorf("%s: section %q does not mention the folders `%s*` (written by privatetmp.Create); update the page", uninstallDoc, osSection, privatetmp.NamePrefix)
+		}
 	}
 	for _, xdg := range []bool{false, true} {
 		if xdg {

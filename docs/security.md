@@ -279,13 +279,14 @@ shared file lock so they cannot overwrite each other's choices.
 If no dialog backend is installed, omac falls
 back to the informational dialog and a desktop notification.
 
-The session's own scratch folder does not get these warnings. omac
-creates it when the session starts (`$TMPDIR/omac-sandbox-tmp-<n>` on the
-host), exports it to the agent as `TMPDIR`, and deletes it when the
-session ends. Detections there still reach the audit log; only the dialog
-and the session-end line are skipped. Accepted gap: another process of
-your user that knows the path can write into the folder, for example
-another sandbox on macOS, where `/var/folders` is writable by default.
+The session's own scratch folders do not get these warnings. omac creates
+them when the session starts and deletes them when it ends: a temp folder
+named `omac-sandbox-tmp-<n>`, which the agent sees as `TMPDIR`, and on
+macOS a cache folder of the same name (see
+[Temp and cache folders on macOS](#temp-and-cache-folders-on-macos)).
+Detections there still reach the audit log; only the dialog and the
+session-end line are skipped. Accepted gap: a program of your user that
+runs outside a sandbox and knows the path can write into these folders.
 
 The 10-second scan pauses while a decision dialog is open; a protected
 file created then is caught on the next tick after it closes, except one
@@ -381,8 +382,9 @@ can and cannot access.
 | Shared skills dirs (`~/.config/agents/skills`, `~/.agents/skills`) | read-only | So the agent can read skill descriptions (`SKILL.md`) |
 | Git config (`~/.gitconfig`, `~/.gitignore_global`) | read-only | Read commit settings and global ignores; write access would affect all your repos |
 | System directories (`/usr`, `/bin`, `/lib`, `/etc`, …) | read-only | OS binaries and libraries needed to run any command (`bash`, `git`, `python`, …) |
-| `$TMPDIR` (private per-launch dir) | read + write | Temporary files during the agent's work; on Linux a private tmpfs is mounted over `/tmp` so nothing the agent writes there is visible on the host or to other sessions |
-| Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
+| `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. No other temp folder is reachable. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS `/tmp` and the rest of your per-user temp and cache directory are closed, so the agent cannot read or change what host programs, skill sidecars and other sessions keep there. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
+| `xcrun_db` in your per-user temp directory (macOS) | read-only | The file in which macOS remembers where developer tools are installed. `/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin` read it on every call and print two error lines when they cannot. It is never writable for the agent: those commands run the paths listed in it, also outside the sandbox |
+| Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. Only the socket is granted, not the folder around it, which also holds the sidecars' logs. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
 | `/tmp/omac-pty-<random>` (one folder per session) | read + write + connect (OpenCode harness) | OpenCode runs the agent's shell commands through a helper program that listens on a socket in this folder. omac creates the folder at launch, points OpenCode at it, and removes it when the session ends. If you set `OPENCODE_PTY_SOCKET_DIR` yourself, omac replaces it with this folder. If omac cannot create the folder, for example because `/tmp` is not writable for you, it warns and starts OpenCode without it; shell commands are then slow. A profile that opens all of `/tmp` for socket connections, or sets the network mode to open, lets other sandboxed sessions reach this folder too |
 | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, … | **blocked** | Sensitive credentials |
 | `~/.npmrc` | **blocked**; registry addresses can be shared as a stripped copy | Usually holds an access token. See [Private package registries](./configuration.md#private-package-registries) |
@@ -400,6 +402,44 @@ can and cannot access.
 | Environment variables in `allow_vars` (`OMAC_*`, `HOME`, `PATH`, `LANG`, …) | passed through | Operational minimum |
 | `OMAC_HIDDEN_CONFIG_DIRS` | injected by omac, even if matched by `deny_vars` | Lists omac's config folders hidden in the session so the CLI can explain why it refuses a command. Do not set it yourself. |
 | Other inherited environment variables outside `allow_vars` (cloud secrets, `DOCKER_HOST`, `SSH_AUTH_SOCK`, …) | **stripped** | Not needed and potentially sensitive |
+
+### Temp and cache folders on macOS
+
+macOS gives every user one temp directory and one cache directory, both
+below `/var/folders`. `getconf DARWIN_USER_TEMP_DIR` and
+`getconf DARWIN_USER_CACHE_DIR` print them. Programs outside the sandbox
+keep files there: host tools, skill sidecars and other omac sessions. A
+session therefore gets one folder of its own in each directory and nothing
+else from them:
+
+| What the session gets | Example |
+|---|---|
+| Its temp folder, also set as `TMPDIR` | `/var/folders/ab/…/T/omac-sandbox-tmp-123` |
+| Its cache folder, with the same name | `/var/folders/ab/…/C/omac-sandbox-tmp-123` |
+
+omac creates both folders at launch and deletes them when the session ends.
+This holds for `omac start`, `omac serve` and a direct `omac sandbox run`.
+
+Some programs do not read `TMPDIR` but ask macOS for the temp or cache
+directory, for example code that uses Apple's Foundation library, and the
+module cache of clang and Swift. omac sets `DIRHELPER_USER_DIR_SUFFIX` to the
+folder name, which makes macOS answer with the session's two folders.
+
+Programs that ship with macOS ignore that variable. Three effects are known:
+
+- Plain `mktemp` works because omac puts a small wrapper first on `PATH`. See
+  [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos)
+  for the two cases that bypass it.
+- A developer command in `/usr/bin` prints a message for a tool it has never
+  looked up before. See
+  [Developer tools print an xcrun_db cache error](./troubleshooting.md#developer-tools-print-an-xcrun_db-cache-error-macos).
+- `swift build` needs an option. See
+  [swift build fails in the sandbox](./troubleshooting.md#swift-build-fails-in-the-sandbox-macos).
+
+To give sessions your whole temp and cache directory again, add the two paths
+that the `getconf` commands above print to `filesystem.allow` in your sandbox
+profile. A session then reads and changes the temp files of every program you
+run, which is what the default prevents.
 
 ### OpenCode v2 model state
 

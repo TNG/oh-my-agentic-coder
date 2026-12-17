@@ -371,12 +371,15 @@ curl -H "X-Omac-Facade-Token: $OMAC_FACADE_TOKEN" "$OMAC_MY_SKILL_BASE/status"
 
 `--no-sandbox` skips the OS sandbox and runs your command directly. `--inner bash` replaces the agent with a shell, so you can call the skill by hand. Your sidecar and the facade still start normally.
 
-If a call returns HTTP `503` with the header `X-Omac-Reason: sidecar-down`, your sidecar failed to start or crashed. Its output (stdout and stderr) is captured in a per-project runtime directory under `$TMPDIR`:
+If a call returns HTTP `503` with the header `X-Omac-Reason: sidecar-down`, your sidecar failed to start or crashed. omac captures its output (stdout and stderr) in the session's runtime directory. Read it from a terminal outside the sandbox: the agent cannot read that directory.
 
 ```bash
-# omac creates one omac-<hash> directory per project; if only one is running:
-cat $TMPDIR/omac-*/logs/<skill>.log
+# omac creates one omac-<random> directory per session; if only one is running:
+cat "$TMPDIR"/omac/omac-*/logs/<skill>.log            # macOS
+cat "$XDG_RUNTIME_DIR"/omac/omac-*/logs/<skill>.log   # Linux
 ```
+
+On Linux without `XDG_RUNTIME_DIR` the directory is `~/.local/state/omac/run` instead of `$XDG_RUNTIME_DIR/omac`.
 
 **Too many requests at once.** omac forwards at most 32 requests at a time to one sidecar and queues the rest. The limit is fixed and applies to each sidecar separately. If a call returns HTTP `503` with `X-Omac-Reason: sidecar-busy` and `Retry-After: 1`, your sidecar already had 32 requests in flight and this request waited 5 seconds without getting a turn. Retry after the pause, or make slow routes return sooner. A `text/event-stream` response stops counting as soon as its headers arrive. Every other response counts until it is complete, so long polls, chunked streams and large downloads each hold one of the 32 for their whole duration. `GET` requests to your `health.path` and WebSocket connections do not count.
 
