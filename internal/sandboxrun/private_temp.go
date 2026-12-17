@@ -11,6 +11,27 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
+// createPrivateTemp is replaced in tests: inside an omac session the user's
+// temp and cache directory are closed.
+var createPrivateTemp = privatetmp.Create
+
+// ensurePrivateTemp gives a macOS launch that was handed no pair its own, so
+// a direct `omac sandbox run` is isolated like a session started by
+// `omac start`. cleanup removes only a pair created here: a handed-over pair
+// belongs to the launching command.
+func ensurePrivateTemp(goos string, f *sandboxprofile.Flags) (cleanup func(), err error) {
+	noop := func() {}
+	if goos != "darwin" || f.PrivateTmp != "" {
+		return noop, nil
+	}
+	dirs, err := createPrivateTemp()
+	if err != nil {
+		return noop, err
+	}
+	f.PrivateTmp, f.PrivateCache = dirs.Temp, dirs.Cache
+	return dirs.Remove, nil
+}
+
 // privateTempEnv points the session at its own temp directory and, when it
 // has one, at its own cache directory.
 func privateTempEnv(f *sandboxprofile.Flags) map[string]string {

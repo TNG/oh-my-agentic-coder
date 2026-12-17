@@ -93,6 +93,11 @@ func Run(opts Options) int {
 		return 1
 	}
 
+	removePrivateTemp, err := ensurePrivateTemp(runtime.GOOS, opts.Flags)
+	if err != nil {
+		return fail("private temp directory: %v", err)
+	}
+	defer removePrivateTemp()
 	if err := checkPrivateDirs(opts.Flags); err != nil {
 		return fail("%v", err)
 	}

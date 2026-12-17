@@ -2,7 +2,9 @@ package sandboxrun
 
 import (
 	"bytes"
+	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,6 +25,114 @@ func recordChildEnv(t *testing.T) *[]string {
 	}
 	t.Cleanup(func() { runChild = old })
 	return env
+}
+
+// stubPrivateTemp makes ensurePrivateTemp get a pair below test folders and
+// counts how often it asks for one.
+func stubPrivateTemp(t *testing.T) (calls *int) {
+	t.Helper()
+	calls = new(int)
+	tempRoot, cacheRoot := t.TempDir(), t.TempDir()
+	old := createPrivateTemp
+	createPrivateTemp = func() (privatetmp.Dirs, error) {
+		*calls++
+		return privatetmp.CreateIn(tempRoot, cacheRoot)
+	}
+	t.Cleanup(func() { createPrivateTemp = old })
+	return calls
+}
+
+func failPrivateTemp(t *testing.T) {
+	t.Helper()
+	old := createPrivateTemp
+	createPrivateTemp = func() (privatetmp.Dirs, error) {
+		return privatetmp.Dirs{}, errors.New("temp root is closed")
+	}
+	t.Cleanup(func() { createPrivateTemp = old })
+}
+
+func assertGone(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s still exists (stat error: %v)", p, err)
+		}
+	}
+}
+
+func TestEnsurePrivateTempCreatesPairOnDarwin(t *testing.T) {
+	calls := stubPrivateTemp(t)
+	flags := &sandboxprofile.Flags{}
+
+	cleanup, err := ensurePrivateTemp("darwin", flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if *calls != 1 || flags.PrivateTmp == "" || filepath.Base(flags.PrivateCache) != filepath.Base(flags.PrivateTmp) {
+		t.Fatalf("calls = %d, flags = %+v; want one fresh pair in the flags", *calls, flags)
+	}
+	for _, dir := range []string{flags.PrivateTmp, flags.PrivateCache} {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			t.Errorf("%s is not a directory: %v", dir, err)
+		}
+	}
+	cleanup()
+	assertGone(t, flags.PrivateTmp, flags.PrivateCache)
+}
+
+func TestEnsurePrivateTempKeepsHandedOverPair(t *testing.T) {
+	calls := stubPrivateTemp(t)
+	handedOver, err := privatetmp.CreateIn(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := &sandboxprofile.Flags{PrivateTmp: handedOver.Temp, PrivateCache: handedOver.Cache}
+
+	cleanup, err := ensurePrivateTemp("darwin", flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+
+	if *calls != 0 {
+		t.Errorf("created a second pair although one was handed over")
+	}
+	if flags.PrivateTmp != handedOver.Temp || flags.PrivateCache != handedOver.Cache {
+		t.Errorf("flags changed to %+v", flags)
+	}
+	for _, dir := range handedOver.Paths() {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("cleanup removed the launching command's directory %s: %v", dir, err)
+		}
+	}
+}
+
+func TestEnsurePrivateTempDoesNothingOffDarwin(t *testing.T) {
+	calls := stubPrivateTemp(t)
+	flags := &sandboxprofile.Flags{}
+
+	cleanup, err := ensurePrivateTemp("linux", flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+
+	if *calls != 0 || flags.PrivateTmp != "" || flags.PrivateCache != "" {
+		t.Errorf("calls = %d, flags = %+v; want nothing created", *calls, flags)
+	}
+}
+
+func TestEnsurePrivateTempFailureIsAnError(t *testing.T) {
+	failPrivateTemp(t)
+	flags := &sandboxprofile.Flags{}
+
+	if _, err := ensurePrivateTemp("darwin", flags); err == nil {
+		t.Fatal("no error although the pair could not be created")
+	}
+	if flags.PrivateTmp != "" || flags.PrivateCache != "" {
+		t.Errorf("flags = %+v, want them untouched", flags)
+	}
 }
 
 func TestPrivateTempEnv(t *testing.T) {
