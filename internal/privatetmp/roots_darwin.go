@@ -4,8 +4,10 @@ package privatetmp
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,8 +21,7 @@ func create() (Dirs, error) {
 
 // roots asks the system for the user's temp and cache directory. $TMPDIR is
 // no substitute: it may point anywhere, and SuffixEnv works only below the
-// directories the system itself reports. getconf ships with macOS and
-// therefore ignores an inherited SuffixEnv.
+// directories the system itself reports.
 func roots() (tempRoot, cacheRoot string, err error) {
 	if tempRoot, err = userDir("DARWIN_USER_TEMP_DIR"); err != nil {
 		return "", "", err
@@ -31,8 +32,18 @@ func roots() (tempRoot, cacheRoot string, err error) {
 	return tempRoot, cacheRoot, nil
 }
 
+// getconf is replaced in tests.
+var getconf = "/usr/bin/getconf"
+
+// userDir asks without an inherited SuffixEnv. Whether getconf follows that
+// variable depends on the system, and where it does, the answer would be a
+// folder inside the directory.
 func userDir(name string) (string, error) {
-	out, err := exec.Command("/usr/bin/getconf", name).Output()
+	cmd := exec.Command(getconf, name)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(variable string) bool {
+		return strings.HasPrefix(variable, SuffixEnv+"=")
+	})
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("getconf %s: %w", name, err)
 	}

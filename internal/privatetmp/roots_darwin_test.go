@@ -32,3 +32,28 @@ func TestRootsIgnoreInheritedSuffix(t *testing.T) {
 		t.Errorf("roots %s and %s have different parents", tempRoot, cacheRoot)
 	}
 }
+
+// Whether getconf follows an inherited SuffixEnv depends on the system: it
+// does on GitHub's macOS runners and does not on a Mac with System Integrity
+// Protection on. The stub follows it, so the test means the same everywhere.
+func TestRootsIgnoreInheritedSuffixWhereGetconfFollowsIt(t *testing.T) {
+	stub := filepath.Join(t.TempDir(), "getconf")
+	script := "#!/bin/sh\n" +
+		`echo "/users/$1${` + SuffixEnv + `:+/$` + SuffixEnv + `}/"` + "\n"
+	if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	real := getconf
+	getconf = stub
+	t.Cleanup(func() { getconf = real })
+	t.Setenv(SuffixEnv, "elsewhere")
+
+	tempRoot, cacheRoot, err := roots()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tempRoot != "/users/DARWIN_USER_TEMP_DIR" || cacheRoot != "/users/DARWIN_USER_CACHE_DIR" {
+		t.Errorf("roots = %s and %s, want them without the inherited %s", tempRoot, cacheRoot, SuffixEnv)
+	}
+}
