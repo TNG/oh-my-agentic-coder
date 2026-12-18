@@ -626,9 +626,9 @@ func TestObserveSilencesSessionCacheDirectory(t *testing.T) {
 }
 
 // TestObserveReplacedScratchRootDoesNotWiden pins that the root is resolved
-// once at launch. An agent can replace its scratch directory with a symlink
-// (its parent is writable on macOS); the exemption must not follow that link
-// to a broader tree.
+// once at launch. An agent can replace its scratch directory with a symlink:
+// the grant on the directory covers removing the directory itself. The
+// exemption must not follow that link to a broader tree.
 func TestObserveReplacedScratchRootDoesNotWiden(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	scratch := pathutil.Canonical(t.TempDir())

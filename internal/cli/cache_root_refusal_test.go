@@ -23,20 +23,6 @@ const (
 	outsideRoot    = "/omac-gate-test-outside-cache/omac-root"
 )
 
-// outsideBaselineCacheHome points the persistent cache root at a /tmp
-// path no sandbox can write, so a full launch clears the cache-root
-// gate whatever the test grants below its own temp folders. The launch
-// creates the root below the returned path itself; a test needing the
-// directory on disk (to plant a file in it) creates it from the path.
-func outsideBaselineCacheHome(t *testing.T) string {
-	t.Helper()
-	dir := "/tmp/omac-cli-cache-home-" +
-		strings.NewReplacer(string(filepath.Separator), "_").Replace(t.Name())
-	t.Setenv("XDG_CACHE_HOME", dir)
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
 func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	scratch := privatetmp.Dirs{Temp: t.TempDir(), Cache: t.TempDir()}
@@ -479,7 +465,6 @@ func TestServeEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 // omac's --sandbox-log flag.
 func TestServeDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	isolateHome(t)
-	outsideBaselineCacheHome(t)
 	workdir := t.TempDir()
 
 	home, err := os.UserHomeDir()
