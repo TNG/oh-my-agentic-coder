@@ -1,6 +1,7 @@
 package sandboxprofile
 
 import (
+	"path"
 	"slices"
 	"strings"
 	"testing"
@@ -35,22 +36,57 @@ func TestSecurityBaselineDoesNotGrantHostTmp(t *testing.T) {
 	}
 }
 
-// TestSecurityDarwinBaselineGrantsNoTempTree asserts that the macOS baseline
-// reaches no temp or cache tree, neither for reading nor for writing: not
-// the tree itself, not a folder above it, not one inside.
-func TestSecurityDarwinBaselineGrantsNoTempTree(t *testing.T) {
-	// The per-user temp and cache directory both lie in /var/folders, which
-	// is /private/var/folders behind a symlink. $TMPDIR is the launching
-	// process's temp directory: by default the whole per-user one. /tmp
-	// (/private/tmp behind a symlink) is shared by all users and programs.
-	tempTrees := []string{"$TMPDIR", "/var/folders", "/private/var/folders", "/tmp", "/private/tmp"}
+// tempTrees are the folders programs keep temporary and cached files in.
+// The per-user temp and cache directory of macOS both lie in /var/folders,
+// which is /private/var/folders behind a symlink, as /tmp and /var/tmp are
+// /private/tmp and /private/var/tmp. $TMPDIR is the launching process's
+// temp directory: on macOS by default the whole per-user one, on Linux /tmp.
+var tempTrees = []string{
+	"$TMPDIR",
+	"/tmp", "/private/tmp",
+	"/var/tmp", "/private/var/tmp",
+	"/var/folders", "/private/var/folders",
+}
 
-	base := darwinBaseline()
-	for list, entries := range map[string][]string{"Read": base.Read, "Write": base.Write} {
-		for _, entry := range entries {
-			for _, tree := range tempTrees {
-				if entry == tree || strings.HasPrefix(tree, entry+"/") || strings.HasPrefix(entry, tree+"/") {
-					t.Errorf("darwin baseline %s entry %q reaches the temp tree %s: every session would share it with host programs, skill sidecars and other sessions", list, entry, tree)
+// reachesTree reports whether a baseline entry opens a tree or part of it:
+// the entry is the tree, a folder above it, or a folder inside it.
+func reachesTree(entry, tree string) bool {
+	entry = path.Clean(entry)
+	return entry == tree || entry == "/" || strings.HasPrefix(tree, entry+"/") || strings.HasPrefix(entry, tree+"/")
+}
+
+func TestReachesTree(t *testing.T) {
+	for _, tc := range []struct {
+		entry, tree string
+		want        bool
+	}{
+		{"/tmp", "/tmp", true},
+		{"/tmp/", "/tmp", true},
+		{"/", "/tmp", true},
+		{"/var", "/var/folders", true},
+		{"/private/var/", "/private/var/folders", true},
+		{"/var/folders/ab/T", "/var/folders", true},
+		{"$TMPDIR/sub", "$TMPDIR", true},
+		{"/var/db", "/var/folders", false},
+		{"/tmpfiles", "/tmp", false},
+		{"/usr", "/tmp", false},
+	} {
+		if got := reachesTree(tc.entry, tc.tree); got != tc.want {
+			t.Errorf("reachesTree(%q, %q) = %t, want %t", tc.entry, tc.tree, got, tc.want)
+		}
+	}
+}
+
+// TestSecurityBaselineGrantsNoTempTree asserts that no platform baseline
+// reaches a temp or cache tree, neither for reading nor for writing.
+func TestSecurityBaselineGrantsNoTempTree(t *testing.T) {
+	for platform, base := range map[string]Baseline{"linux": linuxBaseline(), "darwin": darwinBaseline()} {
+		for list, entries := range map[string][]string{"Read": base.Read, "Write": base.Write} {
+			for _, entry := range entries {
+				for _, tree := range tempTrees {
+					if reachesTree(entry, tree) {
+						t.Errorf("%s baseline %s entry %q reaches the temp tree %s: every session would share it with host programs, skill sidecars and other sessions", platform, list, entry, tree)
+					}
 				}
 			}
 		}

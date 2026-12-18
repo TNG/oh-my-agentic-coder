@@ -68,3 +68,77 @@ func TestRunStopsWhenPairCannotBeCreated(t *testing.T) {
 		t.Errorf("stderr does not explain the failure:\n%s", stderr.String())
 	}
 }
+
+// TestRunProfileOpensOnlyThePairInTheTempTree reads the Seatbelt profile Run
+// hands to sandbox-exec: the tests that start a real sandbox compose their
+// session by hand and would not notice Run leaving a rule out.
+func TestRunProfileOpensOnlyThePairInTheTempTree(t *testing.T) {
+	writeScanProfile(t, 1000)
+	tempRoot, cacheRoot := t.TempDir(), t.TempDir()
+	var pair privatetmp.Dirs
+	oldCreate := createPrivateTemp
+	createPrivateTemp = func() (privatetmp.Dirs, error) {
+		var err error
+		pair, err = privatetmp.CreateIn(tempRoot, cacheRoot)
+		return pair, err
+	}
+	t.Cleanup(func() { createPrivateTemp = oldCreate })
+	t.Setenv("PATH", "/usr/bin:/bin")
+	var profile string
+	var env map[string]string
+	old := runChild
+	runChild = func(argv []string, childEnv []string, _ string, _ func(int)) (int, error) {
+		if len(argv) > 2 && argv[1] == "-p" {
+			profile = argv[2]
+		}
+		env = envMap(childEnv)
+		return 0, nil
+	}
+	t.Cleanup(func() { runChild = old })
+
+	code := Run(Options{
+		Flags:   &sandboxprofile.Flags{ProfileRef: "scan", InnerArgv: []string{"true"}},
+		Workdir: t.TempDir(),
+		Stderr:  os.Stderr,
+	})
+	if code != 0 || profile == "" {
+		t.Fatalf("exit code %d, profile captured: %t", code, profile != "")
+	}
+
+	wrapper, _, _ := strings.Cut(env["PATH"], ":")
+	if filepath.Dir(wrapper) != tempRoot || !strings.HasPrefix(filepath.Base(wrapper), "omac-shims-") {
+		t.Fatalf("first PATH entry = %q, want the mktemp wrapper folder beside the temp folder in %s", wrapper, tempRoot)
+	}
+	rule := func(format, path string) string { return strings.ReplaceAll(format, "PATH", sbplQuote(path)) }
+
+	for _, want := range []string{
+		rule("(allow file-read* (subpath PATH))", pair.Temp),
+		rule("(allow file-write* (subpath PATH))", pair.Temp),
+		rule("(allow file-read* (subpath PATH))", pair.Cache),
+		rule("(allow file-write* (subpath PATH))", pair.Cache),
+		rule("(allow file-read* (literal PATH))", filepath.Join(tempRoot, "xcrun_db")),
+		rule("(allow file-read* (subpath PATH))", wrapper),
+	} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("profile lacks %s", want)
+		}
+	}
+	for _, mustNot := range []string{
+		rule("(allow file-write* (subpath PATH))", wrapper),
+		rule("(subpath PATH)", tempRoot),
+		rule("(subpath PATH)", cacheRoot),
+		`(subpath "/var/folders")`,
+		`(subpath "/private/var/folders")`,
+		`(subpath "/tmp")`,
+		`(subpath "/private/tmp")`,
+	} {
+		if strings.Contains(profile, mustNot) {
+			t.Errorf("profile contains %s", mustNot)
+		}
+	}
+	for _, line := range strings.Split(profile, "\n") {
+		if strings.Contains(line, "xcrun_db") && !strings.HasPrefix(line, "(allow file-read* (literal") {
+			t.Errorf("the xcrun cache must be readable only: %s", line)
+		}
+	}
+}

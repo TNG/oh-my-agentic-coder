@@ -59,6 +59,7 @@ func testGrants(t *testing.T) *Grants {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireSandboxStarts(t, g)
 	return g
 }
 
