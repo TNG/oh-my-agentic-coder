@@ -281,11 +281,13 @@ On macOS `mktemp` puts its file into your per-user temp directory and ignores
 `TMPDIR`. A session cannot write there; it has a temp folder of its own (see
 [Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
 omac therefore puts a wrapper named `mktemp` first on the session's `PATH`,
-which makes a plain `mktemp` use `TMPDIR`. Two cases bypass the wrapper:
+which makes a plain `mktemp` use `TMPDIR`. The wrapper is bypassed whenever a
+command does not find it first on `PATH`:
 
-- A script calls `/usr/bin/mktemp` by its full path.
+- A script calls `/usr/bin/mktemp` by its full path, or `command -p mktemp`.
 - The command runs in a login shell (`zsh -l`, `bash -l`). A login shell
   rebuilds `PATH` and puts `/usr/bin` first.
+- A script sets `PATH` itself.
 
 Fix: call `mktemp -p ''`, which tells mktemp to use `TMPDIR`, or name the
 file yourself: `mktemp "$TMPDIR/build.XXXXXX"`. For a login shell, start the
@@ -318,20 +320,21 @@ error: unexpected service error: build aborted due to an internal error: unable 
 '…/XCBuildData/….xcbuilddata/manifest.json' … "Operation not permitted"
 ```
 
-Swift's default build system starts some of its steps without the session's
-`TMPDIR`. Those steps then use your per-user temp directory, which a session
-cannot write (see
+Swift's default build system starts one of its steps without the two
+variables that point at the session's temp and cache folder. That step then
+uses your per-user temp directory, which a session cannot write (see
 [Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
 `swiftc` and `clang` themselves are not affected.
 
 Fix: build with `swift build --build-system native`. Swift marks that build
 system as deprecated, so treat it as a temporary workaround.
 
-If you work on Swift packages regularly, you can give sessions your temp and
-cache directory again. Run `getconf DARWIN_USER_TEMP_DIR` and
-`getconf DARWIN_USER_CACHE_DIR` in a terminal outside omac and add both paths
-to `filesystem.allow` in your sandbox profile. This weakens the default: the
-session then reads and changes the temp files of every program you run.
+You can also give sessions your temp and cache directory again, which
+restores the access they had before omac closed these folders. Run
+`getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_CACHE_DIR` in a
+terminal outside omac and add both paths to `filesystem.allow` in your sandbox
+profile. This weakens the default: the session then reads and changes the temp
+files of every program you run.
 
 ### A macOS system tool cannot write its temp file
 

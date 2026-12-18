@@ -371,7 +371,7 @@ curl -H "X-Omac-Facade-Token: $OMAC_FACADE_TOKEN" "$OMAC_MY_SKILL_BASE/status"
 
 `--no-sandbox` skips the OS sandbox and runs your command directly. `--inner bash` replaces the agent with a shell, so you can call the skill by hand. Your sidecar and the facade still start normally.
 
-If a call returns HTTP `503` with the header `X-Omac-Reason: sidecar-down`, your sidecar failed to start or crashed. omac captures its output (stdout and stderr) in the session's runtime directory. Read it from a terminal outside the sandbox: the agent cannot read that directory.
+If a call returns HTTP `503` with the header `X-Omac-Reason: sidecar-down`, your sidecar failed to start or crashed. omac captures its output (stdout and stderr) in the session's runtime directory. Read it in another terminal, outside the session: the agent cannot read that directory, and inside the session `TMPDIR` is the session's own temp folder.
 
 ```bash
 # omac creates one omac-<random> directory per session; if only one is running:

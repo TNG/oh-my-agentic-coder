@@ -425,16 +425,22 @@ directory, for example code that uses Apple's Foundation library, and the
 module cache of clang and Swift. omac sets `DIRHELPER_USER_DIR_SUFFIX` to the
 folder name, which makes macOS answer with the session's two folders.
 
-Programs that ship with macOS ignore that variable. Three effects are known:
+Programs that ship with macOS ignore that variable. Two effects are known:
 
 - Plain `mktemp` works because omac puts a small wrapper first on `PATH`. See
   [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos)
-  for the two cases that bypass it.
+  for the cases that bypass it.
 - A developer command in `/usr/bin` prints a message for a tool it has never
   looked up before. See
   [Developer tools print an xcrun_db cache error](./troubleshooting.md#developer-tools-print-an-xcrun_db-cache-error-macos).
-- `swift build` needs an option. See
-  [swift build fails in the sandbox](./troubleshooting.md#swift-build-fails-in-the-sandbox-macos).
+
+`swift build` is a case of its own: one of its steps runs without the two
+variables and needs an option. See
+[swift build fails in the sandbox](./troubleshooting.md#swift-build-fails-in-the-sandbox-macos).
+
+A session also cannot reach a file outside its grants under another name: the
+sandbox refuses a hard link to a file the session may not read and write, and
+a copy-on-write clone of a file it may not read.
 
 To give sessions your whole temp and cache directory again, add the two paths
 that the `getconf` commands above print to `filesystem.allow` in your sandbox
