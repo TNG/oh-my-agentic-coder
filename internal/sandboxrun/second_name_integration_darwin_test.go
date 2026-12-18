@@ -168,7 +168,9 @@ func TestIntegrationXcrunCacheHasNoSecondName(t *testing.T) {
 	name := filepath.Join(s.pair.Temp, "xcrun-second-name")
 	t.Cleanup(func() { os.Remove(name) })
 
-	s.run(t, "/usr/bin/perl", "-e", secondNameCalls["hard link"], cache, name)
+	if out, code := s.run(t, "/usr/bin/perl", "-e", secondNameCalls["hard link"], cache, name); code != 0 && code != callRefused {
+		t.Fatalf("the call did not run, so nothing is shown: exit %d\n%s", code, out)
+	}
 
 	if _, err := os.Lstat(name); err == nil {
 		t.Errorf("the session created a hard link to %s inside its own temp folder, where it may write", cache)

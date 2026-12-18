@@ -77,16 +77,20 @@ func TestReachesTree(t *testing.T) {
 	}
 }
 
-// TestSecurityBaselineGrantsNoTempTree asserts that no platform baseline
-// reaches a temp or cache tree, neither for reading nor for writing.
+// TestSecurityBaselineGrantsNoTempTree asserts that nothing every default
+// session gets reaches a temp or cache tree, neither for reading nor for
+// writing: not a platform baseline and not the default profile.
 func TestSecurityBaselineGrantsNoTempTree(t *testing.T) {
-	for platform, base := range map[string]Baseline{"linux": linuxBaseline(), "darwin": darwinBaseline()} {
-		for list, entries := range map[string][]string{"Read": base.Read, "Write": base.Write} {
-			for _, entry := range entries {
-				for _, tree := range tempTrees {
-					if reachesTree(entry, tree) {
-						t.Errorf("%s baseline %s entry %q reaches the temp tree %s: every session would share it with host programs, skill sidecars and other sessions", platform, list, entry, tree)
-					}
+	linux, darwin, profile := linuxBaseline(), darwinBaseline(), DefaultProfile().Filesystem
+	for list, entries := range map[string][]string{
+		"linux baseline Read": linux.Read, "linux baseline Write": linux.Write,
+		"darwin baseline Read": darwin.Read, "darwin baseline Write": darwin.Write,
+		"default profile read": profile.Read, "default profile write": profile.Write, "default profile allow": profile.Allow,
+	} {
+		for _, entry := range entries {
+			for _, tree := range tempTrees {
+				if reachesTree(entry, tree) {
+					t.Errorf("%s entry %q reaches the temp tree %s: every session would share it with host programs, skill sidecars and other sessions", list, entry, tree)
 				}
 			}
 		}

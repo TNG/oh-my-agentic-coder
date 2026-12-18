@@ -15,6 +15,8 @@ import (
 
 func TestRunDirectUsesAndRemovesItsOwnPair(t *testing.T) {
 	writeScanProfile(t, 1000)
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("TMPPREFIX", "")
 	calls := stubPrivateTemp(t)
 	var childEnv map[string]string
 	var tmpDuringRun os.FileInfo
@@ -42,6 +44,9 @@ func TestRunDirectUsesAndRemovesItsOwnPair(t *testing.T) {
 	}
 	if childEnv[privatetmp.SuffixEnv] != name {
 		t.Errorf("child %s = %q, want %q", privatetmp.SuffixEnv, childEnv[privatetmp.SuffixEnv], name)
+	}
+	if want := filepath.Join(childEnv["TMPDIR"], "zsh"); childEnv["TMPPREFIX"] != want {
+		t.Errorf("child TMPPREFIX = %q, want %q: zsh writes its here-documents there", childEnv["TMPPREFIX"], want)
 	}
 	if tmpDuringRun == nil || !tmpDuringRun.IsDir() {
 		t.Errorf("TMPDIR did not exist while the child ran")
