@@ -184,6 +184,7 @@ Your sidecar must:
 - **Bind on `127.0.0.1:<SIDECAR_PORT>`, never `0.0.0.0`.** omac picks the port and tells you via `$SIDECAR_PORT` — bind there so omac knows where to find you. Binding on all interfaces would expose the sidecar and its injected credentials beyond the local machine.
 - **Implement the health endpoint** at `health.path` (default `/status`; configure in `omac.yaml`). Return any 2xx (e.g. `{"ok": true}`). omac will not serve traffic until this succeeds.
 - **Never expose secrets** in response bodies or log lines.
+- **Hand the agent no path in the temp directory.** The sidecar runs outside the sandbox and sees the host's temp directory. The agent cannot read files there: a session has a temp folder of its own. Return the content in the response, or write the file into the project directory (`$OMAC_WORKDIR`).
 
 **Defining routes.** Your sidecar is an ordinary HTTP server, so define a handler for each path your skill needs (for example `GET /status`). The agent reaches it through omac at `$OMAC_MY_SKILL_BASE/status`, where `$OMAC_MY_SKILL_BASE` is the base URL the agent uses to reach your skill (see [How the agent reaches your skill](#how-the-agent-reaches-your-skill) below). 
 Before forwarding the request, omac strips your skill's mount prefix (`/my-skill`, the `mount` value from your `omac.yaml`), so your sidecar receives the bare path `/status`. Register your handlers for those bare paths: a handler for `/my-skill/status` would never be reached.

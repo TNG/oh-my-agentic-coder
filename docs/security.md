@@ -452,6 +452,12 @@ A session also cannot reach a file outside its grants under another name: the
 sandbox refuses a hard link to a file the session may not read and write, and
 a copy-on-write clone of a file it may not read.
 
+If a session needs one folder that a host program keeps in your temp
+directory, grant that folder alone: add its path to `filesystem.read` in your
+sandbox profile, or to `filesystem.allow` if the session must write it.
+`omac sandbox run --learn` does not suggest folders in a temp directory, so
+this is a manual step.
+
 To give sessions your whole temp and cache directory again, add the two paths
 that the `getconf` commands above print to `filesystem.allow` in your sandbox
 profile. A session then reads and changes the temp files of every program you

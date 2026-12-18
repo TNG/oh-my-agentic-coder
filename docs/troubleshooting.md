@@ -356,9 +356,10 @@ program signed with the hardened runtime that lacks the entitlement
 to the programs that ship with macOS (see
 [Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
 
-Fix: if the tool accepts a path, give it one below `$TMPDIR`. Otherwise grant
-your temp directory in the profile, as described for
-[swift build](#swift-build-fails-in-the-sandbox-macos).
+Fix: if the tool accepts a path, give it one below `$TMPDIR`. If it needs one
+folder in your temp or cache directory, add that folder to `filesystem.allow`
+in your sandbox profile. As a last resort grant the whole temp directory, as
+described for [swift build](#swift-build-fails-in-the-sandbox-macos).
 
 ### An MCP server or other harness-launched tool cannot reach its token or open its port
 
