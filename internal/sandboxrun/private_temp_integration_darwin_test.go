@@ -216,8 +216,8 @@ func TestIntegrationSocketWithoutFolderGrant(t *testing.T) {
 // TestIntegrationSuffixRedirectsSystemLookup: a program that asks macOS for
 // the temp or cache directory instead of reading TMPDIR (Foundation, the
 // clang module cache) gets the session's pair. The helper stands for a
-// project's own code, which follows the variable on every system. Programs
-// shipped with macOS follow it on some systems only.
+// project's own code: compiled here and not signed with the hardened
+// runtime, it follows the variable on every system.
 func TestIntegrationSuffixRedirectsSystemLookup(t *testing.T) {
 	cc, err := exec.LookPath("cc")
 	if err != nil {

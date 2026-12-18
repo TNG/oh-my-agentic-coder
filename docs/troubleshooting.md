@@ -336,15 +336,19 @@ terminal outside omac and add both paths to `filesystem.allow` in your sandbox
 profile. This weakens the default: the session then reads and changes the temp
 files of every program you run.
 
-### A macOS system tool cannot write its temp file
+### A program cannot write to your temp or cache directory (macOS)
 
-A program that ships with macOS fails with `Operation not permitted` on a path
-below `/var/folders/…/T/` that is not the session's own folder. `osascript` is
-an example when its script writes to the temp directory.
+A program fails with `Operation not permitted` on a path below
+`/var/folders/…/T/` or `/var/folders/…/C/` that is not the session's own
+folder. `osascript` is an example when its script writes to the temp
+directory.
 
-Programs that ship with macOS ask the system for the temp directory. On
-systems where they ignore the variable omac sets for this, they get your
-per-user directory, not the session's (see
+Such a program asks macOS for the temp or cache directory instead of reading
+`TMPDIR`, and it ignores the variable omac sets to redirect that question. It
+then gets your per-user directory, not the session's. This happens to a
+program signed with the hardened runtime that lacks the entitlement
+`com.apple.security.cs.allow-dyld-environment-variables`, and on some systems
+to the programs that ship with macOS (see
 [Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
 
 Fix: if the tool accepts a path, give it one below `$TMPDIR`. Otherwise grant

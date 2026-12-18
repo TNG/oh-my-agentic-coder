@@ -34,8 +34,8 @@ func TestRootsIgnoreInheritedSuffix(t *testing.T) {
 }
 
 // Whether getconf follows an inherited SuffixEnv depends on the system: it
-// does on GitHub's macOS runners and does not on a Mac with System Integrity
-// Protection on. The stub follows it, so the test means the same everywhere.
+// does on GitHub's macOS runners and did not on the Mac this was written on.
+// The stub follows it, so the test means the same everywhere.
 func TestRootsIgnoreInheritedSuffixWhereGetconfFollowsIt(t *testing.T) {
 	stub := filepath.Join(t.TempDir(), "getconf")
 	script := "#!/bin/sh\n" +

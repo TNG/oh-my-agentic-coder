@@ -425,8 +425,17 @@ directory, for example code that uses Apple's Foundation library, and the
 module cache of clang and Swift. omac sets `DIRHELPER_USER_DIR_SUFFIX` to the
 folder name, which makes macOS answer with the session's two folders.
 
-Programs that ship with macOS do not follow that variable on every system.
-Where they ignore it, two effects are known:
+Not every program follows that variable. A program signed with the hardened
+runtime ignores it unless it has the entitlement
+`com.apple.security.cs.allow-dyld-environment-variables`. Notarized
+third-party programs are signed that way, so for them it depends on the
+entitlement. The programs that ship with macOS ignore the variable on some
+systems and follow it on others. A program that ignores it asks for your
+per-user directories, which a session cannot write. To check a program, run
+`codesign -dv --entitlements - "$(command -v <tool>)"`: `flags=…(runtime)`
+without that entitlement means it ignores the variable.
+
+Where the programs that ship with macOS ignore it, two effects are known:
 
 - Plain `mktemp` works because omac puts a small wrapper first on `PATH`. See
   [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos)
