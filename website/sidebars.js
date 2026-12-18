@@ -46,7 +46,7 @@ const sidebars = {
     {
       type: 'category',
       label: 'Decision records',
-      items: ['adr/optional-route-consent'],
+      items: ['adr/optional-route-consent', 'adr/workdir-data-scope'],
     },
   ],
 };
