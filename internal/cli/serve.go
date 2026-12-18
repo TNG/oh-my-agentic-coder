@@ -323,15 +323,13 @@ func runServe(args []string, env *Env) int {
 	}
 	defer auditor.Close()
 
-	// Per-session sandbox temp dir exported as TMPDIR; the builtin profile
-	// grants RW on it via {{tmpdir_flags}} so Bun-built harnesses (opencode)
-	// can extract their embedded runtime. Removed on exit. See start.go.
-	sandboxTmp, err := os.MkdirTemp("", "omac-sandbox-tmp-")
+	scratch, err := newSessionScratch(noSandbox || noInner, plan)
 	if err != nil {
-		fmt.Fprintln(env.Stderr, "omac serve: sandbox temp dir:", err)
+		fmt.Fprintln(env.Stderr, "omac serve: private temp directory:", err)
 		return ExitIOError
 	}
-	defer os.RemoveAll(sandboxTmp)
+	defer scratch.Remove()
+	sandboxTmp := scratch.Temp
 	scope, err := resolveCacheScope(lc.Cache, cacheScopeFlag)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve: cache:", err)
@@ -340,7 +338,7 @@ func runServe(args []string, env *Env) int {
 	// The gate must see the workdir the sandbox actually gets: serve grants
 	// env.Workdir read-write (sandboxServeArgv below), while the --workdir
 	// flag only pre-activates a served folder and grants it no write.
-	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, "serve", plan.Policy, noSandbox || noInner, env.Workdir, sandboxTmp); refusal != ExitOK {
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, "serve", plan.Policy, noSandbox || noInner, env.Workdir, scratch); refusal != ExitOK {
 		return refusal
 	}
 	cacheScope, err := prepareServeCache(noSandbox, noInner, ephemeralCache, scope, workdir, env.Workdir, cfgPath, sandboxTmp)
@@ -616,6 +614,7 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: sandbox argv:", err)
 			return ExitConfigInvalid
 		}
+		argv = injectPrivateTemp(argv, scratch, plan)
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until
 		// restart (see docs/security.md).
@@ -667,7 +666,7 @@ func runServe(args []string, env *Env) int {
 			warnOpenCodeAgentsAccess(env, argv, plan, ocClass)
 		}
 		if !noInner && !learn {
-			watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxTmp, sandboxrun.WatchTuning{
+			watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, scratch, sandboxrun.WatchTuning{
 				FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 				FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 			})
@@ -700,7 +699,7 @@ func runServe(args []string, env *Env) int {
 		_ = f.Close()
 		httpSrv.Close()
 		ptyDir.Close()
-		_ = os.RemoveAll(sandboxTmp)
+		scratch.Remove()
 		desktop.stop()
 		os.Exit(ExitIOError)
 	}

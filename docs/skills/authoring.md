@@ -184,6 +184,7 @@ Your sidecar must:
 - **Bind on `127.0.0.1:<SIDECAR_PORT>`, never `0.0.0.0`.** omac picks the port and tells you via `$SIDECAR_PORT` — bind there so omac knows where to find you. Binding on all interfaces would expose the sidecar and its injected credentials beyond the local machine.
 - **Implement the health endpoint** at `health.path` (default `/status`; configure in `omac.yaml`). Return any 2xx (e.g. `{"ok": true}`). omac will not serve traffic until this succeeds.
 - **Never expose secrets** in response bodies or log lines.
+- **Hand the agent no path in the temp directory.** The sidecar runs outside the sandbox and sees the host's temp directory. The agent cannot read files there: a session has a temp folder of its own. Return the content in the response, or write the file into the project directory (`$OMAC_WORKDIR`).
 
 **Defining routes.** Your sidecar is an ordinary HTTP server, so define a handler for each path your skill needs (for example `GET /status`). The agent reaches it through omac at `$OMAC_MY_SKILL_BASE/status`, where `$OMAC_MY_SKILL_BASE` is the base URL the agent uses to reach your skill (see [How the agent reaches your skill](#how-the-agent-reaches-your-skill) below). 
 Before forwarding the request, omac strips your skill's mount prefix (`/my-skill`, the `mount` value from your `omac.yaml`), so your sidecar receives the bare path `/status`. Register your handlers for those bare paths: a handler for `/my-skill/status` would never be reached.
@@ -371,12 +372,15 @@ curl -H "X-Omac-Facade-Token: $OMAC_FACADE_TOKEN" "$OMAC_MY_SKILL_BASE/status"
 
 `--no-sandbox` skips the OS sandbox and runs your command directly. `--inner bash` replaces the agent with a shell, so you can call the skill by hand. Your sidecar and the facade still start normally.
 
-If a call returns HTTP `503` with the header `X-Omac-Reason: sidecar-down`, your sidecar failed to start or crashed. Its output (stdout and stderr) is captured in a per-project runtime directory under `$TMPDIR`:
+If a call returns HTTP `503` with the header `X-Omac-Reason: sidecar-down`, your sidecar failed to start or crashed. omac captures its output (stdout and stderr) in the session's runtime directory. Read it in another terminal, outside the session: with the builtin sandbox runtime the agent cannot read that directory, and inside the session `TMPDIR` is the session's own temp folder.
 
 ```bash
-# omac creates one omac-<hash> directory per project; if only one is running:
-cat $TMPDIR/omac-*/logs/<skill>.log
+# omac creates one omac-<random> directory per session; if only one is running:
+cat "$TMPDIR"/omac/omac-*/logs/<skill>.log            # macOS
+cat "$XDG_RUNTIME_DIR"/omac/omac-*/logs/<skill>.log   # Linux
 ```
+
+On Linux without `XDG_RUNTIME_DIR` the directory is `~/.local/state/omac/run` instead of `$XDG_RUNTIME_DIR/omac`.
 
 **Too many requests at once.** omac forwards at most 32 requests at a time to one sidecar and queues the rest. The limit is fixed and applies to each sidecar separately. If a call returns HTTP `503` with `X-Omac-Reason: sidecar-busy` and `Retry-After: 1`, your sidecar already had 32 requests in flight and this request waited 5 seconds without getting a turn. Retry after the pause, or make slow routes return sooner. A `text/event-stream` response stops counting as soon as its headers arrive. Every other response counts until it is complete, so long polls, chunked streams and large downloads each hold one of the 32 for their whole duration. `GET` requests to your `health.path` and WebSocket connections do not count.
 

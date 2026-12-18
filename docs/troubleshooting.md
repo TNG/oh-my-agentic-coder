@@ -271,6 +271,96 @@ A `TMPPREFIX` you set yourself is kept if your profile's `allow_vars` lets
 it through and it points into a writable directory. If you cannot update,
 run `export TMPPREFIX="$TMPDIR/zsh"` inside the session.
 
+### mktemp fails with "Operation not permitted" (macOS)
+
+```
+mktemp: mkstemp failed on /var/folders/…/T/tmp.q47T1BbTwE: Operation not permitted
+```
+
+On macOS `mktemp` puts its file into your per-user temp directory and ignores
+`TMPDIR`. A session cannot write there; it has a temp folder of its own (see
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
+omac therefore puts a wrapper named `mktemp` first on the session's `PATH`,
+which makes a plain `mktemp` use `TMPDIR`. The wrapper is bypassed whenever a
+command does not find it first on `PATH`:
+
+- A script calls `/usr/bin/mktemp` by its full path, or `command -p mktemp`.
+- The command runs in a login shell (`zsh -l`, `bash -l`). A login shell
+  rebuilds `PATH` and puts `/usr/bin` first.
+- A script sets `PATH` itself.
+
+omac adds the wrapper only when the first `mktemp` on the session's `PATH` is
+`/usr/bin/mktemp`. A GNU `mktemp` that comes first, for example from
+Homebrew's `gnubin` folder, follows `TMPDIR` by itself and stays as it is.
+
+Fix: call `mktemp -p ''`, which tells mktemp to use `TMPDIR`, or name the
+file yourself: `mktemp "$TMPDIR/build.XXXXXX"`. For a login shell, start the
+shell without `-l`.
+
+### Developer tools print an xcrun_db cache error (macOS)
+
+```
+git: error: couldn't create cache file '/var/folders/…/T/xcrun_db-UvNMIvOE' (errno=Operation not permitted)
+```
+
+The message is harmless: the command runs and its result is correct.
+
+`/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin`
+are small launchers. They ask macOS where the real tool is installed and
+remember the answer in the file `xcrun_db` in your per-user temp directory. A
+session may read that file but not write it. A tool that you have never run
+outside omac is not in the file yet, so the launcher looks it up on every call
+and reports that it cannot save the answer.
+
+Fix: run the tool once in a terminal outside omac, for example
+`git --version`. The running session picks the answer up without a restart.
+macOS clears the temp directory from time to time, for example at a reboot,
+so the message can come back.
+
+### swift build fails in the sandbox (macOS)
+
+```
+error: unexpected service error: build aborted due to an internal error: unable to write manifest to
+'…/XCBuildData/….xcbuilddata/manifest.json' … "Operation not permitted"
+```
+
+Swift's default build system starts one of its steps without the two
+variables that point at the session's temp and cache folder. That step then
+uses your per-user temp directory, which a session cannot write (see
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
+`swiftc` and `clang` themselves are not affected.
+
+Fix: build with `swift build --build-system native`. Swift marks that build
+system as deprecated, so treat it as a temporary workaround.
+
+You can also give sessions your temp and cache directory again, which
+restores the access they had before omac closed these folders. Run
+`getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_CACHE_DIR` in a
+terminal outside omac and add both paths to `filesystem.allow` in your sandbox
+profile. This weakens the default: the session then reads and changes the temp
+files of every program you run. One of them is `xcrun_db`, which decides which
+programs `git`, `make` and `clang` start, also in a terminal outside omac.
+
+### A program cannot write to your temp or cache directory (macOS)
+
+A program fails with `Operation not permitted` on a path below
+`/var/folders/…/T/` or `/var/folders/…/C/` that is not the session's own
+folder. `osascript` is an example when its script writes to the temp
+directory.
+
+Such a program asks macOS for the temp or cache directory instead of reading
+`TMPDIR`, and it ignores the variable omac sets to redirect that question. It
+then gets your per-user directory, not the session's. This happens to a
+program signed with the hardened runtime that lacks the entitlement
+`com.apple.security.cs.allow-dyld-environment-variables`, and on some systems
+to the programs that ship with macOS (see
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
+
+Fix: if the tool accepts a path, give it one below `$TMPDIR`. If it needs one
+folder in your temp or cache directory, add that folder to `filesystem.allow`
+in your sandbox profile. As a last resort grant the whole temp directory, as
+described for [swift build](#swift-build-fails-in-the-sandbox-macos).
+
 ### An MCP server or other harness-launched tool cannot reach its token or open its port
 
 The harness (opencode, claude-code, …) launches MCP servers **inside the sandbox**, so the MCP server is limited by the sandbox restrictions. Two things commonly need granting:

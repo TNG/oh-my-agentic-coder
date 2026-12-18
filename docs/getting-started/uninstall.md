@@ -113,9 +113,11 @@ The general command above already deletes `~/.local/state/omac`.
 |---|---|
 | `~/Library/Logs/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. If `XDG_STATE_HOME` is set, it is in `$XDG_STATE_HOME/omac/audit` instead. |
 | `$TMPDIR/omac` | Temporary files of running sessions. macOS clears this folder by itself. |
+| `omac-sandbox-tmp-*` in your per-user temp and cache directory, `omac-shims-*` in the temp directory | The temp and cache folder of each session, and the folder of its `mktemp` wrapper. omac deletes them when the session ends, and macOS clears the temp directory by itself. A cache folder stays behind if omac was killed, was interrupted while it started a session, or could not delete it. |
 
 ```bash
 rm -rf ~/Library/Logs/omac
+find "$(getconf DARWIN_USER_CACHE_DIR)" -maxdepth 1 -name 'omac-sandbox-tmp-*' -exec rm -rf {} +
 ```
 
 ### Harness folders

@@ -93,6 +93,15 @@ func Run(opts Options) int {
 		return 1
 	}
 
+	removePrivateTemp, err := ensurePrivateTemp(runtime.GOOS, opts.Flags)
+	if err != nil {
+		return fail("private temp directory: %v", err)
+	}
+	defer removePrivateTemp()
+	if err := checkPrivateDirs(opts.Flags); err != nil {
+		return fail("%v", err)
+	}
+
 	// WithScaffold: this is the launch path — the child the default
 	// launcher template invokes — so first run creates the user's editable
 	// default.json in sandboxprofile.ProfileDir. Every inspection
@@ -134,6 +143,9 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
+	if file := xcrunCacheFile(runtime.GOOS, opts.Flags); file != "" {
+		grants.ReadFiles = append(grants.ReadFiles, file)
+	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile
 	grants.DenialDirName = den.MarkerDirName
@@ -153,7 +165,8 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	maps.Copy(cacheEnv, toolBinPathEnv(cacheEnv, os.Getenv))
-	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), os.Getenv))
+	maps.Copy(cacheEnv, privateTempEnv(opts.Flags))
+	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), injectedFirst(cacheEnv, os.Getenv)))
 
 	// Learn mode: lift filesystem restrictions (network/env filtering
 	// stay active) and record the folders the session touches. The
@@ -179,6 +192,12 @@ func Run(opts Options) int {
 	injected := maps.Clone(cacheEnv)
 	// Only this launcher sets the marker; other backends must guard config-reading commands themselves.
 	injected[pathutil.HiddenConfigDirsEnv] = pathutil.HiddenConfigDirsValue(grants.ProtectedPaths)
+
+	removeMktempShim, err := setupMktempShim(runtime.GOOS, opts.Flags, grants, injected, os.Getenv)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer removeMktempShim()
 
 	// Audit sink for network decisions. This subprocess is separate from
 	// the parent omac, so it opens its own append-only handle to the same

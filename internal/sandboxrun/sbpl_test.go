@@ -246,6 +246,99 @@ func TestSBPLUnixSocketDirCanonicalizesNonexistent(t *testing.T) {
 	}
 }
 
+// macOS creates a missing per-user temp or cache directory through this
+// service, outside the sandbox and on the session's behalf.
+func TestSBPLDeniesDirhelperLookup(t *testing.T) {
+	p := GenerateSBPL(baseGrants())
+	allow := strings.Index(p, "(allow mach-lookup)")
+	deny := strings.Index(p, `(deny mach-lookup (global-name "com.apple.bsd.dirhelper"))`)
+	if deny < 0 {
+		t.Fatalf("profile does not deny the dirhelper service:\n%s", p)
+	}
+	if allow < 0 || deny < allow {
+		t.Errorf("the dirhelper deny must follow the general mach-lookup allow (last match wins)")
+	}
+}
+
+func TestSBPLReadFileIsLiteralAndReadOnly(t *testing.T) {
+	g := baseGrants()
+	g.ReadFiles = []string{"/t/root/xcrun_db"}
+	p := GenerateSBPL(g)
+
+	if want := `(allow file-read* (literal "/t/root/xcrun_db"))`; !strings.Contains(p, want) {
+		t.Fatalf("profile lacks %s:\n%s", want, p)
+	}
+	for _, line := range strings.Split(p, "\n") {
+		if strings.Contains(line, "xcrun_db") && (strings.Contains(line, "file-write") || strings.Contains(line, "subpath") || strings.Contains(line, "file-map-executable")) {
+			t.Errorf("the file must be readable only, and only itself: %s", line)
+		}
+		if strings.Contains(line, `(subpath "/t/root")`) {
+			t.Errorf("the file's folder got a rule of its own: %s", line)
+		}
+	}
+}
+
+// A rule in one spelling does not match the other: /var/folders is
+// /private/var/folders behind a symlink. The file need not exist at launch.
+func TestSBPLReadFileCoversBothSpellings(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	realResolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	g := baseGrants()
+	g.ReadFiles = []string{filepath.Join(link, "xcrun_db")}
+	p := GenerateSBPL(g)
+
+	for _, path := range []string{filepath.Join(link, "xcrun_db"), filepath.Join(realResolved, "xcrun_db")} {
+		if want := `(allow file-read* (literal "` + path + `"))`; !strings.Contains(p, want) {
+			t.Errorf("profile lacks %s", want)
+		}
+	}
+}
+
+// A ReadFiles entry lies in a folder that other programs write to. Whoever
+// puts a symlink in the file's place must not get a rule for the link's
+// target into the profile of every later session.
+func TestSBPLReadFileDoesNotFollowASymlinkInItsPlace(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(base, "outside-secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(base, "shared-temp")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(folder, "xcrun_db")
+	if err := os.Symlink(secret, file); err != nil {
+		t.Fatal(err)
+	}
+
+	g := baseGrants()
+	g.ReadFiles = []string{file}
+	p := GenerateSBPL(g)
+
+	if strings.Contains(p, secret) {
+		t.Errorf("profile names the symlink's target %s", secret)
+	}
+	if want := `(allow file-read* (literal "` + file + `"))`; !strings.Contains(p, want) {
+		t.Errorf("profile lacks %s", want)
+	}
+}
+
 func TestSBPLNoUnixSocketDirByDefault(t *testing.T) {
 	g := baseGrants()
 	g.UnixSocketDirs = nil

@@ -18,10 +18,8 @@ import (
 // succeeds, yet the shared hooks dir is NOT writable — so the agent can't plant
 // a hook that runs un-sandboxed on the host's next commit.
 //
-// Repo under $HOME on purpose: t.TempDir() lives under $TMPDIR, which the
-// sandbox baseline grants WRITE — that blanket temp-write would mask the
-// read-only hooks grant and make the write-denied assertion a false pass. $HOME
-// is read-only baseline, so only the explicit git grants apply.
+// The repo lies under $HOME, which no baseline grants, so only the explicit
+// git grants apply.
 func TestIntegrationWorktreeHooksRunButNotWritable(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")

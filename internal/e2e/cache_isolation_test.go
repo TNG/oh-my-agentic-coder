@@ -166,11 +166,6 @@ func runOmacServeShell(t *testing.T, omacBin, home, workdir string, extraArgs []
 // cleanup).
 func cacheTestHome(t *testing.T) string {
 	t.Helper()
-	// Outside every platform baseline's write tree (see e2eShortBase): a
-	// t.TempDir() home sits inside the darwin baseline's temp-tree grant
-	// on macOS, and the cache home would then fall inside a
-	// sandbox-writable grant — the gate would refuse every launch in this
-	// suite.
 	home := e2eShortBase(t, "omac-e2e-home-")
 	for _, dir := range []string{
 		".local/share", ".local/state", ".config",
@@ -849,11 +844,10 @@ func TestE2ECachePersistentFailureSuggestsEphemeral(t *testing.T) {
 	writeCacheTestProfile(t, home, nil, nil, 0)
 	omacBin := buildOmac(t)
 
-	// Place an unsafe symlink at <XDG_CACHE_HOME>/omac. The target must sit
-	// outside every baseline write tree (see e2eShortBase): the cache-root
-	// gate resolves the root through the symlink, and on macOS a t.TempDir()
-	// target inside the darwin temp tree would make the gate refuse
-	// before the symlink preflight can suggest --ephemeral-cache.
+	// Place an unsafe symlink at <XDG_CACHE_HOME>/omac. The cache-root gate
+	// resolves the root through the symlink, so the target must sit outside
+	// every folder the sandbox may write, or the gate refuses before the
+	// symlink preflight can suggest --ephemeral-cache.
 	cacheDir := e2eCacheHome(home)
 	target := e2eShortBase(t, "omac-cache-target-")
 	if err := os.Chmod(target, 0o755); err != nil {

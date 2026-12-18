@@ -22,11 +22,19 @@ import (
 // returns combined output + exit code.
 func runSandboxed(t *testing.T, g *Grants, argv ...string) (string, int) {
 	t.Helper()
+	return runSandboxedEnv(t, g, nil, argv...)
+}
+
+// runSandboxedEnv is runSandboxed with extra variables in the child's
+// environment; they win over inherited ones of the same name.
+func runSandboxedEnv(t *testing.T, g *Grants, env []string, argv ...string) (string, int) {
+	t.Helper()
 	full, err := BuildChildArgv(g, argv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(full[0], full[1:]...)
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	code := 0
 	if err != nil {
@@ -51,6 +59,7 @@ func testGrants(t *testing.T) *Grants {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireSandboxStarts(t, g)
 	return g
 }
 
@@ -86,18 +95,12 @@ func TestIntegrationWorkdirReadWrite(t *testing.T) {
 
 func TestIntegrationUngrantedPathDenied(t *testing.T) {
 	g := testGrants(t)
-	secret := filepath.Join(t.TempDir(), "secret.txt") // sibling tempdir, NOT granted... but
-	// t.TempDir() parents may fall under the baseline $TMPDIR write grant on macOS.
-	// Use the user's home dir directly instead: ~/.ssh is protected.
-	home, _ := os.UserHomeDir()
-	sshDir := filepath.Join(home, ".ssh")
-	if _, err := os.Stat(sshDir); err != nil {
-		t.Skip("no ~/.ssh on this machine")
+	secret := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	_ = secret
-	out, code := runSandboxed(t, g, "/bin/ls", sshDir)
-	if code == 0 {
-		t.Errorf("~/.ssh listing should fail, got: %s", out)
+	if out, code := runSandboxed(t, g, "/bin/cat", secret); code == 0 {
+		t.Errorf("a file in a folder that is not granted was readable: %s", out)
 	}
 }
 
@@ -117,21 +120,8 @@ func TestIntegrationReadOnlyGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Note: macOS $TMPDIR baseline covers /var/folders/... so reads may
-	// be allowed via the baseline; assert the *write* fails and read works.
 	if _, code := runSandboxed(t, g, "/bin/cat", roFile); code != 0 {
 		t.Error("read of read-granted file failed")
-	}
-	// Write must fail... unless the tempdir sits under the baseline
-	// $TMPDIR write grant. Verify the premise first.
-	underTmp := false
-	if tmp := os.Getenv("TMPDIR"); tmp != "" {
-		if rel, err := filepath.Rel(tmp, roDir); err == nil && !strings.HasPrefix(rel, "..") {
-			underTmp = true
-		}
-	}
-	if underTmp {
-		t.Skip("test tempdir is under baseline $TMPDIR write grant; cannot assert read-only here")
 	}
 	if _, code := runSandboxed(t, g, "/bin/sh", "-c", "echo x >> "+roFile); code == 0 {
 		t.Error("write to read-only grant should fail")
@@ -473,14 +463,6 @@ func TestIntegrationTmpCanonicalization(t *testing.T) {
 	}
 }
 
-func TestIntegrationTMPDIRWritableByDefault(t *testing.T) {
-	g := testGrants(t)
-	_, code := runSandboxed(t, g, "/bin/sh", "-c", `f="${TMPDIR:-/tmp}/omac-default-write-$$"; echo x > "$f" && rm "$f"`)
-	if code != 0 {
-		t.Error("default temp dir must be writable")
-	}
-}
-
 func TestIntegrationExitCodePropagation(t *testing.T) {
 	g := testGrants(t)
 	_, code := runSandboxed(t, g, "/bin/sh", "-c", "exit 3")
@@ -530,18 +512,4 @@ func TestIntegrationDeniedFileInGrantedDir(t *testing.T) {
 			fx.check(t, out, withFile)
 		})
 	}
-}
-
-// serveUnixSocket answers every HTTP request on the Unix socket at sock
-// with body, until the test ends.
-func serveUnixSocket(t *testing.T, sock, body string) {
-	t.Helper()
-	l, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, body)
-	}))
 }

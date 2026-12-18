@@ -533,17 +533,16 @@ func runLaunch(env *Env, opts launchOpts) int {
 	}
 	defer auditor.Close()
 
-	// Per-session sandbox temp dir. Bun-built harnesses (opencode) extract
-	// an embedded runtime into TMPDIR at startup; the sandbox must grant
-	// read+write on it (the builtin profile does, via {{tmpdir_flags}}) AND
-	// the inner command must see it as TMPDIR (set in `extra` below). We
-	// create a fresh, isolated dir per launch and remove it on exit.
-	sandboxTmp, err := os.MkdirTemp("", "omac-sandbox-tmp-")
+	// Bun-built harnesses (opencode) extract an embedded runtime into TMPDIR
+	// at startup, so the sandbox must grant the directory and the inner
+	// command must see it as TMPDIR (set in `extra` below).
+	scratch, err := newSessionScratch(noSandbox, plan)
 	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": sandbox temp dir:", err)
+		fmt.Fprintln(env.Stderr, prefix+": private temp directory:", err)
 		return ExitIOError
 	}
-	defer os.RemoveAll(sandboxTmp)
+	defer scratch.Remove()
+	sandboxTmp := scratch.Temp
 	if verbose {
 		fmt.Fprintf(env.Stderr, "[verbose] sandbox TMPDIR: %s\n", sandboxTmp)
 	}
@@ -552,7 +551,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": cache:", err)
 		return ExitConfigInvalid
 	}
-	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox, env.Workdir, sandboxTmp); refusal != ExitOK {
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox, env.Workdir, scratch); refusal != ExitOK {
 		return refusal
 	}
 	cacheScope, err := prepareLaunchCache(noSandbox, opts.ephemeralCache, scope, env.Workdir, cfgPath, sandboxTmp)
@@ -733,6 +732,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 			fmt.Fprintln(env.Stderr, prefix+": sandbox argv:", err)
 			return ExitConfigInvalid
 		}
+		argv = injectPrivateTemp(argv, scratch, plan)
 		// Whitelist the control-plane port into the sandbox so the inner
 		// command (and the omac plugin inside it) can reach
 		// OMAC_CONTROL_BASE for live reloads.
@@ -807,7 +807,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
 			}
 		}
-		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxTmp, sandboxrun.WatchTuning{
+		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, scratch, sandboxrun.WatchTuning{
 			FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 			FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 		})
@@ -927,7 +927,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		_ = f.Close()
 		closeControl()
 		ptyDir.Close()
-		_ = os.RemoveAll(sandboxTmp)
+		scratch.Remove()
 		os.Exit(ExitIOError)
 	}
 

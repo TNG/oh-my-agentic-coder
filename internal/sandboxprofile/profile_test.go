@@ -1359,8 +1359,23 @@ func TestDeniedBaseVars(t *testing.T) {
 		t.Errorf("DeniedBaseVars([LC_ALL]) = %v, want [LC_*]", got)
 	}
 	// A bare "*" deny shadows every base var.
-	if got := DeniedBaseVars([]string{"*"}); len(got) != len(BaseAllowVars()) {
-		t.Errorf("DeniedBaseVars([*]) flagged %d base vars, want %d", len(got), len(BaseAllowVars()))
+	if got := deniedBaseVars("linux", []string{"*"}); len(got) != len(BaseAllowVars()) {
+		t.Errorf("deniedBaseVars(linux, [*]) flagged %d base vars, want %d", len(got), len(BaseAllowVars()))
+	}
+}
+
+func TestDeniedBaseVarsReportsTempSuffix(t *testing.T) {
+	const suffix = "DIRHELPER_USER_DIR_SUFFIX"
+	for _, deny := range [][]string{{suffix}, {"DIRHELPER_*"}, {"*"}} {
+		if got := deniedBaseVars("darwin", deny); !slices.Contains(got, suffix) {
+			t.Errorf("deniedBaseVars(darwin, %v) = %v, want it to name %s", deny, got, suffix)
+		}
+	}
+	if got := deniedBaseVars("darwin", []string{"FOO"}); len(got) != 0 {
+		t.Errorf("deniedBaseVars(darwin, [FOO]) = %v, want none", got)
+	}
+	if got := deniedBaseVars("linux", []string{"DIRHELPER_*"}); len(got) != 0 {
+		t.Errorf("deniedBaseVars(linux, [DIRHELPER_*]) = %v, want none: omac sets the variable on macOS only", got)
 	}
 }
 

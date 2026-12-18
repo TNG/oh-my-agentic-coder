@@ -2,10 +2,12 @@ package sandboxprofile
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 )
 
 // ServePasswordEnv is consumed by serve before it launches host sidecars.
@@ -190,18 +192,26 @@ func EffectiveAllowVars(profileAllow []string) []string {
 	return out
 }
 
-// DeniedBaseVars returns the BaseAllowVars entries that overlap denyVars.
-// Denying a base var can strip part of the operational minimum a sandboxed
-// process needs to run. Callers (launch path, doctor)
-// use this to warn rather than block. Matching is pattern-overlap so a
-// prefix deny (e.g. "LC_*", or a bare "*") flags the base entries it
-// shadows.
+// DeniedBaseVars returns the variables a sandboxed process needs to run
+// that denyVars would strip: the BaseAllowVars entries and, on macOS, the
+// variable that points programs at the session's own temp and cache
+// directory. Callers (launch path, doctor) use this to warn rather than
+// block. Matching is pattern-overlap so a prefix deny (e.g. "LC_*", or a
+// bare "*") flags the entries it shadows.
 func DeniedBaseVars(denyVars []string) []string {
+	return deniedBaseVars(runtime.GOOS, denyVars)
+}
+
+func deniedBaseVars(goos string, denyVars []string) []string {
 	if len(denyVars) == 0 {
 		return nil
 	}
+	needed := BaseAllowVars()
+	if goos == "darwin" {
+		needed = append(needed, privatetmp.SuffixEnv)
+	}
 	var out []string
-	for _, b := range BaseAllowVars() {
+	for _, b := range needed {
 		for _, d := range denyVars {
 			if patternsOverlap(d, b) {
 				out = append(out, b)

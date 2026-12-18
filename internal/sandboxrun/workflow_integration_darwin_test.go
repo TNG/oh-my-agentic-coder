@@ -16,8 +16,8 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
-// workflowTestHome builds a throwaway HOME populated with the dirs/files
-// DefaultProfile() grants (~/.cache, ~/go, ~/.gitconfig), so the battery
+// workflowTestHome builds a throwaway HOME populated with dirs and files
+// the tools below look for (~/.cache, ~/go, ~/.gitconfig), so the battery
 // below exercises the real shipped default rather than the live
 // developer machine's actual home directory.
 func workflowTestHome(t *testing.T) string {
@@ -36,20 +36,15 @@ func workflowTestHome(t *testing.T) string {
 	return home
 }
 
-// workflowDefaultGrants resolves grants from the exact compiled-in
+// workflowDefaultSession builds a session from the exact compiled-in
 // sandboxprofile.DefaultProfile() — the template that ships as
 // ~/.config/omac/sandbox-profiles/default.json — rather than a
 // hand-built Profile. A change to DefaultProfile() or baseline.go that
 // breaks a real workflow shows up here, as opposed to a snapshot test
 // that would only show that *something* in the list changed.
-func workflowDefaultGrants(t *testing.T, wd string) *Grants {
+func workflowDefaultSession(t *testing.T, wd string) testSession {
 	t.Helper()
-	p := sandboxprofile.DefaultProfile()
-	g, err := ResolveGrants(p, wd, os.Stderr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return g
+	return newTestSession(t, sandboxprofile.DefaultProfile(), wd)
 }
 
 // TestIntegrationWorkflowGitBattery proves the ordinary git lifecycle a
@@ -62,7 +57,7 @@ func TestIntegrationWorkflowGitBattery(t *testing.T) {
 	}
 	workflowTestHome(t)
 	wd := t.TempDir()
-	g := workflowDefaultGrants(t, wd)
+	s := workflowDefaultSession(t, wd)
 
 	script := strings.Join([]string{
 		"set -e",
@@ -78,7 +73,7 @@ func TestIntegrationWorkflowGitBattery(t *testing.T) {
 		"git commit -qm update",
 		"git log --oneline | wc -l",
 	}, " && ")
-	out, code := runSandboxed(t, g, "/bin/sh", "-c", script)
+	out, code := s.run(t, "/bin/sh", "-c", script)
 	if code != 0 {
 		t.Fatalf("git workflow failed, exit %d: %s", code, out)
 	}
@@ -105,9 +100,9 @@ func TestIntegrationWorkflowGitBattery(t *testing.T) {
 func TestIntegrationWorkflowGitconfigReadable(t *testing.T) {
 	home := workflowTestHome(t)
 	wd := t.TempDir()
-	g := workflowDefaultGrants(t, wd)
+	s := workflowDefaultSession(t, wd)
 
-	out, code := runSandboxed(t, g, "/bin/cat", filepath.Join(home, ".gitconfig"))
+	out, code := s.run(t, "/bin/cat", filepath.Join(home, ".gitconfig"))
 	if code != 0 {
 		t.Fatalf("~/.gitconfig must stay readable under the default profile: exit %d: %s", code, out)
 	}
@@ -117,16 +112,16 @@ func TestIntegrationWorkflowGitconfigReadable(t *testing.T) {
 }
 
 // TestIntegrationWorkflowGoBuild proves a trivial `go build` inside the
-// workdir works under the default profile: it needs GOCACHE
-// ($HOME/.cache/go-build, covered by DefaultProfile()'s ~/.cache grant)
-// and GOPATH ($HOME/go, covered by the ~/go grant) to actually be
-// writable, not just the workdir itself.
+// workdir works in a session with the default profile. go puts its work
+// folder into TMPDIR, which is the session's own temp directory. Its build
+// cache needs a writable folder too: a real session gets GOCACHE pointed
+// into omac's tool cache, here it goes into the temp directory.
 func TestIntegrationWorkflowGoBuild(t *testing.T) {
 	home := workflowTestHome(t)
 	wd := t.TempDir()
-	g := workflowDefaultGrants(t, wd)
+	s := workflowDefaultSession(t, wd)
 
-	if out, code := runSandboxed(t, g, "/bin/sh", "-c", "command -v go"); code != 0 || strings.TrimSpace(out) == "" {
+	if out, code := s.run(t, "/bin/sh", "-c", "command -v go"); code != 0 || strings.TrimSpace(out) == "" {
 		t.Skip("go not visible inside the sandbox on this runner")
 	}
 
@@ -138,8 +133,8 @@ func TestIntegrationWorkflowGoBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	script := fmt.Sprintf("cd %s && HOME=%s go build -o out ./...", wd, home)
-	out, code := runSandboxed(t, g, "/bin/sh", "-c", script)
+	script := fmt.Sprintf(`cd %s && HOME=%s GOCACHE="$TMPDIR/go-build-cache" go build -o out ./...`, wd, home)
+	out, code := s.run(t, "/bin/sh", "-c", script)
 	if code != 0 {
 		t.Fatalf("go build failed under default profile: exit %d: %s", code, out)
 	}
@@ -154,7 +149,7 @@ func TestIntegrationWorkflowGoBuild(t *testing.T) {
 func TestIntegrationWorkflowInterpretersRunnable(t *testing.T) {
 	workflowTestHome(t)
 	wd := t.TempDir()
-	g := workflowDefaultGrants(t, wd)
+	s := workflowDefaultSession(t, wd)
 
 	cases := []struct {
 		name string
@@ -168,7 +163,7 @@ func TestIntegrationWorkflowInterpretersRunnable(t *testing.T) {
 			if _, err := exec.LookPath(c.argv[0]); err != nil {
 				t.Skipf("%s not installed", c.argv[0])
 			}
-			out, code := runSandboxed(t, g, c.argv...)
+			out, code := s.run(t, c.argv...)
 			if code != 0 || !strings.Contains(out, "ok") {
 				t.Errorf("%s no-op failed under default profile: exit %d: %s", c.name, code, out)
 			}

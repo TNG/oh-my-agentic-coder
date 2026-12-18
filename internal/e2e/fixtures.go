@@ -35,16 +35,9 @@ func buildOmac(t *testing.T) string {
 }
 
 // e2eShortBase creates a short-lived base directory for a test's
-// home/work/bin layout, outside every platform baseline's write tree.
-// Short, because on Linux the facade socket lives under XDG_STATE_HOME and
-// a t.TempDir()-named path can exceed the unix-socket path limit. Outside
-// the write trees, because on macOS the darwin baseline grants the whole
-// per-user temp tree ($TMPDIR under /var/folders) read-write: a home
-// below it puts the default cache root ($HOME/.cache/omac) inside a
-// sandbox-writable grant, and the launch's cache-root gate then refuses
-// every start (see internal/cli/cache_root_refusal.go). /tmp fits both on
-// every platform: it is outside the write trees (the darwin baseline
-// grants $TMPDIR, not /tmp) and its paths stay short.
+// home/work/bin layout in /tmp. Short, because on Linux the facade socket
+// lives under XDG_STATE_HOME and a t.TempDir()-named path can exceed the
+// unix-socket path limit.
 func e2eShortBase(t *testing.T, pattern string) string {
 	t.Helper()
 	base, err := os.MkdirTemp("/tmp", pattern)
