@@ -59,7 +59,9 @@ func privateTempEnv(f *sandboxprofile.Flags) map[string]string {
 
 // checkPrivateDirs stops a launch whose private directories are missing:
 // grant resolution would drop them without a word, and the session would
-// start with TMPDIR pointing at a folder it cannot use.
+// start with TMPDIR pointing at a folder it cannot use. It also refuses a
+// symlink: the directories lie in a folder other programs write to, and the
+// profile would grant the link's target.
 func checkPrivateDirs(f *sandboxprofile.Flags) error {
 	for _, d := range []struct{ what, dir string }{
 		{"private temp directory", f.PrivateTmp},
@@ -68,8 +70,12 @@ func checkPrivateDirs(f *sandboxprofile.Flags) error {
 		if d.dir == "" {
 			continue
 		}
-		info, err := os.Stat(d.dir)
-		if err == nil && !info.IsDir() {
+		info, err := os.Lstat(d.dir)
+		switch {
+		case err != nil:
+		case info.Mode()&fs.ModeSymlink != 0:
+			err = errors.New("is a symbolic link")
+		case !info.IsDir():
 			err = errors.New("not a directory")
 		}
 		var pathErr *fs.PathError

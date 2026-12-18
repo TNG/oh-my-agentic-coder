@@ -227,3 +227,47 @@ func TestRunRejectsMissingPrivateTemp(t *testing.T) {
 		t.Errorf("stderr does not name the private temp directory:\n%s", stderr.String())
 	}
 }
+
+// The session's folders lie in a directory other programs write to. A
+// symlink in the place of one would make its target the session's folder.
+func TestRunRejectsSymlinkedPrivateDirs(t *testing.T) {
+	for _, which := range []string{"temp", "cache"} {
+		t.Run(which, func(t *testing.T) {
+			writeScanProfile(t, 1000)
+			children := stubChild(t, 0)
+			var stderr bytes.Buffer
+			tempRoot, cacheRoot, target := t.TempDir(), t.TempDir(), t.TempDir()
+			dirs := map[string]string{
+				"temp":  filepath.Join(tempRoot, "omac-sandbox-tmp-1"),
+				"cache": filepath.Join(cacheRoot, "omac-sandbox-tmp-1"),
+			}
+			for name, dir := range dirs {
+				var err error
+				if name == which {
+					err = os.Symlink(target, dir)
+				} else {
+					err = os.Mkdir(dir, 0o700)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			code := Run(Options{
+				Flags: &sandboxprofile.Flags{
+					ProfileRef: "scan", InnerArgv: []string{"true"},
+					PrivateTmp: dirs["temp"], PrivateCache: dirs["cache"],
+				},
+				Workdir: t.TempDir(),
+				Stderr:  &stderr,
+			})
+
+			if code != 1 || *children != 0 {
+				t.Fatalf("code = %d, child runs = %d; want a refusal before the child starts\n%s", code, *children, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "symbolic link") {
+				t.Errorf("stderr does not say that the %s directory is a symbolic link:\n%s", which, stderr.String())
+			}
+		})
+	}
+}

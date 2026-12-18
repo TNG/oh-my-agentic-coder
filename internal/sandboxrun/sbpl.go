@@ -79,7 +79,7 @@ func GenerateSBPL(g *Grants) string {
 		}
 	}
 	for _, file := range g.ReadFiles {
-		for _, fp := range pathForms(file) {
+		for _, fp := range fileForms(file) {
 			fmt.Fprintf(&b, "(allow file-read* (literal %s))\n", sbplQuote(fp))
 		}
 	}
@@ -241,6 +241,19 @@ func pathForms(p string) []string {
 	out := []string{p}
 	if resolved := canonicalPath(p); resolved != "" && resolved != p {
 		out = append(out, resolved)
+	}
+	return out
+}
+
+// fileForms is pathForms for a single file in a folder that other programs
+// write to. It resolves the folder and keeps the file's own name: a symlink
+// someone put in the file's place would otherwise add a rule for its target.
+func fileForms(file string) []string {
+	out := []string{file}
+	if dir := canonicalPath(filepath.Dir(file)); dir != "" {
+		if resolved := filepath.Join(dir, filepath.Base(file)); resolved != file {
+			out = append(out, resolved)
+		}
 	}
 	return out
 }

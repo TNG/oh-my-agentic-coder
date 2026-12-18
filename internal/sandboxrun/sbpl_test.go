@@ -306,6 +306,39 @@ func TestSBPLReadFileCoversBothSpellings(t *testing.T) {
 	}
 }
 
+// A ReadFiles entry lies in a folder that other programs write to. Whoever
+// puts a symlink in the file's place must not get a rule for the link's
+// target into the profile of every later session.
+func TestSBPLReadFileDoesNotFollowASymlinkInItsPlace(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(base, "outside-secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(base, "shared-temp")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(folder, "xcrun_db")
+	if err := os.Symlink(secret, file); err != nil {
+		t.Fatal(err)
+	}
+
+	g := baseGrants()
+	g.ReadFiles = []string{file}
+	p := GenerateSBPL(g)
+
+	if strings.Contains(p, secret) {
+		t.Errorf("profile names the symlink's target %s", secret)
+	}
+	if want := `(allow file-read* (literal "` + file + `"))`; !strings.Contains(p, want) {
+		t.Errorf("profile lacks %s", want)
+	}
+}
+
 func TestSBPLNoUnixSocketDirByDefault(t *testing.T) {
 	g := baseGrants()
 	g.UnixSocketDirs = nil
