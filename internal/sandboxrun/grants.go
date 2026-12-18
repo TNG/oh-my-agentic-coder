@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,6 +50,11 @@ type Grants struct {
 	// Always empty on Linux, which cannot hide files by name.
 	NameDenyRoots []string
 	NameDenyGlobs []string
+
+	// ReadOnlyPaths are the existing workdir entries matching
+	// WorkdirReadOnlyNames; macOS also blocks the names when missing.
+	ReadOnlyPaths        []string
+	WorkdirReadOnlyNames []string
 
 	// Network.
 	NetworkMode     string // filtered|blocked|open
@@ -315,6 +321,19 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 		UnixSocketDirs:  dedupe(unixDirs),
 		Enforcement:     p.Network.EffectiveEnforcement(),
 	}
+	if g.workdirWritable() {
+		g.WorkdirReadOnlyNames = withoutOverrides(base.WorkdirReadOnly, p.Filesystem.OverrideDeny)
+		var err error
+		// macOS still protects the names by rule when the listing fails.
+		if g.ReadOnlyPaths, err = g.workdirReadOnlyPaths(); err != nil && notices != nil && runtime.GOOS != "darwin" {
+			fmt.Fprintf(notices, "omac sandbox: notice: IDE config in %s is not write-protected this session: %v\n", workdir, err)
+		}
+		if notices != nil && runtime.GOOS == "darwin" && len(g.WorkdirReadOnlyNames) > 0 {
+			if err := canWriteProtectByName(workdir, g.WorkdirReadOnlyNames); err != nil {
+				fmt.Fprintf(notices, "omac sandbox: notice: IDE config created in %s during this session is not write-protected: %v\n", workdir, err)
+			}
+		}
+	}
 
 	// Unix sockets: any allow-granted path that is a socket file gets
 	// the macOS AF_UNIX carve-out.
@@ -324,6 +343,53 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 		}
 	}
 	return g, nil
+}
+
+func withoutOverrides(names, overrideDeny []string) []string {
+	overrides := sandboxprofile.BuildOverrideLookup(overrideDeny)
+	var out []string
+	for _, n := range names {
+		if !overrides[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// workdirReadOnlyPaths skips symlinks: the agent could redirect a link's
+// target, and a link to the workdir would make all of it read-only.
+func (g *Grants) workdirReadOnlyPaths() ([]string, error) {
+	if len(g.WorkdirReadOnlyNames) == 0 {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(g.Workdir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 && matchesAny(e.Name(), g.WorkdirReadOnlyNames) {
+			out = append(out, filepath.Join(g.Workdir, e.Name()))
+		}
+	}
+	return dedupe(out), nil
+}
+
+// workdirWritable reports whether any grant lets the agent write the
+// workdir, whichever way the profile grants it.
+func (g *Grants) workdirWritable() bool {
+	return slices.ContainsFunc(append(slices.Clone(g.WritePaths), g.AllowPaths...), func(grant string) bool {
+		return insideFolder(g.Workdir, grant) || sameFile(grant, g.Workdir)
+	})
+}
+
+func matchesAny(name string, globs []string) bool {
+	for _, glob := range globs {
+		if ok, _ := filepath.Match(glob, name); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // gitWorktreeGrants returns the extra grants a linked git worktree needs.
@@ -781,13 +847,7 @@ func denyGlobs(userDeny, baselineBasenames, overrideDeny []string) []string {
 			globs = append(globs, d)
 		}
 	}
-	overrides := sandboxprofile.BuildOverrideLookup(overrideDeny)
-	for _, b := range baselineBasenames {
-		if !overrides[b] {
-			globs = append(globs, b)
-		}
-	}
-	return globs
+	return append(globs, withoutOverrides(baselineBasenames, overrideDeny)...)
 }
 
 // nameDeny hides, below each of roots, every file or folder whose name
@@ -1064,14 +1124,7 @@ func walkOneDenyRoot(root string, globs []string, protected map[string]bool, par
 			if d.IsDir() && protected[path] {
 				continue
 			}
-			matched := false
-			for _, g := range globs {
-				if ok, _ := filepath.Match(g, d.Name()); ok {
-					matched = true
-					break
-				}
-			}
-			if matched {
+			if matchesAny(d.Name(), globs) {
 				// A matched folder is masked whole, not descended.
 				found = append(found, filepath.Join(root, strings.TrimPrefix(path, rootSep)))
 				continue
@@ -1185,6 +1238,7 @@ func (g *Grants) withUnrestrictedFilesystem() *Grants {
 	out.AllowPaths = append(append([]string{}, g.AllowPaths...), "/")
 	out.ProtectedPaths = nil
 	out.NameDenyRoots, out.NameDenyGlobs = nil, nil
+	out.ReadOnlyPaths, out.WorkdirReadOnlyNames = nil, nil
 	return &out
 }
 

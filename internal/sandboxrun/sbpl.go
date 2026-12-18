@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
@@ -134,6 +135,7 @@ func GenerateSBPL(g *Grants) string {
 	b.WriteString("(allow file-read* (subpath \"/System/Library/Keychains\"))\n")
 
 	b.WriteString(sbplNameDenies(g))
+	b.WriteString(sbplReadOnlyDenies(g))
 	for _, p := range g.ProtectedPaths {
 		for _, fp := range pathForms(p) {
 			sbplDenyAll(&b, "(subpath "+sbplQuote(fp)+")")
@@ -306,19 +308,61 @@ func sbplNameDenies(g *Grants) string {
 	return b.String()
 }
 
-// sbplNameRegex returns one regular expression per glob that matches a
-// path below root whose name, or the name of a folder on the way below
-// root, matches the glob. For root /p and glob .env it matches /p/.env,
-// /p/a/b/.env, /p/a/.env/x and /p/.ENV (letters match either case, as
-// the disk does by default), but not /p/.env.example, /p/x.env or
-// /q/.env. Globs use filepath.Match syntax; only * and ? are supported,
-// and a path or glob the rule cannot spell (a quote, a control
-// character or backslash, [ in a glob) is an error.
+// sbplReadOnlyDenies also denies the names in the workdir, so a missing
+// entry cannot be created or renamed into place.
+func sbplReadOnlyDenies(g *Grants) string {
+	var b strings.Builder
+	for _, p := range g.ReadOnlyPaths {
+		for _, fp := range pathForms(p) {
+			fmt.Fprintf(&b, "(deny file-write* (subpath %s))\n", sbplQuote(fp))
+		}
+	}
+	if len(g.WorkdirReadOnlyNames) == 0 || canWriteProtectByName(g.Workdir, g.WorkdirReadOnlyNames) != nil {
+		return b.String()
+	}
+	for _, fp := range pathForms(g.Workdir) {
+		res, _ := nameRegex(fp, g.WorkdirReadOnlyNames, nameDirectlyIn)
+		for _, re := range res {
+			fmt.Fprintf(&b, "(deny file-write* (regex #\"%s\"))\n", re)
+		}
+	}
+	return b.String()
+}
+
+// canWriteProtectByName reports why the workdir name rule of
+// sbplReadOnlyDenies cannot be spelled, or nil if it can.
+func canWriteProtectByName(workdir string, names []string) error {
+	for _, fp := range pathForms(workdir) {
+		if _, err := nameRegex(fp, names, nameDirectlyIn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func sbplNameRegex(root string, globs []string) ([]string, error) {
+	return nameRegex(root, globs, nameAtAnyDepth)
+}
+
+// Where nameRegex looks for a name below root.
+const (
+	nameDirectlyIn = "/"
+	nameAtAnyDepth = "/(.*/)?"
+)
+
+// nameRegex returns one regular expression per glob that matches a path
+// below root whose name, or the name of a folder on the way below root,
+// matches the glob. With nameAtAnyDepth, for root /p and glob .env it
+// matches /p/.env, /p/a/b/.env, /p/a/.env/x and /p/.ENV (letters match
+// every spelling the disk treats as equal), but not /p/.env.example,
+// /p/x.env or /q/.env. Globs use filepath.Match syntax; only * and ? are
+// supported, and a path or glob the rule cannot spell (a quote, a control
+// character or backslash, [ in a glob) is an error.
+func nameRegex(root string, globs []string, between string) ([]string, error) {
 	if strings.ContainsAny(root, "\"\\\x00\n\r") {
 		return nil, fmt.Errorf("folder path %q cannot be used in a name rule", root)
 	}
-	prefix := "^" + regexQuote(strings.TrimSuffix(root, "/")) + "/(.*/)?"
+	prefix := "^" + regexQuote(strings.TrimSuffix(root, "/")) + between
 	var out []string
 	for _, g := range globs {
 		if g == "" || strings.ContainsAny(g, "[\\/\"\x00\n\r") {
@@ -332,17 +376,34 @@ func sbplNameRegex(root string, globs []string) ([]string, error) {
 			case '?':
 				name.WriteString("[^/]")
 			default:
-				// macOS disks ignore case by default: .ENV opens .env.
-				if lo, up := unicode.ToLower(r), unicode.ToUpper(r); lo != up {
-					name.WriteString("[" + string(lo) + string(up) + "]")
-				} else {
-					name.WriteString(regexQuote(string(r)))
-				}
+				name.WriteString(foldPattern(r))
 			}
 		}
 		out = append(out, prefix+name.String()+"(/.*)?$")
 	}
 	return out, nil
+}
+
+// foldPattern matches every spelling a case-insensitive macOS disk treats
+// as r: .ENV opens .env, and .vſcode (long s) opens .vscode.
+func foldPattern(r rune) string {
+	folds := []rune{r}
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		folds = append(folds, f)
+	}
+	switch {
+	case len(folds) == 1:
+		return regexQuote(string(r))
+	case slices.IndexFunc(folds, func(f rune) bool { return f >= utf8.RuneSelf }) < 0:
+		return "[" + string(folds) + "]"
+	}
+	// An alternation, not a class: a multi-byte letter in a class could
+	// match its single bytes.
+	alts := make([]string, len(folds))
+	for i, f := range folds {
+		alts[i] = string(f)
+	}
+	return "(" + strings.Join(alts, "|") + ")"
 }
 
 // regexQuote escapes the characters that have a meaning in a regular

@@ -2,8 +2,10 @@ package sandboxrun
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +23,7 @@ import (
 //   - fresh --proc /proc and --dev /dev, --tmpfs /tmp unless granted
 //   - --unshare-pid --unshare-ipc --unshare-uts (NOT --unshare-net)
 //   - --die-with-parent --new-session
+//   - ReadOnlyPaths as --ro-bind over the bind that covers them
 //   - protected paths inside granted trees masked with --tmpfs (dirs)
 //     or --ro-bind /dev/null (files), honoring override_deny
 //
@@ -97,6 +100,13 @@ func BuildBwrapArgv(g *Grants, stage2Argv []string) ([]string, error) {
 		argv = append(argv, flag, m.path, m.path)
 	}
 
+	// Before the masks, so these still hide protected paths inside.
+	for _, p := range g.ReadOnlyPaths {
+		if _, err := os.Lstat(p); err == nil && (rootGranted || coveredByAny(p, ordered)) {
+			argv = append(argv, "--ro-bind", p, p)
+		}
+	}
+
 	// Protected-path masking: when rootGranted every protected path is
 	// covered; otherwise check against the ordered mount list.
 	// Masks must come after the binds they shadow.
@@ -170,6 +180,14 @@ func buildMounts(g *Grants) (ordered []*mount, rootGranted bool) {
 	}
 	for _, p := range g.AllowPaths {
 		add(p, true)
+	}
+	// A mount point cannot be renamed, so the agent cannot move the
+	// read-only entries away with the workdir and recreate them. The
+	// workdir keeps the access of the mount that covers it.
+	if _, ok := mounts[g.Workdir]; !ok && len(g.ReadOnlyPaths) > 0 {
+		if covering := innermostMount(g.Workdir, slices.Collect(maps.Values(mounts))); covering != nil {
+			add(g.Workdir, covering.rw)
+		}
 	}
 	// Unix-socket dirs are the one grant ResolveGrants doesn't
 	// existence-filter (the daemon may mint the dir after launch). bwrap
