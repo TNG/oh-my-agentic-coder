@@ -383,7 +383,7 @@ can and cannot access.
 | Git config (`~/.gitconfig`, `~/.gitignore_global`) | read-only | Read commit settings and global ignores; write access would affect all your repos |
 | System directories (`/usr`, `/bin`, `/lib`, `/etc`, …) | read-only | OS binaries and libraries needed to run any command (`bash`, `git`, `python`, …) |
 | `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. No other temp folder is reachable. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS `/tmp` and the rest of your per-user temp and cache directory are closed, so the agent cannot read or change what host programs, skill sidecars and other sessions keep there. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
-| `xcrun_db` in your per-user temp directory (macOS) | read-only | The file in which macOS remembers where developer tools are installed. `/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin` read it on every call and print two error lines when they cannot. It is never writable for the agent: those commands run the paths listed in it, also outside the sandbox |
+| `xcrun_db` in your per-user temp directory (macOS) | read-only | The file in which macOS remembers where developer tools are installed. `/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin` read it on every call and print two error lines when they cannot. Under the default profile the agent cannot write it: those commands run the paths listed in it, also outside the sandbox |
 | Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. Only the socket is granted, not the folder around it, which also holds the sidecars' logs. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
 | `/tmp/omac-pty-<random>` (one folder per session) | read + write + connect (OpenCode harness) | OpenCode runs the agent's shell commands through a helper program that listens on a socket in this folder. omac creates the folder at launch, points OpenCode at it, and removes it when the session ends. If you set `OPENCODE_PTY_SOCKET_DIR` yourself, omac replaces it with this folder. If omac cannot create the folder, for example because `/tmp` is not writable for you, it warns and starts OpenCode without it; shell commands are then slow. A profile that opens all of `/tmp` for socket connections, or sets the network mode to open, lets other sandboxed sessions reach this folder too |
 | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, … | **blocked** | Sensitive credentials |
@@ -455,7 +455,9 @@ a copy-on-write clone of a file it may not read.
 To give sessions your whole temp and cache directory again, add the two paths
 that the `getconf` commands above print to `filesystem.allow` in your sandbox
 profile. A session then reads and changes the temp files of every program you
-run, which is what the default prevents.
+run, which is what the default prevents. That includes `xcrun_db`: the session
+can change which programs `git`, `make` and `clang` start, also in a terminal
+outside omac.
 
 ### OpenCode v2 model state
 

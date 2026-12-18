@@ -35,8 +35,9 @@ func ensurePrivateTemp(goos string, f *sandboxprofile.Flags) (cleanup func(), er
 // xcrunCacheFile is the one file of the user's temp directory a macOS
 // session may read. The /usr/bin developer shims (git, make, clang) look
 // their tool up there on every call and print two errors when they cannot.
-// It must stay read-only: the file maps tool names to the paths that the
-// shims execute, also outside the sandbox.
+// The rule grants reading only: the file maps tool names to the paths that
+// the shims execute, also outside the sandbox. A profile that grants the
+// whole temp directory makes the file writable again.
 func xcrunCacheFile(goos string, f *sandboxprofile.Flags) string {
 	if goos != "darwin" || f.PrivateTmp == "" {
 		return ""

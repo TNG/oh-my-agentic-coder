@@ -338,7 +338,8 @@ restores the access they had before omac closed these folders. Run
 `getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_CACHE_DIR` in a
 terminal outside omac and add both paths to `filesystem.allow` in your sandbox
 profile. This weakens the default: the session then reads and changes the temp
-files of every program you run.
+files of every program you run. One of them is `xcrun_db`, which decides which
+programs `git`, `make` and `clang` start, also in a terminal outside omac.
 
 ### A program cannot write to your temp or cache directory (macOS)
 
