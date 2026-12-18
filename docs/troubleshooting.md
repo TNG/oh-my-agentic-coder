@@ -342,8 +342,9 @@ A program that ships with macOS fails with `Operation not permitted` on a path
 below `/var/folders/…/T/` that is not the session's own folder. `osascript` is
 an example when its script writes to the temp directory.
 
-Programs that ship with macOS ask the system for the temp directory and get
-your per-user one, not the session's (see
+Programs that ship with macOS ask the system for the temp directory. On
+systems where they ignore the variable omac sets for this, they get your
+per-user directory, not the session's (see
 [Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
 
 Fix: if the tool accepts a path, give it one below `$TMPDIR`. Otherwise grant

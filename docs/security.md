@@ -425,7 +425,8 @@ directory, for example code that uses Apple's Foundation library, and the
 module cache of clang and Swift. omac sets `DIRHELPER_USER_DIR_SUFFIX` to the
 folder name, which makes macOS answer with the session's two folders.
 
-Programs that ship with macOS ignore that variable. Two effects are known:
+Programs that ship with macOS do not follow that variable on every system.
+Where they ignore it, two effects are known:
 
 - Plain `mktemp` works because omac puts a small wrapper first on `PATH`. See
   [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos)
