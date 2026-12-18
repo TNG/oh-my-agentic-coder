@@ -61,11 +61,14 @@ func privateTempEnv(f *sandboxprofile.Flags) map[string]string {
 // grant resolution would drop them without a word, and the session would
 // start with TMPDIR pointing at a folder it cannot use.
 func checkPrivateDirs(f *sandboxprofile.Flags) error {
-	for _, dir := range []string{f.PrivateTmp, f.PrivateCache} {
-		if dir == "" {
+	for _, d := range []struct{ what, dir string }{
+		{"private temp directory", f.PrivateTmp},
+		{"private cache directory", f.PrivateCache},
+	} {
+		if d.dir == "" {
 			continue
 		}
-		info, err := os.Stat(dir)
+		info, err := os.Stat(d.dir)
 		if err == nil && !info.IsDir() {
 			err = errors.New("not a directory")
 		}
@@ -74,7 +77,7 @@ func checkPrivateDirs(f *sandboxprofile.Flags) error {
 			err = pathErr.Err
 		}
 		if err != nil {
-			return fmt.Errorf("private temp directory %s: %w", dir, err)
+			return fmt.Errorf("%s %s: %w", d.what, d.dir, err)
 		}
 	}
 	return nil

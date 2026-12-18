@@ -59,10 +59,15 @@ func (f *Flags) privateDirs() []string {
 }
 
 // checkPrivateDirs rejects a handover that cannot name one pair: the cache
-// directory is found through the temp directory's name.
+// directory is found through the temp directory's name. It leaves both
+// paths cleaned, because what belongs beside the temp directory is placed by
+// its parent, and "/t/name/" has itself as parent.
 func (f *Flags) checkPrivateDirs() error {
-	if f.PrivateTmp != "" && !filepath.IsAbs(f.PrivateTmp) {
-		return fmt.Errorf("--private-tmp: %q is not an absolute path", f.PrivateTmp)
+	if f.PrivateTmp != "" {
+		if !filepath.IsAbs(f.PrivateTmp) {
+			return fmt.Errorf("--private-tmp: %q is not an absolute path", f.PrivateTmp)
+		}
+		f.PrivateTmp = filepath.Clean(f.PrivateTmp)
 	}
 	if f.PrivateCache == "" {
 		return nil
@@ -70,6 +75,7 @@ func (f *Flags) checkPrivateDirs() error {
 	if !filepath.IsAbs(f.PrivateCache) {
 		return fmt.Errorf("--private-cache: %q is not an absolute path", f.PrivateCache)
 	}
+	f.PrivateCache = filepath.Clean(f.PrivateCache)
 	if f.PrivateTmp == "" {
 		return fmt.Errorf("--private-cache requires --private-tmp")
 	}

@@ -51,6 +51,18 @@ func TestParseFlagsPrivateTemp(t *testing.T) {
 	}
 }
 
+// The wrapper folder and the xcrun cache rule are placed beside the temp
+// directory, by its parent. An unclean path would put them inside it.
+func TestParseFlagsCleansPrivateDirs(t *testing.T) {
+	f, err := ParseFlags([]string{"--private-tmp", "/r/T/./name/", "--private-cache", "/r/C//name/", "--", "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.PrivateTmp != "/r/T/name" || f.PrivateCache != "/r/C/name" {
+		t.Errorf("PrivateTmp = %q, PrivateCache = %q; want the cleaned paths /r/T/name and /r/C/name", f.PrivateTmp, f.PrivateCache)
+	}
+}
+
 func TestMergeGrantsPrivateDirs(t *testing.T) {
 	flags := &Flags{PrivateTmp: "/t/n", PrivateCache: "/c/n"}
 
