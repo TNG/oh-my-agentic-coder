@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -63,6 +64,62 @@ func TestSetupMktempShim(t *testing.T) {
 	cleanup()
 	if left := shimFolders(t, root); len(left) != 0 {
 		t.Errorf("cleanup left %v", left)
+	}
+}
+
+// The wrapper stands in for the system's mktemp only. Another mktemp that
+// comes first on PATH, such as the one of GNU coreutils, follows TMPDIR by
+// itself and has options the system's lacks.
+func TestSetupMktempShimLeavesAnotherMktempFirstOnPath(t *testing.T) {
+	root := t.TempDir()
+	gnubin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(gnubin, "mktemp"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	flags := &sandboxprofile.Flags{PrivateTmp: filepath.Join(root, "omac-sandbox-tmp-1")}
+	grants := &Grants{}
+	injected := map[string]string{}
+
+	cleanup, err := setupMktempShim("darwin", flags, grants, injected, pathEnv(gnubin+":/usr/bin:/bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	if _, set := injected["PATH"]; set || len(grants.ReadPaths) != 0 || len(shimFolders(t, root)) != 0 {
+		t.Errorf("PATH = %q, ReadPaths = %v, folders = %v; want nothing changed", injected["PATH"], grants.ReadPaths, shimFolders(t, root))
+	}
+}
+
+// A mktemp behind the system's on PATH is never reached, so the wrapper is
+// still needed.
+func TestSetupMktempShimWrapsWhenAnotherMktempComesLater(t *testing.T) {
+	if _, err := os.Stat(systemMktemp); err != nil {
+		t.Skipf("no %s on this machine", systemMktemp)
+	}
+	root := t.TempDir()
+	later := t.TempDir()
+	if err := os.WriteFile(filepath.Join(later, "mktemp"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	flags := &sandboxprofile.Flags{PrivateTmp: filepath.Join(root, "omac-sandbox-tmp-1")}
+	injected := map[string]string{}
+
+	cleanup, err := setupMktempShim("darwin", flags, &Grants{}, injected, pathEnv("/usr/bin:"+later))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+
+	if len(shimFolders(t, root)) != 1 {
+		t.Errorf("wrapper folders: %v, want one", shimFolders(t, root))
+	}
+}
+
+// The wrapper script and the check above must mean the same program.
+func TestMktempShimRunsTheSystemMktemp(t *testing.T) {
+	if want := "real=" + systemMktemp + "\n"; !strings.Contains(string(mktempShim), want) {
+		t.Errorf("the wrapper script does not contain %q", want)
 	}
 }
 

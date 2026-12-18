@@ -289,6 +289,10 @@ command does not find it first on `PATH`:
   rebuilds `PATH` and puts `/usr/bin` first.
 - A script sets `PATH` itself.
 
+omac adds the wrapper only when the first `mktemp` on the session's `PATH` is
+`/usr/bin/mktemp`. A GNU `mktemp` that comes first, for example from
+Homebrew's `gnubin` folder, follows `TMPDIR` by itself and stays as it is.
+
 Fix: call `mktemp -p ''`, which tells mktemp to use `TMPDIR`, or name the
 file yourself: `mktemp "$TMPDIR/build.XXXXXX"`. For a login shell, start the
 shell without `-l`.
