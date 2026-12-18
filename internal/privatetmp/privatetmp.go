@@ -60,11 +60,11 @@ func CreateIn(tempRoot, cacheRoot string) (Dirs, error) {
 func createNamed(tempRoot, cacheRoot, name string) (Dirs, error) {
 	d := Dirs{Temp: filepath.Join(tempRoot, name), Cache: filepath.Join(cacheRoot, name)}
 	if err := os.Mkdir(d.Temp, 0o700); err != nil {
-		return Dirs{}, fmt.Errorf("create private temp directory in %s: %w", tempRoot, err)
+		return Dirs{}, err
 	}
 	if err := os.Mkdir(d.Cache, 0o700); err != nil {
 		_ = os.Remove(d.Temp)
-		return Dirs{}, fmt.Errorf("create private cache directory in %s: %w", cacheRoot, err)
+		return Dirs{}, err
 	}
 	return d, nil
 }

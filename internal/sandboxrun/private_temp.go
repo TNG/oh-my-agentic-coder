@@ -52,8 +52,9 @@ func privateTempEnv(f *sandboxprofile.Flags) map[string]string {
 		return nil
 	}
 	env := map[string]string{"TMPDIR": f.PrivateTmp}
-	if f.PrivateCache != "" {
-		env[privatetmp.SuffixEnv] = filepath.Base(f.PrivateTmp)
+	pair := privatetmp.Dirs{Temp: f.PrivateTmp, Cache: f.PrivateCache}
+	if suffix := pair.Suffix(); suffix != "" {
+		env[privatetmp.SuffixEnv] = suffix
 	}
 	return env
 }

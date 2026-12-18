@@ -58,11 +58,11 @@ func (f *Flags) privateDirs() []string {
 	return out
 }
 
-// checkPrivateDirs rejects a handover that cannot name one pair: the cache
-// directory is found through the temp directory's name. It leaves both
-// paths cleaned, because what belongs beside the temp directory is placed by
-// its parent, and "/t/name/" has itself as parent.
-func (f *Flags) checkPrivateDirs() error {
+// validatePrivateDirFlags rejects a handover that cannot name one pair: the
+// cache directory is found through the temp directory's name. It leaves
+// both paths cleaned, because what belongs beside the temp directory is
+// placed by its parent, and "/t/name/" has itself as parent.
+func (f *Flags) validatePrivateDirFlags() error {
 	if f.PrivateTmp != "" {
 		if !filepath.IsAbs(f.PrivateTmp) {
 			return fmt.Errorf("--private-tmp: %q is not an absolute path", f.PrivateTmp)
@@ -160,7 +160,7 @@ func ParseFlags(args []string) (*Flags, error) {
 			if len(f.InnerArgv) == 0 {
 				return nil, fmt.Errorf("no command after --")
 			}
-			if err := f.checkPrivateDirs(); err != nil {
+			if err := f.validatePrivateDirFlags(); err != nil {
 				return nil, err
 			}
 			return f, nil
