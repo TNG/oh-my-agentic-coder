@@ -3,9 +3,10 @@
 #
 # macOS mktemp creates its file in the per-user temp directory and ignores
 # TMPDIR unless it gets -p. That directory is closed in a session, so a plain
-# `mktemp` would fail. This wrapper adds `-p ''` ("use TMPDIR") whenever the
-# caller chose neither a directory nor a template. A template must stay
-# untouched: with -p, mktemp would look for it below TMPDIR.
+# `mktemp` fails on every system where mktemp does not follow
+# DIRHELPER_USER_DIR_SUFFIX either. This wrapper adds `-p ''` ("use TMPDIR")
+# whenever the caller chose neither a directory nor a template. A template
+# must stay untouched: with -p, mktemp would look for it below TMPDIR.
 
 real=/usr/bin/mktemp
 

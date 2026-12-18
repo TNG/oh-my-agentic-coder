@@ -216,7 +216,8 @@ func TestIntegrationSocketWithoutFolderGrant(t *testing.T) {
 // TestIntegrationSuffixRedirectsSystemLookup: a program that asks macOS for
 // the temp or cache directory instead of reading TMPDIR (Foundation, the
 // clang module cache) gets the session's pair. The helper stands for a
-// project's own code; programs shipped with macOS ignore the variable.
+// project's own code, which follows the variable on every system. Programs
+// shipped with macOS follow it on some systems only.
 func TestIntegrationSuffixRedirectsSystemLookup(t *testing.T) {
 	cc, err := exec.LookPath("cc")
 	if err != nil {
@@ -294,8 +295,15 @@ func TestIntegrationMktempThroughWrapper(t *testing.T) {
 		t.Errorf("mktemp through the wrapper: exit %d, want \"hi\" and a file in %s\n%s", code, s.pair.Temp, out)
 	}
 
+	// A call by full path bypasses the wrapper. Where the programs shipped
+	// with macOS follow SuffixEnv, the file still lands in the session's
+	// folder; elsewhere the call is refused. Either way it must not reach the
+	// user's temp directory.
 	if out, code := s.run(t, "/usr/bin/mktemp"); code == 0 {
-		os.Remove(strings.TrimSpace(out))
-		t.Errorf("/usr/bin/mktemp reached the user's temp directory: %s", out)
+		file := lastLines(out, 1)[0]
+		os.Remove(file)
+		if filepath.Dir(file) != s.pair.Temp {
+			t.Errorf("/usr/bin/mktemp created %s outside the session's temp folder %s", file, s.pair.Temp)
+		}
 	}
 }
