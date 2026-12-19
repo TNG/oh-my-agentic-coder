@@ -563,8 +563,28 @@ Host *
     ProxyCommand ` + guestOmac + ` guest connect %h %p
 `
 
-func (p *linuxPlatform) SetupProxyClients(string) error {
+// proxyVars are the proxy variables sudo keeps, so `sudo apt-get`,
+// `sudo pip` and the like reach the network: the guest has no other way.
+const proxyVars = "HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy"
+
+func (p *linuxPlatform) SetupProxyClients(proxyURL string) error {
 	if err := copyFile("/proc/self/exe", filepath.Join(p.root, guestOmac), 0o755); err != nil {
+		return err
+	}
+	sudoers := filepath.Join(p.root, "etc/sudoers.d")
+	if err := os.MkdirAll(sudoers, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(sudoers, "omac-proxy"), []byte("Defaults env_keep += \""+proxyVars+"\"\n"), 0o440); err != nil {
+		return err
+	}
+	// apt reads no environment in a root shell (sudo -i); give it the
+	// proxy in its own configuration.
+	aptConf := fmt.Sprintf("Acquire::http::Proxy %q;\nAcquire::https::Proxy %q;\n", proxyURL, proxyURL)
+	if err := os.MkdirAll(filepath.Join(p.root, "etc/apt/apt.conf.d"), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(p.root, "etc/apt/apt.conf.d/95omac-proxy"), []byte(aptConf), 0o644); err != nil {
 		return err
 	}
 	dir := filepath.Join(p.root, "etc/ssh/ssh_config.d")
