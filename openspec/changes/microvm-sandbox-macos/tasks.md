@@ -359,7 +359,7 @@ of 14.9 s). Results up to the crash
 - [ ] 8.11 E2E (model-free, like `TestOpenCodeShellCallDoesNotStall`):
   `omac serve opencode` with `microvm`, `POST /api/shell` with `echo hi`, and
   a facade call from inside the guest
-- [ ] 8.12 E2E smoke per harness: `omac start <harness>` with `microvm`
+- [ ] 8.12 *(by hand, 2026-12-19: `omac start opencode --sandbox microvm` works end to end on macOS 26.5.2: OpenCode 2.4.1 installed on first use, the agent briefed as in a VM, models through the proxy with shared logins, sudo/apt/Docker, edits seen both ways, resize, Ctrl-C and exit, cached on the second start; other harnesses not yet run)* E2E smoke per harness: `omac start <harness>` with `microvm`
   reaches the harness's ready state (version output or equivalent)
 
 ## 9. Docs
