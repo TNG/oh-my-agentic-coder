@@ -286,6 +286,19 @@ type LinuxInstall struct {
 	// the macOS build keeps in the Keychain but the Linux build writes to
 	// a plain file, which must not land in the Mac's folder.
 	GuestOnlyPaths []string
+	// GuestOnlyDirs are folders the guest keeps on its cache disk, except
+	// the files named in Shared: data the harness keeps in a database that
+	// must not be shared with the Mac (SQLite cannot share a database
+	// across machines through a file server), next to logins that should.
+	GuestOnlyDirs []GuestOnlyDir
+}
+
+// GuestOnlyDir is a folder the guest keeps to itself, but for Shared.
+type GuestOnlyDir struct {
+	// Path is the folder; "~/" is the home folder.
+	Path string
+	// Shared are file names in Path that stay the Mac's.
+	Shared []string
 }
 
 // npmPackage is a LinuxInstall.NPMPackage for a package with one name.
@@ -342,14 +355,22 @@ func harnessRegistry() []Harness {
 			// too broad. A user relying on env-based provider auth declares the
 			// specific key in the profile's environment.allow_vars.
 			NeedsPluginBootstrap: true,
-			LinuxInstall: &LinuxInstall{NPMPackage: func(version string) string {
-				// OpenCode 2 is published as @opencode/cli; opencode-ai holds
-				// 1.x only.
-				if strings.HasPrefix(version, "1.") {
-					return "opencode-ai"
-				}
-				return "@opencode/cli"
-			}},
+			LinuxInstall: &LinuxInstall{
+				NPMPackage: func(version string) string {
+					// OpenCode 2 is published as @opencode/cli; opencode-ai
+					// holds 1.x only.
+					if strings.HasPrefix(version, "1.") {
+						return "opencode-ai"
+					}
+					return "@opencode/cli"
+				},
+				// Sessions live in opencode.db there; the provider logins
+				// in auth.json and mcp-auth.json stay shared.
+				GuestOnlyDirs: []GuestOnlyDir{{
+					Path:   xdgDataDir("opencode"),
+					Shared: []string{"auth.json", "mcp-auth.json"},
+				}},
+			},
 		},
 		{
 			Name:    "claude-code",

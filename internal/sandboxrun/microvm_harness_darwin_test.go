@@ -45,6 +45,10 @@ func TestGuestHarnessPinsTheMacVersion(t *testing.T) {
 	if h.Package != "@opencode/cli" || !strings.Contains(warn.String(), "latest") || !strings.Contains(warn.String(), "exit status 1") {
 		t.Fatalf("unknown version: %+v, %q", h, warn.String())
 	}
+	if len(h.GuestOnlyDirs) != 1 || h.GuestOnlyDirs[0].Path != "/Users/me/.local/share/opencode" ||
+		strings.Join(h.GuestOnlyDirs[0].Shared, ",") != "auth.json,mcp-auth.json" {
+		t.Fatalf("OpenCode's data folder: %+v", h.GuestOnlyDirs)
+	}
 
 	if h, err := guestHarness([]string{"uname", "-a"}, "/Users/me", version, io.Discard); h != nil || err != nil {
 		t.Fatalf("a plain command: %+v, %v", h, err)

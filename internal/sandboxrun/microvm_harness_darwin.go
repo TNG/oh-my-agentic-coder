@@ -67,8 +67,17 @@ func guestHarness(innerArgv []string, home string, version func(string) (string,
 		fmt.Fprintf(warn, "omac sandbox: microvm: could not tell the version of %s on this Mac (%v); the VM gets the latest %s\n", innerArgv[0], verr, spec)
 	}
 	g := &protocol.Harness{Name: h.Name, Package: spec, Command: filepath.Base(innerArgv[0])}
+	expand := func(p string) string {
+		if rest, ok := strings.CutPrefix(p, "~/"); ok {
+			return filepath.Join(home, rest)
+		}
+		return p
+	}
 	for _, p := range h.LinuxInstall.GuestOnlyPaths {
-		g.GuestOnly = append(g.GuestOnly, filepath.Join(home, strings.TrimPrefix(p, "~/")))
+		g.GuestOnly = append(g.GuestOnly, expand(p))
+	}
+	for _, d := range h.LinuxInstall.GuestOnlyDirs {
+		g.GuestOnlyDirs = append(g.GuestOnlyDirs, protocol.GuestOnlyDir{Path: expand(d.Path), Shared: d.Shared})
 	}
 	return g, nil
 }

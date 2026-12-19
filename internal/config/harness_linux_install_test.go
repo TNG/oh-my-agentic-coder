@@ -1,6 +1,10 @@
 package config
 
-import "testing"
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 // Every harness must be installable in the microvm guest (design D7):
 // a harness without a recipe fails there.
@@ -12,6 +16,16 @@ func TestEveryHarnessHasALinuxInstallRecipe(t *testing.T) {
 		for _, p := range h.LinuxInstall.GuestOnlyPaths {
 			if len(p) < 3 || p[:2] != "~/" {
 				t.Errorf("%s: guest-only path %q is not below ~/", h.Name, p)
+			}
+		}
+		for _, d := range h.LinuxInstall.GuestOnlyDirs {
+			if !strings.HasPrefix(d.Path, "~/") && !filepath.IsAbs(d.Path) {
+				t.Errorf("%s: guest-only folder %q is neither below ~/ nor absolute", h.Name, d.Path)
+			}
+			for _, f := range d.Shared {
+				if strings.ContainsRune(f, '/') {
+					t.Errorf("%s: shared entry %q is not a file name", h.Name, f)
+				}
 			}
 		}
 	}

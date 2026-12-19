@@ -716,6 +716,11 @@ func (p *linuxPlatform) InstallHarness(h protocol.Harness, proxyURL string, prog
 const guestOnlyDir = protocol.CacheDiskPath + "/guest-only"
 
 func (p *linuxPlatform) KeepGuestOnly(h protocol.Harness, u protocol.User) error {
+	for _, d := range h.GuestOnlyDirs {
+		if err := p.keepGuestOnlyDir(h.Name, d, u); err != nil {
+			return fmt.Errorf("%s: %w", d.Path, err)
+		}
+	}
 	for _, path := range h.GuestOnly {
 		backing := filepath.Join(p.root, guestOnlyDir, h.Name, pathSafe(path))
 		if err := os.MkdirAll(filepath.Dir(backing), 0o700); err != nil {
@@ -778,4 +783,41 @@ func (p *linuxPlatform) mkdirs(path string) error {
 		}
 	}
 	return nil
+}
+
+// keepGuestOnlyDir lays a folder from the cache disk over d.Path. Each
+// d.Shared file the Mac has is bind-mounted from the Mac's folder into it
+// first, and carried along by the recursive bind, so it stays shared; one
+// the Mac does not have stays the guest's.
+func (p *linuxPlatform) keepGuestOnlyDir(harness string, d protocol.GuestOnlyDir, u protocol.User) error {
+	target := filepath.Join(p.root, d.Path)
+	backing := filepath.Join(p.root, guestOnlyDir, harness, pathSafe(d.Path))
+	if err := os.MkdirAll(backing, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chown(backing, u.UID, u.GID); err != nil {
+		return err
+	}
+	if err := p.mkdirs(target); err != nil {
+		return err
+	}
+	for _, name := range d.Shared {
+		src := filepath.Join(target, name)
+		if fi, err := os.Lstat(src); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		dst := filepath.Join(backing, name)
+		f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		f.Close()
+		if err := os.Chown(dst, u.UID, u.GID); err != nil {
+			return err
+		}
+		if err := unix.Mount(src, dst, "", unix.MS_BIND, ""); err != nil {
+			return fmt.Errorf("share %s: %w", name, err)
+		}
+	}
+	return unix.Mount(backing, target, "", unix.MS_BIND|unix.MS_REC, "")
 }

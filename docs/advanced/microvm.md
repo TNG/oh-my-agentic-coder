@@ -66,6 +66,8 @@ The VM image contains no harness. On the first session with a harness, the VM in
 
 Logins mostly carry over, because the harness's config folders are shared with the VM: a login stored in a file there works on both sides. Claude Code is different: on the Mac it keeps the login in the macOS keychain, which the VM cannot reach, and on Linux it would write the login as a plain file into your Mac's `~/.claude`. In the VM that file is kept on the cache disk instead, so you log in to Claude Code once per cache disk, inside the VM, and the login never lands on your Mac.
 
+OpenCode keeps its sessions in a SQLite database in `~/.local/share/opencode`. SQLite cannot share a database between two machines through a file server, so in the VM that folder is on the cache disk too, except `auth.json` and `mcp-auth.json`, which stay shared: your provider logins work in the VM, but sessions started in the VM are listed only in the VM, and those from your Mac only on your Mac.
+
 ## Cache disk
 
 Each VM gets a second disk that outlives the session: one per tool cache scope (`cache.scope`, see [Cache](./cache.md)), stored in `~/.local/share/omac/microvm-cache`. It holds the installed harnesses, package caches (npm, Go, pip, cargo, uv: the variables that point at omac's tool cache point at this disk inside the VM), Docker's images and containers, and the Claude Code login. The disk is sparse: it uses only the space the VM has written, up to `cache_disk_gib`.
@@ -98,4 +100,5 @@ Besides the usual events, the [audit trail](../configuration.md#audit-trail) rec
 - In a write-only folder (`filesystem.write`) the agent can create and write files but not read or list them. The default runtime enforces this twice, with Seatbelt and with the file server's own check. In the VM it is enforced only by the file server's own check, because the file server must read the folder to find paths in it.
 - The agent runs on Linux. Tools from your Mac (Homebrew, the macOS keychain) are not available inside the VM, only what the image contains or the agent installs.
 - Docker in the VM has no network address translation, so containers reach the internet only through the proxy, which Docker is configured to use.
+- File locks taken in the VM are not passed on to your Mac. Two programs, one in the VM and one on the Mac, that use locks to share a file in a shared folder (a database, for instance) can overwrite each other's changes. omac keeps the folders it knows of apart (OpenCode's data folder); for others, do not run the same program on both sides at once.
 - Each session starts from a fresh copy of the image disk: system packages the agent installs with `sudo apt` do not survive the session. Package caches and Docker data on the cache disk do.

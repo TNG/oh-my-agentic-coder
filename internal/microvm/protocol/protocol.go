@@ -139,6 +139,15 @@ type Harness struct {
 	// instead of the shared folder they lie in (see
 	// config.LinuxInstall.GuestOnlyPaths).
 	GuestOnly []string `json:"guest_only,omitempty"`
+	// GuestOnlyDirs are absolute folders the guest backs with its cache
+	// disk, except the Shared file names in them.
+	GuestOnlyDirs []GuestOnlyDir `json:"guest_only_dirs,omitempty"`
+}
+
+// GuestOnlyDir is a folder the guest keeps to itself, but for Shared.
+type GuestOnlyDir struct {
+	Path   string   `json:"path"`
+	Shared []string `json:"shared,omitempty"`
 }
 
 // Where the cache disk is mounted in the guest, and the user's folder on
