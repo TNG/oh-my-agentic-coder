@@ -483,9 +483,18 @@ type serviceCheck struct {
 	Poll   time.Duration // probe interval
 	Grace  time.Duration // how long an unproven listener on the port is tolerated (covers bind → registration)
 	Window time.Duration // how long after launch to wait for the service at all
+	// ForwardedIntoVM: the microvm runtime's host side listens on the port
+	// from the start and forwards it into the VM, and a launch whose
+	// forward cannot bind the port fails. A listener is then omac's own,
+	// so only the registration is checked, for up to Window.
+	ForwardedIntoVM bool
 }
 
 var defaultServiceCheck = serviceCheck{Poll: 100 * time.Millisecond, Grace: 5 * time.Second, Window: 30 * time.Second}
+
+// microVMServiceCheck waits long enough for the VM to boot and install
+// OpenCode, and probes less often: each probe is a connection into the VM.
+var microVMServiceCheck = serviceCheck{Poll: time.Second, Window: 20 * time.Minute, ForwardedIntoVM: true}
 
 // verifyService watches the pinned port after launch until the listener on it is proven to be the sandboxed service.
 //
@@ -509,7 +518,11 @@ func (p *openCodeServicePin) verifyService(ctx context.Context, c serviceCheck) 
 			}
 		}
 		now := time.Now()
-		if portAnswers(p.Port) {
+		if c.ForwardedIntoVM {
+			if now.Sub(start) >= c.Window {
+				return 0, nil
+			}
+		} else if portAnswers(p.Port) {
 			if unproven.IsZero() {
 				unproven = now
 			} else if now.Sub(unproven) >= c.Grace {

@@ -958,7 +958,11 @@ func runLaunch(env *Env, opts launchOpts) int {
 			fmt.Fprintln(env.Stderr, prefix+": opencode v2 service:", err)
 			return ExitSandboxAbnormal
 		}
-		onReady, finishServiceCheck = ocPin.watch(defaultServiceCheck)
+		check := defaultServiceCheck
+		if usesMicroVMRuntime(argv) {
+			check = microVMServiceCheck
+		}
+		onReady, finishServiceCheck = ocPin.watch(check)
 	}
 
 	// session.start is emitted just before the inner command launches. In
