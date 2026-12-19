@@ -310,7 +310,7 @@ of 14.9 s). Results up to the crash
   macOS 26.5.2; on failure omac prints the sandbox's refusals from the system
   log, and OMAC_MICROVM_VFKIT_SANDBOX=compat falls back to the spike's shape)* Generated Seatbelt profile for `vfkit` (from spike 1.5)
 - [x] 5.8 Terminal raw mode, byte relay, SIGWINCH, signal handling, exit code
-- [x] 5.9 Serve mode: harness port forward (server ports also get
+- [x] 5.9 *(checked by hand 2026-12-19: `omac serve opencode --sandbox microvm --for-opencode-desktop` lists the folder in OpenCode Desktop, chats run in the VM, and stopping serve removes the entry)* Serve mode: harness port forward (server ports also get
   `--listen-port` for microvm launches; listen ports belong to the guest);
   OpenCode Desktop entry unchanged
 - [x] 5.10 *(the `sandbox/denied` answers already hold in the VM: a path outside the grants is not mounted there either)* Sandbox briefing variant and `sandbox/denied` answers for this
