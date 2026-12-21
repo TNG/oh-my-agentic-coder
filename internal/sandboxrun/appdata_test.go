@@ -44,25 +44,24 @@ func newDataLayout(t *testing.T) dataLayout {
 	return l
 }
 
-// dataTestRoot returns a temp folder that the platform baseline does not
-// grant. The macOS baseline grants the temp trees, which would expose every
-// data folder placed there, so the test drops them from the baseline.
+// dataTestRoot returns a folder that the platform baseline does not grant.
 func dataTestRoot(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS == "darwin" {
-		old := platformBaseline
-		platformBaseline = func() sandboxprofile.Baseline {
-			b := old()
-			tempTree := func(p string) bool {
-				return slices.Contains([]string{"$TMPDIR", "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"}, p)
-			}
-			b.Read = slices.DeleteFunc(slices.Clone(b.Read), tempTree)
-			b.Write = slices.DeleteFunc(slices.Clone(b.Write), tempTree)
-			return b
-		}
-		t.Cleanup(func() { platformBaseline = old })
+	if runtime.GOOS != "darwin" {
+		return canonicalPath(t.TempDir())
 	}
-	return canonicalPath(t.TempDir())
+	// The darwin baseline makes the temp trees readable, so a data folder
+	// there would be refused.
+	hostHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.MkdirTemp(hostHome, ".omac-data-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	return canonicalPath(root)
 }
 
 func (l dataLayout) flags(inner ...string) *sandboxprofile.Flags {

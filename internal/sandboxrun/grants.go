@@ -177,11 +177,8 @@ func ResolveGrantsWithScreen(p *sandboxprofile.Profile, workdir string, notices,
 	return resolveGrants(p, workdir, notices, screen)
 }
 
-// platformBaseline is replaceable in tests only.
-var platformBaseline = sandboxprofile.PlatformBaseline
-
 func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io.Writer) (*Grants, error) {
-	base := platformBaseline()
+	base := sandboxprofile.PlatformBaseline()
 
 	read, err := sandboxprofile.ExpandExisting(workdir, append(append([]string{}, base.Read...), p.Filesystem.Read...), notices)
 	if err != nil {
