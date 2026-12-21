@@ -56,6 +56,9 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 	}
 	gz.HomeDir = home
 	gz.ReadPaths = append(append([]string{}, g.ReadPaths...), resolveInnerBinaryDirs(innerArgv)...)
+	if err := gz.validateDataAccess(); err != nil {
+		return nil, err
+	}
 	profile := GenerateSBPL(&gz)
 	argv := []string{sandboxExecPath, "-p", profile, "--"}
 	argv = append(argv, absoluteInnerArgv(innerArgv)...)

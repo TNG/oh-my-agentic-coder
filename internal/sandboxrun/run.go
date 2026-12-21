@@ -134,6 +134,14 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
+	dataDir, err := dataGrant(opts.Flags, opts.Workdir)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if dataDir != "" {
+		grants.DataDir = dataDir
+		grants.AllowPaths = append(grants.AllowPaths, dataDir)
+	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile
 	grants.DenialDirName = den.MarkerDirName
@@ -153,7 +161,12 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	maps.Copy(cacheEnv, toolBinPathEnv(cacheEnv, os.Getenv))
-	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), os.Getenv))
+	allowVars := sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars)
+	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, allowVars, os.Getenv))
+	if grants.DataDir != "" {
+		cacheEnv["XDG_DATA_HOME"] = grants.DataDir
+		maps.Copy(cacheEnv, dataToolEnv(grants, allowVars, os.Getenv))
+	}
 
 	// Learn mode: lift filesystem restrictions (network/env filtering
 	// stay active) and record the folders the session touches. The
@@ -306,6 +319,9 @@ func Run(opts Options) int {
 		// distinct value here could not be told apart from the server's.
 		fmt.Fprintln(stderr, "omac serve:", err)
 		return 1
+	}
+	if err := validateDataEnv(opts.Flags, env); err != nil {
+		return fail("%v", err)
 	}
 	var onReady func(int)
 	if recorder != nil {

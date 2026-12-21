@@ -56,8 +56,7 @@ func Resolve(in Input) (Source, error) {
 	case scope == config.DataScopeGlobal:
 		src = Source{Dir: in.HostData}
 	case in.CanIsolate:
-		sum := sha256.Sum256([]byte(in.Workdir))
-		src = Source{Dir: filepath.Join(in.HostData, "omac", "workdirs", hex.EncodeToString(sum[:]), "data"), Isolated: true}
+		src = Source{Dir: WorkdirDataDir(in.HostData, in.Workdir), Isolated: true}
 	case explicit:
 		return Source{}, fmt.Errorf("data scope workdir needs omac's built-in sandbox, which this launch does not use; choose --data-scope global or drop data.scope from the user config")
 	default:
@@ -67,6 +66,13 @@ func Resolve(in Input) (Source, error) {
 		return src, nil
 	}
 	return withOpenCodeDB(src, in)
+}
+
+// WorkdirDataDir is the data folder of the workdir scope for one canonical
+// workdir under the host data base.
+func WorkdirDataDir(hostData, workdir string) string {
+	sum := sha256.Sum256([]byte(workdir))
+	return filepath.Join(hostData, "omac", "workdirs", hex.EncodeToString(sum[:]), "data")
 }
 
 // withOpenCodeDB resolves OPENCODE_DB against OpenCode's data folder, as

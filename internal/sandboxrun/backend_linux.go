@@ -270,6 +270,9 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 	// grants are harmless (bwrap re-binding under a parent bind is idempotent;
 	// BuildBwrapArgv's dedupe drops only exact-duplicate paths, not overlaps).
 	gz.ReadPaths = append(gz.ReadPaths, resolveInnerBinaryDirs(innerArgv)...)
+	if err := gz.validateDataAccess(); err != nil {
+		return nil, err
+	}
 
 	// Rewrite argv[0] to the symlink-resolved real path so stage2 execs
 	// the real binary directly instead of following a symlink chain inside

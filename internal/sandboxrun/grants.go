@@ -37,6 +37,10 @@ type Grants struct {
 	WritePaths []string // write-only
 	AllowPaths []string // read+write
 
+	// DataDir is this launch's own application data folder, also listed
+	// in AllowPaths. Empty unless the launcher handed an isolated one.
+	DataDir string
+
 	// ProtectedPaths are denied even under broader grants (expanded;
 	// override_deny holes already punched). Not existence-filtered:
 	// a missing ~/.ssh today may exist tomorrow.

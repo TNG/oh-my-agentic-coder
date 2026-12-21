@@ -1,0 +1,500 @@
+package sandboxrun
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+)
+
+// dataLayout is one host data base holding this launch's own data folder,
+// the folder of another workdir and the host's shared OpenCode data.
+type dataLayout struct {
+	root, host, workdir, own, sibling, hostOpenCode string
+}
+
+func newDataLayout(t *testing.T) dataLayout {
+	t.Helper()
+	root := dataTestRoot(t)
+	host := filepath.Join(root, "share")
+	workdir := canonicalPath(t.TempDir())
+	l := dataLayout{
+		root:         root,
+		host:         host,
+		workdir:      workdir,
+		own:          appdata.WorkdirDataDir(host, workdir),
+		sibling:      appdata.WorkdirDataDir(host, "/projects/other"),
+		hostOpenCode: filepath.Join(host, "opencode"),
+	}
+	for _, dir := range []string{l.own, l.sibling, l.hostOpenCode, filepath.Join(host, "opentui")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return l
+}
+
+// dataTestRoot returns a folder outside every platform baseline grant: the
+// macOS baseline grants the temp trees, which would expose every data folder
+// placed there.
+func dataTestRoot(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return canonicalPath(t.TempDir())
+	}
+	root, err := os.MkdirTemp(".", ".data-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return canonicalPath(abs)
+}
+
+func (l dataLayout) flags(inner ...string) *sandboxprofile.Flags {
+	if len(inner) == 0 {
+		inner = []string{"true"}
+	}
+	return &sandboxprofile.Flags{
+		ProfileRef:   "data",
+		InnerArgv:    inner,
+		DataDir:      l.own,
+		DataDB:       filepath.Join(l.own, "opencode", "opencode.db"),
+		DataWorkdir:  l.workdir,
+		DataIsolated: true,
+	}
+}
+
+// dataLaunch is what one Run reported: its refusal, if any, and what the
+// child it started would have received.
+type dataLaunch struct {
+	err          error
+	childStarted bool
+	argv, env    []string
+}
+
+// launchData writes filesystem and environment sections into the "data"
+// profile and runs the inner process in workdir with a stubbed child.
+func launchData(t *testing.T, workdir string, filesystem, environment map[string]any, f *sandboxprofile.Flags) dataLaunch {
+	t.Helper()
+	home := stagedHome(t)
+	t.Setenv("OMAC_CACHE_DIR", "")
+	dir := filepath.Join(home, ".config", "omac", "sandbox-profiles")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if environment == nil {
+		environment = map[string]any{"allow_vars": []string{"PATH", "HOME"}}
+	}
+	profile, err := json.Marshal(map[string]any{
+		"workdir":     map[string]string{"access": "readwrite"},
+		"network":     map[string]string{"mode": "open"},
+		"filesystem":  filesystem,
+		"environment": environment,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "data.json"), profile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var got dataLaunch
+	old := runChild
+	runChild = func(argv, env []string, _ string, _ func(int)) (int, error) {
+		got.childStarted, got.argv, got.env = true, argv, env
+		return 0, nil
+	}
+	t.Cleanup(func() { runChild = old })
+
+	var stderr bytes.Buffer
+	if code := Run(Options{Flags: f, Workdir: workdir, Stderr: &stderr}); code != 0 {
+		got.err = errors.New(stderr.String())
+	}
+	return got
+}
+
+var sbplSubpath = regexp.MustCompile(`\(allow file-(read|write)\* \(subpath "([^"]*)"\)\)`)
+
+// access returns the folders the child's sandbox makes readable and
+// writable, read from the backend argv: bwrap binds on Linux, Seatbelt
+// subpath rules on macOS.
+func (l dataLaunch) access() (read, write []string) {
+	if len(l.argv) == 0 {
+		return nil, nil
+	}
+	if filepath.Base(l.argv[0]) == "bwrap" {
+		for i := 0; i+2 < len(l.argv); i++ {
+			src, dst := l.argv[i+1], l.argv[i+2]
+			switch l.argv[i] {
+			case "--bind", "--bind-try":
+				read, write = append(read, dst), append(write, dst)
+			case "--ro-bind", "--ro-bind-try":
+				if src == dst {
+					read = append(read, dst)
+				}
+			}
+		}
+		return read, write
+	}
+	for _, m := range sbplSubpath.FindAllStringSubmatch(strings.Join(l.argv, "\n"), -1) {
+		if m[1] == "read" {
+			read = append(read, m[2])
+		} else {
+			write = append(write, m[2])
+		}
+	}
+	return read, write
+}
+
+func covered(path string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(r string) bool { return atOrBelow(path, r) })
+}
+
+func TestDataBoundary(t *testing.T) {
+	type fixture struct {
+		filesystem map[string]any
+		flags      *sandboxprofile.Flags
+	}
+	cases := []struct {
+		name string
+		// setup returns the profile's filesystem section and the flags.
+		setup func(t *testing.T, l dataLayout) fixture
+		// refusal names the path the refusal must mention; empty means
+		// the launch must start with exactly its own data writable.
+		refusal func(l dataLayout) string
+	}{
+		{
+			name:  "own data only",
+			setup: func(t *testing.T, l dataLayout) fixture { return fixture{flags: l.flags()} },
+		},
+		{
+			name: "read grant on the host data base",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"read": []string{l.host}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return l.host },
+		},
+		{
+			name: "write grant on the shared workdirs folder",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"write": []string{filepath.Dir(filepath.Dir(l.own))}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return filepath.Dir(filepath.Dir(l.own)) },
+		},
+		{
+			name: "read and write grants combined over the own data's parent",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{
+					"read":  []string{filepath.Dir(l.own)},
+					"write": []string{filepath.Dir(l.own)},
+				}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return filepath.Dir(l.own) },
+		},
+		{
+			name: "grant on the host's OpenCode data",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"allow": []string{l.hostOpenCode}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return l.hostOpenCode },
+		},
+		{
+			name: "grant on the host's OpenTUI data",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"read": []string{filepath.Join(l.host, "opentui")}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return filepath.Join(l.host, "opentui") },
+		},
+		{
+			name: "grant on another workdir's data",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"read": []string{l.sibling}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return l.sibling },
+		},
+		{
+			name: "grant through a symlink alias of the workdirs folder",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				alias := filepath.Join(l.root, "alias")
+				if err := os.Symlink(filepath.Dir(filepath.Dir(l.own)), alias); err != nil {
+					t.Fatal(err)
+				}
+				return fixture{filesystem: map[string]any{"read": []string{alias}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return filepath.Join(l.root, "alias") },
+		},
+		{
+			name: "deny over the own data",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"deny": []string{filepath.Join(l.host, "omac")}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return filepath.Join(l.host, "omac") },
+		},
+		{
+			name: "own data swapped for a link to another workdir's data",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				if err := os.Remove(l.own); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(l.sibling, l.own); err != nil {
+					t.Fatal(err)
+				}
+				return fixture{flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return l.own },
+		},
+		{
+			name: "program directory added by the backend",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				bin := filepath.Join(l.sibling, "bin")
+				if err := os.MkdirAll(bin, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				tool := filepath.Join(bin, "tool")
+				if err := os.WriteFile(tool, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return fixture{flags: l.flags(tool)}
+			},
+			refusal: func(l dataLayout) string { return filepath.Join(l.sibling, "bin") },
+		},
+		{
+			name: "learn mode",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				f := l.flags()
+				f.Learn = true
+				return fixture{flags: f}
+			},
+			refusal: func(l dataLayout) string { return "/" },
+		},
+		{
+			name: "data folder chosen for another workdir",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				f := l.flags()
+				f.DataDir = l.sibling
+				return fixture{flags: f}
+			},
+			refusal: func(l dataLayout) string { return l.sibling },
+		},
+		{
+			name: "child would run in another workdir",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				f := l.flags()
+				f.DataWorkdir = "/projects/other"
+				return fixture{flags: f}
+			},
+			refusal: func(l dataLayout) string { return "/projects/other" },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newDataLayout(t)
+			fx := tc.setup(t, l)
+			got := launchData(t, l.workdir, fx.filesystem, nil, fx.flags)
+			read, write := got.access()
+			ownWritable := covered(l.own, write)
+			siblingReadable := covered(l.sibling, read)
+			hostReadable := covered(l.hostOpenCode, read)
+			if tc.refusal != nil {
+				if got.err == nil || got.childStarted {
+					t.Fatalf("conflicting grant reached the agent: own writable %v, other workdir readable %v, host OpenCode readable %v",
+						ownWritable, siblingReadable, hostReadable)
+				}
+				if want := tc.refusal(l); !strings.Contains(got.err.Error(), want) {
+					t.Errorf("refusal does not name %s:\n%v", want, got.err)
+				}
+				t.Log(got.err)
+				return
+			}
+			if got.err != nil || !got.childStarted {
+				t.Fatalf("launch refused: %v", got.err)
+			}
+			if !ownWritable || siblingReadable || hostReadable {
+				t.Fatal("wrong effective data grants")
+			}
+		})
+	}
+
+	t.Run("no data flags change nothing", func(t *testing.T) {
+		l := newDataLayout(t)
+		got := launchData(t, l.workdir, map[string]any{"read": []string{l.host}}, nil, &sandboxprofile.Flags{ProfileRef: "data", InnerArgv: []string{"true"}})
+		if got.err != nil || !got.childStarted {
+			t.Fatalf("a launch without data flags was refused: %v", got.err)
+		}
+		if lookupEnv(got.env, "XDG_DATA_HOME") != "" {
+			t.Errorf("XDG_DATA_HOME set without data flags: %v", got.env)
+		}
+	})
+
+	t.Run("data folder swapped after the launch checks", func(t *testing.T) {
+		l := newDataLayout(t)
+		g := &Grants{Workdir: l.workdir, AllowPaths: []string{l.workdir, l.own}, DataDir: l.own}
+		if err := g.validateDataAccess(); err != nil {
+			t.Fatalf("valid data grant refused: %v", err)
+		}
+		if err := os.Rename(filepath.Dir(l.own), filepath.Join(l.root, "moved")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Dir(l.sibling), filepath.Dir(l.own)); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.validateDataAccess(); err == nil {
+			t.Fatal("a data folder redirected to another workdir passed the backend check")
+		}
+	})
+}
+
+func TestDataEnv(t *testing.T) {
+	const own = "/h/omac/workdirs/abc/data"
+	ownDB := own + "/opencode/opencode.db"
+	isolated := func(inner ...string) *sandboxprofile.Flags {
+		if len(inner) == 0 {
+			inner = []string{"opencode"}
+		}
+		return &sandboxprofile.Flags{DataDir: own, DataDB: ownDB, DataWorkdir: "/projects/a", DataIsolated: true, InnerArgv: inner}
+	}
+	global := &sandboxprofile.Flags{DataDir: "/home/u/.local/share", DataDB: "/home/u/.local/share/opencode/opencode.db", DataWorkdir: "/projects/a", InnerArgv: []string{"opencode"}}
+	cases := []struct {
+		name    string
+		f       *sandboxprofile.Flags
+		env     []string
+		wantErr string
+	}{
+		{name: "no data flags", f: &sandboxprofile.Flags{InnerArgv: []string{"opencode"}}, env: []string{"XDG_DATA_HOME=/anywhere"}},
+		{name: "own data home", f: isolated(), env: []string{"HOME=/home/u", "XDG_DATA_HOME=" + own}},
+		{name: "relative default database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=opencode.db"}},
+		{name: "absolute default database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=" + ownDB}},
+		{name: "data home removed by deny_vars", f: isolated(), env: []string{"HOME=/home/u"}, wantErr: "XDG_DATA_HOME"},
+		{name: "other database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=review.db"}, wantErr: "--data-scope global"},
+		{name: "empty database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB="}, wantErr: "OPENCODE_DB"},
+		{name: "in-memory database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=:memory:"}, wantErr: "OPENCODE_DB"},
+		{name: "wrapper moves the data home", f: isolated("env", "XDG_DATA_HOME=/elsewhere", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "/elsewhere"},
+		{name: "wrapper picks another database", f: isolated("env", "A=1", "env", "OPENCODE_DB=/x/review.db", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "/x/review.db"},
+		{name: "wrapper option hides the environment", f: isolated("env", "-u", "XDG_DATA_HOME", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "-u"},
+		{name: "wrapper repeats the own data home", f: isolated("env", "XDG_DATA_HOME="+own, "opencode"), env: []string{"XDG_DATA_HOME=" + own}},
+		{name: "global host data home", f: global, env: []string{"XDG_DATA_HOME=/home/u/.local/share"}},
+		{name: "global default data home", f: global, env: []string{"HOME=/home/u"}},
+		{name: "global data home filtered to another home", f: global, env: []string{"HOME=/other"}, wantErr: "/other/.local/share"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateDataEnv(tc.f, tc.env)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateDataEnv: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("validateDataEnv = %v, want an error naming %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("final values after the profile", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			environment map[string]any
+			hostDB      string
+			inner       []string
+			refused     bool
+		}{
+			{name: "deny_vars removes the data home", environment: map[string]any{"allow_vars": []string{"PATH", "HOME"}, "deny_vars": []string{"XDG_*"}}, refused: true},
+			{name: "changed profile passes another database", environment: map[string]any{"allow_vars": []string{"PATH", "HOME", "OPENCODE_DB"}}, hostDB: "review.db", refused: true},
+			{name: "filtered host database is no conflict", hostDB: "review.db"},
+			{name: "wrapper before the program", inner: []string{"env", "XDG_DATA_HOME=/elsewhere", "true"}, refused: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				l := newDataLayout(t)
+				t.Setenv("OPENCODE_DB", tc.hostDB)
+				if tc.hostDB == "" {
+					os.Unsetenv("OPENCODE_DB")
+				}
+				got := launchData(t, l.workdir, nil, tc.environment, l.flags(tc.inner...))
+				if tc.refused {
+					if got.err == nil || got.childStarted {
+						t.Fatal("conflicting environment reached the agent")
+					}
+					return
+				}
+				if got.err != nil || !got.childStarted {
+					t.Fatalf("launch refused: %v", got.err)
+				}
+				if v := lookupEnv(got.env, "XDG_DATA_HOME"); v != l.own {
+					t.Errorf("child XDG_DATA_HOME = %q, want %q", v, l.own)
+				}
+				if slices.ContainsFunc(got.env, func(kv string) bool { return strings.HasPrefix(kv, "OPENCODE_DB=") }) {
+					t.Errorf("filtered OPENCODE_DB reached the child: %v", got.env)
+				}
+			})
+		}
+	})
+
+	t.Run("uv finds the readable host interpreters", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			readPy   bool
+			userDir  string
+			allowUV  bool
+			denyUV   bool
+			wantPath func(l dataLayout) string
+		}{
+			{name: "granted", readPy: true, wantPath: func(l dataLayout) string { return filepath.Join(l.host, "uv", "python") }},
+			{name: "control profile without the grant"},
+			{name: "user setting wins", readPy: true, userDir: "/opt/pythons", allowUV: true, wantPath: func(dataLayout) string { return "/opt/pythons" }},
+			{name: "deny_vars wins", readPy: true, denyUV: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				l := newDataLayout(t)
+				python := filepath.Join(l.host, "uv", "python")
+				auth := filepath.Join(l.host, "uv", "auth")
+				for _, dir := range []string{python, auth} {
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var filesystem map[string]any
+				if tc.readPy {
+					filesystem = map[string]any{"read": []string{python}}
+				}
+				allow := []string{"PATH", "HOME"}
+				if tc.allowUV {
+					allow = append(allow, "UV_PYTHON_INSTALL_DIR")
+				}
+				environment := map[string]any{"allow_vars": allow}
+				if tc.denyUV {
+					environment["deny_vars"] = []string{"UV_PYTHON_INSTALL_DIR"}
+				}
+				t.Setenv("UV_PYTHON_INSTALL_DIR", tc.userDir)
+				got := launchData(t, l.workdir, filesystem, environment, l.flags())
+				if got.err != nil || !got.childStarted {
+					t.Fatalf("launch refused: %v", got.err)
+				}
+				want := ""
+				if tc.wantPath != nil {
+					want = tc.wantPath(l)
+				}
+				if v := lookupEnv(got.env, "UV_PYTHON_INSTALL_DIR"); v != want {
+					t.Errorf("UV_PYTHON_INSTALL_DIR = %q, want %q", v, want)
+				}
+				read, _ := got.access()
+				if covered(auth, read) {
+					t.Errorf("uv credentials folder %s became readable", auth)
+				}
+			})
+		}
+	})
+}

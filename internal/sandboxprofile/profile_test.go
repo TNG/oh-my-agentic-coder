@@ -690,6 +690,33 @@ func TestParseFlagsLauncherStyle(t *testing.T) {
 	}
 }
 
+// The data check values are parsed for sandboxrun to compare against, and
+// Merge must not turn any of them into a grant.
+func TestParseFlagsDataCheckValues(t *testing.T) {
+	f, err := ParseFlags([]string{
+		"--data-dir", "/h/omac/workdirs/x/data",
+		"--data-db=/h/omac/workdirs/x/data/opencode/opencode.db",
+		"--data-workdir", "/projects/a",
+		"--data-isolated",
+		"--", "opencode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.DataDir != "/h/omac/workdirs/x/data" || f.DataDB != "/h/omac/workdirs/x/data/opencode/opencode.db" ||
+		f.DataWorkdir != "/projects/a" || !f.DataIsolated {
+		t.Fatalf("data check values not parsed: %+v", f)
+	}
+	merged, _ := Merge(&Profile{}, f)
+	fs := merged.Filesystem
+	if len(fs.Allow)+len(fs.Read)+len(fs.Write)+len(fs.AllowUnixDir) != 0 {
+		t.Errorf("Merge turned data check values into grants: %+v", fs)
+	}
+	if _, err := ParseFlags([]string{"--data-isolated=yes", "--", "x"}); err == nil {
+		t.Error("--data-isolated accepted a value")
+	}
+}
+
 func TestParseFlagsErrors(t *testing.T) {
 	cases := [][]string{
 		{"--open-port", "0", "--", "x"},
