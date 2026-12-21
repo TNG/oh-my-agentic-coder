@@ -126,6 +126,21 @@ func Run(args []string, version string) int {
 	return cmd.Run(rest, env)
 }
 
+// checkLaunchWorkdir refuses a launch whose workdir is not an existing
+// folder: the launch runs its sandbox there, and Run leaves a workdir it
+// cannot resolve unresolved.
+func checkLaunchWorkdir(env *Env, prefix string) int {
+	info, err := os.Stat(env.Workdir)
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is not a directory", env.Workdir)
+	}
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "%s: workdir: %v\n", prefix, err)
+		return ExitIOError
+	}
+	return ExitOK
+}
+
 // splitTopLevelFlags pulls --workdir <dir> (and --workdir=<dir>) out of args
 // before the first positional. Returns the remaining args and the workdir (or "").
 // An explicit -h/--help returns errHelpRequested so Run can print usage on

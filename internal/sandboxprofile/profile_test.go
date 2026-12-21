@@ -356,7 +356,7 @@ func TestExpandExistingSkipsMissing(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "nope")
 	var buf strings.Builder
-	out, err := ExpandExisting([]string{dir, missing}, &buf)
+	out, err := ExpandExisting("", []string{dir, missing}, &buf)
 	if err != nil {
 		t.Fatal(err)
 	}

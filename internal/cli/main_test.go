@@ -103,13 +103,20 @@ func isSandboxRunCapture() bool {
 }
 
 // captureSandboxRun records the argv and environment of the native launcher
-// the way the capture script does for custom launchers, then exits.
+// the way the capture script does for custom launchers, then exits. When
+// OMAC_TEST_CWD is set it also records the launcher's working directory.
 func captureSandboxRun() {
 	args := strings.Join(os.Args[1:], "\n") + "\n"
 	env := strings.Join(os.Environ(), "\n") + "\n"
 	if os.WriteFile(os.Getenv("OMAC_TEST_ARGS"), []byte(args), 0o600) != nil ||
 		os.WriteFile(os.Getenv("OMAC_TEST_ENV"), []byte(env), 0o600) != nil {
 		os.Exit(2)
+	}
+	if path := os.Getenv("OMAC_TEST_CWD"); path != "" {
+		cwd, err := os.Getwd()
+		if err != nil || os.WriteFile(path, []byte(cwd), 0o600) != nil {
+			os.Exit(2)
+		}
 	}
 	os.Exit(0)
 }

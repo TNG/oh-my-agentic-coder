@@ -57,7 +57,7 @@ func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
 	// User path-form denies (globs are skipped — they need a walk). Shared
 	// with ResolveGrants via pathFormDenies so both agree on which paths
 	// count as explicitly denied.
-	for _, exp := range pathFormDenies(p.Filesystem.Deny, nil) {
+	for _, exp := range pathFormDenies("", p.Filesystem.Deny, nil) {
 		set.entries = append(set.entries, exp)
 		set.rules = append(set.rules, "profile")
 	}

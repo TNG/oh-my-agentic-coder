@@ -2,8 +2,12 @@ package sandbox
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 )
@@ -197,5 +201,48 @@ func TestOmacTCPEnvValueNS(t *testing.T) {
 	}
 	if got, want := OmacTCPEnvValueNS("", "flat", 41017), "http://127.0.0.1:41017/flat"; got != want {
 		t.Errorf("OmacTCPEnvValueNS(flat) = %q, want %q", got, want)
+	}
+}
+
+// TestExecWithReadyPIDInSetsDirAndPWD runs real children without a shell,
+// which would repair a stale PWD itself, and reads what they print.
+func TestExecWithReadyPIDInSetsDirAndPWD(t *testing.T) {
+	workdir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	printed, err := os.CreateTemp(t.TempDir(), "stdout-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer printed.Close()
+	stdout := os.Stdout
+	os.Stdout = printed
+	ready := make(chan int, 2)
+	for _, argv := range [][]string{{"/bin/pwd", "-P"}, {"/usr/bin/env"}} {
+		if code, err := ExecWithReadyPIDIn(argv, map[string]string{"OMAC_TEST_EXTRA": "kept"}, workdir, func(pid int) { ready <- pid }); code != 0 || err != nil {
+			os.Stdout = stdout
+			t.Fatalf("%v: code %d, err %v", argv, code, err)
+		}
+	}
+	os.Stdout = stdout
+	data, err := os.ReadFile(printed.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	for _, want := range []string{workdir, "PWD=" + workdir, "OMAC_TEST_EXTRA=kept"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("children printed no line %q:\n%s", want, data)
+		}
+	}
+	select {
+	case pid := <-ready:
+		if pid <= 0 {
+			t.Errorf("onReady received pid %d", pid)
+		}
+	case <-time.After(time.Second):
+		t.Error("onReady was not called")
 	}
 }

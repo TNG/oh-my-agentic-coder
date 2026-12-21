@@ -206,26 +206,24 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		}
 	})
 
-	t.Run("absolutises a relative grant instead of skipping it", func(t *testing.T) {
-		// ExpandPath resolves "relative-grant" against the working
-		// directory; without that step the containment check silently
-		// skips a relative grant (pathutil.Under cannot relate it to an
-		// absolute root). The grant needs no directory on disk.
-		grantsDir := t.TempDir()
-		t.Chdir(grantsDir)
-		t.Setenv("XDG_CACHE_HOME", filepath.Join(grantsDir, "relative-grant", "omac-cache"))
-		policy := &sandboxprofile.Profile{
-			Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessNone},
-			Filesystem: sandboxprofile.Filesystem{Write: []string{"relative-grant"}},
-		}
-		code, msg := refuse(t, policy, outsideWorkdir)
-		if code != ExitConfigInvalid {
-			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
-		}
-		if !strings.Contains(msg, filepath.Join(grantsDir, "relative-grant")) {
-			t.Errorf("message lacks the absolutised grant: %q", msg)
-		}
-	})
+	// The check runs from another folder, which must not anchor the grant.
+	for _, grant := range []string{"relative-grant", "$PWD/relative-grant"} {
+		t.Run("anchors "+grant+" at the workdir", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, "relative-grant", "omac-cache"))
+			policy := &sandboxprofile.Profile{
+				Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessNone},
+				Filesystem: sandboxprofile.Filesystem{Write: []string{grant}},
+			}
+			code, msg := refuse(t, policy, outsideWorkdir)
+			if code != ExitConfigInvalid {
+				t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+			}
+			if !strings.Contains(msg, filepath.Join(outsideWorkdir, "relative-grant")) {
+				t.Errorf("message lacks the anchored grant: %q", msg)
+			}
+		})
+	}
 
 	t.Run("allows when no sandbox will run", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))

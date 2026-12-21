@@ -6,12 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
@@ -763,4 +766,170 @@ func TestContinueHintSkipsSiblingSession(t *testing.T) {
 	if !ok || id != "ours-1111" {
 		t.Errorf("hint = (%q, %v), want (\"ours-1111\", true) — sibling must be skipped", id, ok)
 	}
+}
+
+// TestNativeLaunchWorkdir starts omac in folder B with --workdir naming a
+// symlink to folder A and expects the same launch as one started in A: the
+// native launcher runs in A with PWD=A, and the host resolves the profile's
+// relative grant and deny, and the tool-cache check, against A.
+func TestNativeLaunchWorkdir(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", shortTmpDir(t))
+	isolateHome(t)
+	t.Setenv("XDG_DATA_HOME", "")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A sits directly in /tmp: on macOS TMPDIR and t.TempDir are baseline
+	// write trees, where every cache root is refused whatever A's grants are.
+	a := physicalPath(t, mkdirTempIn(t, "/tmp", "omac-cli-wd-a-"))
+	b := physicalPath(t, t.TempDir())
+	alias := filepath.Join(t.TempDir(), "alias-of-a")
+	if err := os.Symlink(a, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{a, b} {
+		if err := os.Mkdir(filepath.Join(dir, "rel-allow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stageProfile(t, home, `{"workdir": {"access": "read"}, "filesystem": {"allow": ["rel-allow"], "deny": ["rel-deny/secret"]}, "environment": {"allow_vars": ["OMAC_*"]}}`)
+	stageBuiltinLauncher(t, home)
+	policy, _, err := sandboxprofile.Resolve("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheOutside := outsideBaselineCacheHome(t)
+	captured := t.TempDir()
+	t.Setenv("OMAC_TEST_ARGS", filepath.Join(captured, "args"))
+	t.Setenv("OMAC_TEST_ENV", filepath.Join(captured, "env"))
+	t.Setenv("OMAC_TEST_CWD", filepath.Join(captured, "cwd"))
+
+	// observe returns the launcher's working directory and PWD, the exit
+	// code of the same launch with the cache root inside A's relative
+	// grant, and the relative entries of the host's grants and .env scan.
+	observe := func(t *testing.T, from string, args ...string) []string {
+		t.Helper()
+		t.Setenv("XDG_CACHE_HOME", cacheOutside)
+		if code, out := runOmacFrom(t, from, args...); code != ExitOK {
+			t.Fatalf("omac %v from %s = %d, want %d\n%s", args, from, code, ExitOK, out)
+		}
+		cwd, err := os.ReadFile(filepath.Join(captured, "cwd"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		envData, err := os.ReadFile(filepath.Join(captured, "env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(a, "rel-allow", "cache"))
+		cacheCode, _ := runOmacFrom(t, from, args...)
+		grants, err := sandboxrun.ResolveGrants(policy, a, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scan, err := sandboxrun.ScanProtected(policy, a, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []string{string(cwd), parseEnvironment(string(envData))["PWD"], fmt.Sprint(cacheCode),
+			relativeEntries(grants.AllowPaths), relativeEntries(grants.ProtectedPaths), relativeEntries(scan.Matches)}
+	}
+
+	for name, launch := range map[string][]string{
+		"terminal": {"start", "claude", "--inner", "/bin/true"},
+		"continue": {"continue", "claude", "--inner", "/bin/true"},
+		"desktop":  {"serve", "opencode", "--for-opencode-desktop", "--inner", "/bin/true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fromB := observe(t, b, append([]string{"--workdir", alias}, launch...)...)
+			direct := observe(t, a, launch...)
+			cwd, pwd := fromB[0], fromB[1]
+			if cwd != a || pwd != a || !slices.Equal(fromB, direct) {
+				t.Fatal(cwd, pwd, fromB, direct)
+			}
+		})
+	}
+
+	t.Run("serve --workdir only pre-activates", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", cacheOutside)
+		if err := os.RemoveAll(filepath.Join(captured, "cwd")); err != nil {
+			t.Fatal(err)
+		}
+		if code, out := runOmacFrom(t, a, "serve", "claude", "--workdir", b, "--inner", "/bin/true"); code != ExitOK {
+			t.Fatalf("omac serve = %d, want %d\n%s", code, ExitOK, out)
+		}
+		if cwd, err := os.ReadFile(filepath.Join(captured, "cwd")); err != nil || string(cwd) != a {
+			t.Fatalf("launcher ran in %q (%v), want %s", cwd, err, a)
+		}
+	})
+
+	t.Run("an unresolvable workdir stops the launch", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", cacheOutside)
+		if err := os.RemoveAll(filepath.Join(captured, "cwd")); err != nil {
+			t.Fatal(err)
+		}
+		missing := filepath.Join(b, "missing")
+		// --ephemeral-cache skips the persistent cache setup, which fails on
+		// a missing workdir for reasons of its own.
+		code, out := runOmacFrom(t, b, "--workdir", missing, "start", "claude", "--ephemeral-cache", "--inner", "/bin/true")
+		if code == ExitOK || !strings.Contains(out, missing) {
+			t.Fatalf("omac start in %s = %d, want a refusal naming it\n%s", missing, code, out)
+		}
+		if _, err := os.Stat(filepath.Join(captured, "cwd")); !os.IsNotExist(err) {
+			t.Fatalf("the launcher ran although the workdir is missing (%v)", err)
+		}
+	})
+}
+
+// runOmacFrom runs the omac entry point with args as if typed in dir, and
+// returns its exit code and everything it printed.
+func runOmacFrom(t *testing.T, dir string, args ...string) (int, string) {
+	t.Helper()
+	t.Chdir(dir)
+	out, err := os.CreateTemp(t.TempDir(), "out-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	stdout, stderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = out, out
+	code := Run(args, "test")
+	os.Stdout, os.Stderr = stdout, stderr
+	printed, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code, string(printed)
+}
+
+func mkdirTempIn(t *testing.T, parent, pattern string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(parent, pattern)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func physicalPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+// relativeEntries joins the paths that stem from the profile's relative
+// "rel-" entries.
+func relativeEntries(paths []string) string {
+	var out []string
+	for _, p := range paths {
+		if strings.Contains(p, "rel-") {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, ",")
 }

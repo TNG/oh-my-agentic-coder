@@ -83,9 +83,9 @@ func writableGrants(policy *sandboxprofile.Profile, workdir, sandboxTmp string) 
 	}
 	var grants []string
 	for _, p := range raw {
-		// ExpandPath absolutises, so a relative grant cannot slip past the
-		// containment check the way a relative flag value once did.
-		if abs, expErr := sandboxprofile.ExpandPath(p); expErr == nil {
+		// Anchored at the workdir like the sandbox's own grants, so a
+		// relative grant is checked where the sandbox applies it.
+		if abs, expErr := sandboxprofile.ExpandPathAt(workdir, p); expErr == nil {
 			grants = append(grants, abs)
 		}
 	}

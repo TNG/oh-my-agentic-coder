@@ -97,11 +97,11 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 		}
 	}
 	base := sandboxprofile.PlatformBaseline()
-	read, err := sandboxprofile.ExpandExisting(base.Read, nil)
+	read, err := sandboxprofile.ExpandExisting("", base.Read, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	write, err := sandboxprofile.ExpandExisting(base.Write, nil)
+	write, err := sandboxprofile.ExpandExisting("", base.Write, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

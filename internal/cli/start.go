@@ -236,6 +236,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		label = "start"
 	}
 	prefix := "omac " + label
+	if code := checkLaunchWorkdir(env, prefix); code != ExitOK {
+		return code
+	}
 
 	// Reject the audit misuse combination up front (before any work).
 	if opts.noAudit && opts.auditStrict {
@@ -979,7 +982,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		}, hintTimeout)
 	}
 
-	code, err := sandbox.ExecWithReadyPID(argv, extra, onReady)
+	code, err := sandbox.ExecWithReadyPIDIn(argv, extra, env.Workdir, onReady)
 	auditor.Emit(audit.SessionStop(code))
 	if ocPin != nil {
 		// Always report a failed save: otherwise the user silently re-picks
