@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -78,7 +80,7 @@ func TestReadOpenCodeWAL(t *testing.T) {
 			insertSession(t, writer, table, "ses_other", "other folder", "/projects/B", "", 900)
 			insertSession(t, writer, table, "-bad", "flag-shaped id", ocWorkdir, "", 900)
 			mustExec(t, writer, "PRAGMA wal_checkpoint(TRUNCATE)")
-			insertSession(t, writer, table, "ses_committed", "fix\x1b[31m it\n", ocWorkdir, "", 300)
+			insertSession(t, writer, table, "ses_committed", "fix\x1b[31m‮ it\n", ocWorkdir, "", 300)
 			tx, err := writer.Begin()
 			if err != nil {
 				t.Fatal(err)
@@ -94,6 +96,39 @@ func TestReadOpenCodeWAL(t *testing.T) {
 				t.Errorf("session = %+v, want title without control characters at epoch-ms 300", rows[0])
 			}
 		})
+	}
+}
+
+// TestReadOpenCodeLeavesMainFile reads a database whose last commit is only in
+// the WAL and that no other connection holds open, as after a writer crash. A
+// read-write open would copy the WAL into the main file when it closes.
+func TestReadOpenCodeLeavesMainFile(t *testing.T) {
+	live := filepath.Join(t.TempDir(), "opencode.db")
+	writer := openTestDB(t, live)
+	mustExec(t, writer, "PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0", ocSchemas["session_v2"])
+	mustExec(t, writer, "PRAGMA wal_checkpoint(TRUNCATE)")
+	insertSession(t, writer, "session_v2", "ses_committed", "c", ocWorkdir, "", 300)
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	for _, suffix := range []string{"", "-wal"} {
+		data, err := os.ReadFile(live + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := ReadOpenCode(path, ocWorkdir)
+	if err != nil || len(rows) != 1 || rows[0].ID != "ses_committed" {
+		t.Fatal(rows, err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
+		t.Fatalf("the lookup changed the main database file (err %v)", err)
 	}
 }
 
@@ -163,10 +198,20 @@ func TestReadOpenCodeFailures(t *testing.T) {
 	unknown := filepath.Join(dir, "unknown.db")
 	mustExec(t, openTestDB(t, unknown), "CREATE TABLE conversations (id TEXT)")
 
+	virtual := filepath.Join(dir, "virtual.db")
+	mustExec(t, openTestDB(t, virtual), "CREATE VIRTUAL TABLE session_v2 USING fts5(id, title, directory)")
+
+	fifo := filepath.Join(dir, "fifo.db")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	for path, want := range map[string]string{
 		locked:  "database is locked",
 		corrupt: "file is not a database",
 		unknown: "no OpenCode session table",
+		virtual: "no OpenCode session table",
+		fifo:    "not a regular file",
 	} {
 		rows, err := ReadOpenCode(path, ocWorkdir)
 		if err == nil || !strings.Contains(err.Error(), want) {

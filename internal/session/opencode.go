@@ -14,8 +14,8 @@ import (
 
 const (
 	openCodeSchemaQuery = `SELECT
-		EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2'),
-		EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session')`
+		EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2' AND sql LIKE 'CREATE TABLE%'),
+		EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session' AND sql LIKE 'CREATE TABLE%')`
 	openCodeV2SessionsQuery = `SELECT id, COALESCE(title, ''), time_updated FROM session_v2
 		WHERE directory = ? AND parent_id IS NULL ORDER BY time_updated DESC, id DESC`
 	openCodeV1SessionsQuery = `SELECT id, COALESCE(title, ''), time_updated FROM session
@@ -27,11 +27,15 @@ const (
 // write-ahead log, so SQLite may create or update the -wal and -shm files next
 // to it. A missing database yields an empty list and is not created.
 func ReadOpenCode(dbPath, workdir string) ([]Session, error) {
-	if _, err := os.Stat(dbPath); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
+	info, err := os.Stat(dbPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("OpenCode database %s is not a regular file", dbPath)
 	}
 	db, err := sql.Open("sqlite", readOnlyURI(dbPath))
 	if err != nil {
@@ -42,13 +46,14 @@ func ReadOpenCode(dbPath, workdir string) ([]Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read OpenCode sessions from %s: %w", dbPath, err)
 	}
-	return sessions, nil
+	return SafeSessions(sessions), nil
 }
 
 // readOnlyURI keeps SQLite's temporary files in memory because the confined
-// reader may write only next to the database.
+// reader may write only inside the data folder.
 func readOnlyURI(path string) string {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(1000)&_pragma=temp_store(memory)"}
+	u := url.URL{Scheme: "file", Path: path,
+		RawQuery: "mode=ro&_pragma=busy_timeout(1000)&_pragma=temp_store(memory)&_pragma=trusted_schema(0)"}
 	return u.String()
 }
 
@@ -73,15 +78,11 @@ func readOpenCodeSessions(db *sql.DB, workdir string) ([]Session, error) {
 	defer rows.Close()
 	var sessions []Session
 	for rows.Next() {
-		var id, title string
+		var s Session
 		var updated sql.NullInt64
-		if err := rows.Scan(&id, &title, &updated); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &updated); err != nil {
 			return nil, err
 		}
-		if !validSessionID(id) {
-			continue
-		}
-		s := Session{ID: id, Title: withoutControlChars(title)}
 		if updated.Int64 > 0 {
 			s.When = time.UnixMilli(updated.Int64)
 		}
@@ -93,9 +94,24 @@ func readOpenCodeSessions(db *sql.DB, workdir string) ([]Session, error) {
 	return sessions, nil
 }
 
-func withoutControlChars(s string) string {
+// SafeSessions keeps the sessions whose ID is safe to pass on a command line
+// and makes their titles Printable.
+func SafeSessions(sessions []Session) []Session {
+	var safe []Session
+	for _, s := range sessions {
+		if validSessionID(s.ID) {
+			s.Title = Printable(s.Title)
+			safe = append(safe, s)
+		}
+	}
+	return safe
+}
+
+// Printable removes control and format characters, which could move the
+// cursor, change the terminal or reorder the displayed text.
+func Printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
