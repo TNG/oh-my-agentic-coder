@@ -20,6 +20,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
+	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 )
 
@@ -573,5 +574,94 @@ func TestDesktopServeConcurrentStop(t *testing.T) {
 	d.start()
 	if d.started && !d.stopped {
 		t.Error("start after stop took effect")
+	}
+}
+
+// Desktop 2.6 and later: omac serve installs its Desktop plugin once, writes
+// the server file the plugin lists, and removes it when it stops.
+func TestDesktopServeListsInDesktop26(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	dataDir := filepath.Join(home, "Library", "Application Support", "rune-opencode")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pluginDir := filepath.Join(dataDir, "plugins", plugin.DesktopPluginID)
+	serversDir := filepath.Join(dataDir, "plugin-data", plugin.DesktopPluginID, "servers")
+	serverFiles := func() []os.DirEntry {
+		entries, _ := os.ReadDir(serversDir)
+		return entries
+	}
+
+	for run := range 2 {
+		dir := t.TempDir()
+		d, stderr := listingServe(t, fakeOpenCode(t, 2, "pw", dir).Client, dir)
+		d.start()
+		waitDone(t, d)
+		if _, err := os.Stat(filepath.Join(pluginDir, "plugin.toml")); err != nil {
+			t.Fatalf("plugin not installed: %v", err)
+		}
+		installed := strings.Contains(stderr.String(), "restart OpenCode Desktop and enable the plugin")
+		if installed != (run == 0) {
+			t.Errorf("run %d: install message shown = %v; want it on the first run only:\n%s", run, installed, stderr)
+		}
+		if files := serverFiles(); len(files) != 1 {
+			t.Fatalf("run %d: server files = %v, want one", run, files)
+		}
+		if data := readFile(t, filepath.Join(serversDir, serverFiles()[0].Name())); !strings.Contains(data, `"password":"pw"`) || !strings.Contains(data, d.server.URL) {
+			t.Errorf("server file = %s", data)
+		}
+		if !strings.Contains(stderr.String(), "2.6 and later show it within seconds") {
+			t.Errorf("stderr = %s", stderr)
+		}
+		d.stop()
+		if files := serverFiles(); len(files) != 0 {
+			t.Errorf("run %d: server files after stop = %v", run, files)
+		}
+	}
+}
+
+// While omac serve runs, it keeps its Desktop 2.6+ entry's timestamp fresh,
+// so the Desktop plugin does not show the server as stopped.
+func TestDesktopServeRefreshesDesktop26Entry(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	dataDir := filepath.Join(home, "Library", "Application Support", "rune-opencode.stable")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	serversDir := filepath.Join(dataDir, "plugin-data", plugin.DesktopPluginID, "servers")
+	updated := func() float64 {
+		entries, _ := os.ReadDir(serversDir)
+		if len(entries) != 1 {
+			return 0
+		}
+		var f struct{ Updated float64 }
+		_ = json.Unmarshal([]byte(readFile(t, filepath.Join(serversDir, entries[0].Name()))), &f)
+		return f.Updated
+	}
+
+	dir := t.TempDir()
+	d, stderr := listingServe(t, fakeOpenCode(t, 2, "pw", dir).Client, dir)
+	d.heartbeat = 20 * time.Millisecond
+	d.start()
+	deadline := time.Now().Add(10 * time.Second)
+	for updated() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	first := updated()
+	for updated() == first && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if updated() <= first {
+		t.Errorf("updated stayed %v; want omac serve to refresh it\n%s", first, stderr)
+	}
+	d.stop()
+	if got := updated(); got != 0 {
+		t.Errorf("server file still there after stop (updated %v)", got)
 	}
 }

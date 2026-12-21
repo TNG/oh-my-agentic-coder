@@ -20,12 +20,13 @@ import (
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
 
-// The Desktop keeps its server list in the "server" entry of the
+// Up to 2.5, the Desktop keeps its server list in the "server" entry of the
 // "opencode.global.dat" storage namespace. Desktop 1.x stores each
 // namespace as a JSON file of that name in its data dir, Desktop 2.x as
 // rows of the "state" table in drafts.sqlite there (2.x imports and
 // deletes the JSON files on startup). Both read the entry again when a
-// window loads, so a written entry shows up after a reload.
+// window loads, so a written entry shows up after a reload. Desktop 2.6
+// and later get the server through omac's plugin instead (see rune.go).
 const (
 	desktopNamespace   = "opencode.global.dat"
 	desktopServerKey   = "server"
@@ -198,7 +199,8 @@ func listsForeignServer(rec map[string]any, addr string) bool {
 
 // desktopStores returns the server-list stores of every Desktop data
 // dir on disk. A symlink in place of a store is skipped, so a link
-// planted there cannot point omac's write at another file.
+// planted there cannot point omac's write at another file. A Desktop 2.6+
+// data dir always has a store, as its server folder is made on first use.
 func desktopStores() []desktopStore {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -212,6 +214,9 @@ func desktopStores() []desktopStore {
 		if file := filepath.Join(dir, desktopNamespace); isRegularFile(file) {
 			out = append(out, jsonFileStore{path: file})
 		}
+	}
+	for _, dir := range existingRuneDirs(home) {
+		out = append(out, runeStore{dataDir: dir})
 	}
 	return out
 }

@@ -137,6 +137,21 @@ rm -rf ~/.config/opencode/skills/omac-write-a-skill
 rm -f ~/.config/opencode/plugins/omac-multidir.ts
 ```
 
+#### OpenCode Desktop 2.6 and later
+
+`omac serve --for-opencode-desktop` installs a Desktop plugin into the Desktop's data folder: `~/Library/Application Support/rune-opencode.stable` on macOS, `~/.local/share/rune-opencode.stable` (or `$XDG_DATA_HOME/rune-opencode.stable`) on Linux. The `rune-opencode.beta` and `rune-opencode` folders of the beta app and of development builds may hold the same.
+
+| Location in the data folder | What is in it |
+|---|---|
+| `plugins/omac` | omac's Desktop plugin, which lists the servers of `omac serve --for-opencode-desktop` |
+| `plugin-data/omac` | The plugin's list of running servers, with their passwords |
+
+Quit OpenCode Desktop, then remove both:
+
+```bash
+rm -rf ~/Library/Application\ Support/rune-opencode.stable/plugins/omac ~/Library/Application\ Support/rune-opencode.stable/plugin-data/omac
+```
+
 #### Claude Code
 
 | Location | If `CLAUDE_CONFIG_DIR` is set | What is in it |

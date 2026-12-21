@@ -40,29 +40,90 @@ OpenCode Desktop for you:
 2. It gives the server a random password, unless you set
    `OMAC_SERVE_PASSWORD` (see below).
 3. Once the server answers, omac adds it to OpenCode Desktop as
-   `omac: my-project`, with the password and with `~/my-project` as its
-   project. Reload the Desktop window (Cmd+R, or Ctrl+R on Linux) to see it,
-   including the folder's earlier sessions.
-4. When `omac serve` stops, omac removes the server and the folder from
-   OpenCode Desktop again. Reload the Desktop window to see them disappear.
+   `omac: my-project`, with the password and with `~/my-project` under it.
+   Desktop 2.6 and later show it within seconds (see below for the one-time
+   plugin setup and for how the folder gets under it). Older Desktops show
+   it after you reload the window (Cmd+R, or Ctrl+R on Linux).
+4. When `omac serve` stops, omac removes the server from OpenCode Desktop
+   again.
 
-This works with OpenCode 1.x and 2.x, both for the server and for the Desktop
-app. omac edits the Desktop's saved state: the `opencode.global.dat` file of
-Desktop 1.x, or the `drafts.sqlite` database of Desktop 2.x, in the Desktop's
-data folder (`~/Library/Application Support/ai.opencode.desktop` on macOS,
-`~/.config/ai.opencode.desktop` on Linux; the beta app's folder too). Open
-OpenCode Desktop at least once before, so that this state exists.
+This works with OpenCode Desktop 1.2.16 and every later release, and with
+every OpenCode server release. Open OpenCode Desktop at least once before,
+so that its data folder exists. How omac lists the server depends on the
+Desktop version:
+
+| Desktop | How omac lists the server | When you see it |
+|---|---|---|
+| 2.6 and later | omac's Desktop plugin (see below) | Within a few seconds |
+| 2.0 to 2.5 | The `drafts.sqlite` database in the data folder | After a window reload (Cmd+R, or Ctrl+R on Linux) |
+| 1.14.37 to 1.19 | The `opencode.global.dat` file in the data folder | After a window reload |
+| 1.2.16 to 1.14.35 | The `opencode.global.dat` file in the data folder | Only when the Desktop starts: start `omac serve` first |
+| Before 1.2.16 | Not supported: these versions cannot send a password | — |
+
+- **Desktop 2.6 and later** lists servers that a Desktop plugin provides.
+  `omac serve` installs omac's plugin into the Desktop's data folder, in
+  `plugins/omac`. The data folder is
+  `~/Library/Application Support/rune-opencode.stable` on macOS and
+  `~/.local/share/rune-opencode.stable` on Linux (`rune-opencode.beta` for
+  the beta app, `rune-opencode` for development builds). After that first
+  install, restart OpenCode Desktop once. It asks *Enable plugin "omac"?* and
+  lists two capabilities: `servers`, to list the servers, and `process`.
+  Desktop 2.6.0 to 2.6.3 give a plugin no other way to read its own data
+  folder, so on those versions the plugin runs `/bin/sh` to read it; later
+  versions need no process. Confirm the dialog. From then on, omac writes
+  each running server to the plugin's data folder
+  (`plugin-data/omac/servers`), and the Desktop shows or drops it within a
+  few seconds, without a reload. The Desktop asks again after an omac update
+  changes the plugin. To check that the plugin runs, start the Desktop with
+  `--plugin-index`, or look in Settings › Extensions › Plugins.
+- **The folder under the server (2.6 and later):** the Desktop lists a
+  server's folder only after it was opened there, and a plugin cannot add it
+  to that list directly. So the first time a folder's server answers, omac's
+  plugin opens the folder once:
+  - For a git project, it opens a new draft in the folder, which switches
+    the window to the server.
+  - For a folder outside any git repository, the Desktop lists it only after
+    it was added through Add project. The plugin opens Add project's folder
+    picker for the server, titled with the folder to choose. Choose that
+    folder.
+
+  From then on the Desktop lists the folder under the server, also after
+  restarts and on other ports, because omac names the server after the
+  folder. The plugin does this only once per folder: a folder you close in
+  the Desktop stays closed. If the folder does not appear, add it once
+  through the server's Add project.
+
+- **Desktop 1.2.16 up to 2.5** keep their data in
+  `~/Library/Application Support/ai.opencode.desktop` on macOS, and in
+  `~/.config/ai.opencode.desktop` (1.14.37 and later) or
+  `~/.local/share/ai.opencode.desktop` (before) on Linux; the beta app uses
+  `ai.opencode.desktop.beta`.
+- **Desktop 1.2.16 to 1.14.35** read the file once when they start and write
+  their own copy back when they quit. Start `omac serve` before you open the
+  Desktop, and quit the Desktop before you stop `omac serve`. If you stop it
+  first, the Desktop writes the entry back when it quits; run
+  `omac desktop cleanup` afterwards.
+- **Desktop before 1.16.2** keeps one project list for all servers on
+  `127.0.0.1`, so omac's folder is not listed under its server there. Open
+  it from the server yourself.
 
 Things to know:
 
-- Reload the Desktop window soon after omac adds or removes the server. The
-  open window keeps its own copy of the server list and saves it again when
-  you change something in it, which can undo omac's change.
+- Desktop 1.x up to 2.5: reload the Desktop window soon after omac adds or
+  removes the server. The open window keeps its own copy of the server list
+  and saves it again when you change something in it, which can undo omac's
+  change.
 - If `omac serve` is killed with `kill -9` or the machine crashes, the entry
-  stays. Run `omac desktop cleanup` to remove every entry whose server no
-  longer runs (`--dry-run` only lists them), then reload the Desktop
-  window. The next `omac serve --for-opencode-desktop` on the same port
-  also replaces it.
+  stays. Desktop 2.6 and later show it as stopped after 45 seconds, because
+  a running `omac serve` renews its entry every 15 seconds. Run
+  `omac desktop cleanup` to remove every entry whose server no longer runs
+  (`--dry-run` only lists them); in a Desktop up to 2.5, reload the window
+  afterwards. The next `omac serve --for-opencode-desktop` in the same folder
+  (2.6 and later) or on the same port (up to 2.5) also replaces it.
+- Desktop 2.6 and later: omac's plugin checks for servers every 2 seconds. It
+  drops a server only after two checks in a row miss it, so a stopped
+  `omac serve` leaves the Desktop within about 4 seconds, and a single failed
+  read does not make the Desktop forget a running server.
 - omac never picks a port that a server you added yourself uses in the
   Desktop, and it only removes the entry with its own password. A port you
   pass with `-- --port` is refused when it is in use or listed by you.
@@ -158,7 +219,7 @@ omac reads that `--port` value and opens the same port in the sandbox, so the se
 
 When you add the server to OpenCode Desktop yourself, start `omac serve` **before** opening OpenCode Desktop. If you open Desktop first and then start `omac serve`, Desktop fails to load configured models and must be restarted. This is a known issue ([#252](https://github.com/TNG/oh-my-agentic-coder/issues/252)).
 
-With `--for-opencode-desktop`, open Desktop first instead: reloading its window after omac lists the server is enough.
+With `--for-opencode-desktop`, open Desktop first instead: Desktop 2.6 and later pick the server up on their own, and Desktop 1.14.37 to 2.5 after a window reload. Only Desktop 1.2.16 to 1.14.35 need `omac serve` started first (see above).
 
 ## Switching projects
 

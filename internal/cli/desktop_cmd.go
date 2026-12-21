@@ -43,7 +43,8 @@ OpenCode Desktop whose omac serve no longer runs, e.g. after kill -9 or a
 crash: nothing answers on its port, or another program does. A server that
 answers slowly or with an error is kept. Entries you added yourself are
 never touched. --dry-run only reports.
-Reload the Desktop window afterwards.`)
+OpenCode Desktop 2.6 and later drop the removed servers within seconds;
+reload the window of older versions afterwards.`)
 }
 
 func runDesktopCleanup(args []string, env *Env) int {

@@ -12,15 +12,21 @@ import (
 // data directory.
 var desktopAppIDs = []string{"ai.opencode.desktop", "ai.opencode.desktop.beta"}
 
-// existingDesktopDirs returns every Desktop data directory present on
-// disk, stable channel first, without duplicates. A symlink in place of a
-// directory is skipped, so a link planted there cannot point omac's writes
-// at another folder.
+// existingDesktopDirs returns every Desktop 1.x/2.x data directory present
+// on disk, stable channel first, without duplicates.
 func existingDesktopDirs(home string) []string {
+	return existingDirs(home, desktopAppIDs, desktopDataCandidates)
+}
+
+// existingDirs returns the candidates of every app ID that are directories
+// on disk, in order, without duplicates. A symlink in place of a directory
+// is skipped, so a link planted there cannot point omac's writes at another
+// folder.
+func existingDirs(home string, appIDs []string, candidates func(home, appID string) []string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, appID := range desktopAppIDs {
-		for _, dir := range desktopDataCandidates(home, appID) {
+	for _, appID := range appIDs {
+		for _, dir := range candidates(home, appID) {
 			if seen[dir] {
 				continue
 			}

@@ -52,6 +52,8 @@ type desktopServe struct {
 	// removeWait bounds how long stop waits for the removal from the
 	// Desktop, which holds back Ctrl-C meanwhile.
 	removeWait time.Duration
+	// heartbeat is how often beat runs (desktopHeartbeat; tests shorten it).
+	heartbeat time.Duration
 
 	// mu guards hold, started and stopped: stop runs on the main goroutine
 	// and from a strict-audit failure on any goroutine.
@@ -93,6 +95,7 @@ func newDesktopServe(env *Env, h config.Harness, noInner bool, workdirFlag strin
 		poll:       500 * time.Millisecond,
 		quiet:      30 * time.Second,
 		removeWait: 10 * time.Second,
+		heartbeat:  desktopHeartbeat,
 	}, nil
 }
 
@@ -268,10 +271,49 @@ func (d *desktopServe) start() {
 		}
 		d.server.ProjectID = id
 		d.register()
+		d.beat(ctx)
 	}()
 }
 
+// desktopHeartbeat is how often omac serve marks its Desktop 2.6+ entry as
+// running. omac's Desktop plugin shows the server as stopped after three
+// missed beats (STALE_MS in internal/plugin/assets/desktop/servers.js).
+const desktopHeartbeat = 15 * time.Second
+
+// beat marks the listed server as running every heartbeat until ctx ends,
+// so the Desktop tells a running server from one a crashed omac serve left.
+func (d *desktopServe) beat(ctx context.Context) {
+	if !d.listed || d.heartbeat <= 0 {
+		return
+	}
+	ticker := time.NewTicker(d.heartbeat)
+	defer ticker.Stop()
+	last := "" // the error reported last, so a lasting one is shown once
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			msg := ""
+			if err := opencodestate.RefreshDesktopServer(d.server.URL, d.server.Password); err != nil {
+				msg = err.Error()
+			}
+			if msg != "" && msg != last {
+				fmt.Fprintln(d.stderr, "omac serve: mark the server as running in OpenCode Desktop:", msg)
+			}
+			last = msg
+		}
+	}
+}
+
 func (d *desktopServe) register() {
+	installed, err := opencodestate.InstallDesktopPlugin()
+	if err != nil {
+		fmt.Fprintln(d.stderr, "omac serve: install omac's plugin in OpenCode Desktop:", err)
+	}
+	for _, dir := range installed {
+		fmt.Fprintf(d.stderr, "omac serve: installed omac's plugin for OpenCode Desktop 2.6+ in %s; restart OpenCode Desktop and enable the plugin when it asks, so it lists omac's servers\n", dir)
+	}
 	written, err := opencodestate.RegisterDesktopServer(d.server)
 	if err != nil {
 		fmt.Fprintln(d.stderr, "omac serve: list the server in OpenCode Desktop:", err)
@@ -283,7 +325,7 @@ func (d *desktopServe) register() {
 		return
 	}
 	d.listed = true
-	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; reload its window (Cmd+R, or Ctrl+R on Linux) to see it\n",
+	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6 and later show it within seconds, older versions after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
 		d.server.Name, d.server.URL, d.server.Directory)
 }
 
