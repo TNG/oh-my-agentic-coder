@@ -52,16 +52,16 @@ func dataTestRoot(t *testing.T) string {
 	}
 	// The darwin baseline makes the temp trees readable, so a data folder
 	// there would be refused.
-	hostHome, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.MkdirTemp(hostHome, ".omac-data-test-")
+	root, err := os.MkdirTemp(".", ".data-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	return canonicalPath(root)
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return canonicalPath(abs)
 }
 
 func (l dataLayout) flags(inner ...string) *sandboxprofile.Flags {
