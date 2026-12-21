@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/approval"
 	"github.com/TNG/oh-my-agentic-coder/internal/approver"
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
@@ -61,6 +62,7 @@ type serveParse struct {
 	auditStrict       bool
 	roots             multiFlag
 	openPorts         []int
+	dataScope         *string
 }
 
 // parseServeArgs parses serve's harness token, flags, and trailing `--`
@@ -85,6 +87,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		auditLog          = fs.String("audit-log", "", "Path to the audit log (default: persistent central location). Overrides config.")
 		noAudit           = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict       = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
+		dataScope         = fs.String("data-scope", "", dataScopeUsage)
 	)
 	var roots multiFlag
 	var openPorts intMultiFlag
@@ -123,6 +126,14 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 			return serveParse{}, false
 		}
 	}
+	scope, err := dataScopeFlag(fs, *dataScope)
+	if err == nil && scope != nil && *noInner {
+		err = fmt.Errorf("--data-scope has no effect with --no-inner (omac starts no agent)")
+	}
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "omac serve:", err)
+		return serveParse{}, false
+	}
 	return serveParse{
 		harness:           harness,
 		innerArgs:         append(fs.Args(), innerArgs...),
@@ -144,6 +155,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		auditStrict:       *auditStrict,
 		roots:             roots,
 		openPorts:         append([]int(nil), openPorts...),
+		dataScope:         scope,
 	}, true
 }
 
@@ -238,6 +250,23 @@ func runServe(args []string, env *Env) int {
 	}
 	profName := plan.Name
 	prof := plan.Launcher
+	profileInner := prof.InnerCmd
+	if !plan.Known {
+		profileInner = nil
+	}
+	// The served agent's one data source. Only the desktop service serves a
+	// single folder, so only it can keep that folder's data apart.
+	var dataIn appdata.Input
+	if !noInner {
+		dataIn, err = dataInput(env, lc, harness, plan, harness.ResolveInnerCmd(profileInner, innerCmdOverride), parsed.dataScope, noSandbox, desktop != nil && !learn)
+		if err == nil {
+			err = prepareData(&plan, dataIn)
+		}
+		if err != nil {
+			fmt.Fprintln(env.Stderr, "omac serve: data scope:", err)
+			return ExitConfigInvalid
+		}
+	}
 	password, passwordSource, err := desktop.resolvePassword(password)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve:", err)
@@ -536,10 +565,7 @@ func runServe(args []string, env *Env) int {
 	// the harness default), then the harness's ServerLaunch convention is
 	// applied — e.g. OpenCode gets `serve` inserted unless a subcommand is
 	// already present, while Claude Code (no server convention) runs as-is.
-	profileInner := prof.InnerCmd
-	if !plan.Known {
-		profileInner = nil
-	}
+	//
 	// Resolve the inner command for the selected harness: --inner override
 	// wins, else the profile's inner_cmd, else the harness default.
 	inner := harness.ResolveInnerCmd(profileInner, innerCmdOverride)
@@ -609,6 +635,11 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: harness runtime dirs:", err)
 			return ExitIOError
 		}
+		var dataDirs []string
+		if dataDirs, err = prepareDataDirs(plan.Data, harness); err != nil {
+			fmt.Fprintln(env.Stderr, "omac serve: data folder:", err)
+			return ExitIOError
+		}
 		argv, err = sandboxServeArgv(prof, sandbox.Inputs{
 			Workdir:  env.Workdir,
 			Socket:   socketPath,
@@ -620,6 +651,10 @@ func runServe(args []string, env *Env) int {
 		if err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve: sandbox argv:", err)
 			return ExitConfigInvalid
+		}
+		argv = injectSandboxDirs(argv, dataDirs)
+		if plan.Native {
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, dataIn.DefaultDB)
 		}
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until

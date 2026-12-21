@@ -19,7 +19,8 @@ import (
 // runResume implements `omac resume [harness] [flags]`: list the recent
 // sessions for the current workdir, let the user pick one in an interactive
 // numbered picker, and launch it inside omac via the shared start pipeline
-// with the harness's "resume by id" inner flag.
+// with the harness's "resume by id" inner flag. For OpenCode runLaunch lists
+// and picks, in the database the launch chooses.
 func runResume(args []string, env *Env) int {
 	opts, code := buildResumeOpts(args, env)
 	if code != ExitOK {
@@ -33,6 +34,9 @@ func runResume(args []string, env *Env) int {
 		fmt.Fprintf(env.Stderr,
 			"omac resume: harness %q does not support resuming sessions; try `omac continue %s`\n", h.Name, h.Name)
 		return ExitOK
+	}
+	if readsOpenCodeDB(h) {
+		return runLaunch(env, opts)
 	}
 
 	sessions, err := session.List(h, env.Workdir)

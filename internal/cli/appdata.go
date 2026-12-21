@@ -1,0 +1,341 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
+	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/session"
+)
+
+const dataScopeUsage = "Where the agent keeps its application data: workdir (a data folder of its own per workdir) or global (the host's data, ~/.local/share by default). Overrides data.scope in the user config. Default: workdir under omac's sandbox, else global."
+
+// dataScopeFlag returns the --data-scope value, nil when fs did not get the
+// flag.
+func dataScopeFlag(fs *flag.FlagSet, value string) (*string, error) {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "data-scope" })
+	if !given {
+		return nil, nil
+	}
+	if err := config.ValidateDataScope(value); err != nil {
+		return nil, err
+	}
+	return &value, nil
+}
+
+// resolveData is appdata.Resolve; prepareData is its only caller.
+var resolveData = appdata.Resolve
+
+// prepareData settles plan.Data, the one data source of a launch. Session
+// lookup, grants, the sandbox's checks and the exit hint all use it.
+func prepareData(plan *sandboxPlan, in appdata.Input) error {
+	src, err := resolveData(in)
+	if err != nil {
+		if in.OpenCode && in.DefaultDB == "" {
+			return fmt.Errorf("%w; it runs a build other than a release, whose database name omac cannot tell without running it. "+
+				"Pin a release in inner_cmd, for example bunx opencode-ai@latest", err)
+		}
+		return err
+	}
+	plan.Data = src
+	return nil
+}
+
+// dataInput is what start, continue, resume and both kinds of serve tell
+// appdata about a launch. The data folder can be the workdir's own only when
+// omac's sandbox runs the agent with file restrictions (isolatable is false
+// for classic serve and learn mode).
+func dataInput(env *Env, lc config.LauncherConfig, h config.Harness, plan sandboxPlan, inner []string, flag *string, noSandbox, isolatable bool) (appdata.Input, error) {
+	base, err := appdata.HostDataBase(os.Getenv)
+	if err != nil {
+		return appdata.Input{}, err
+	}
+	in := appdata.Input{
+		Workdir:    env.Workdir,
+		HostData:   pathutil.Canonical(base),
+		Flag:       flag,
+		User:       lc.Data.Scope,
+		CanIsolate: isolatable && plan.Native && !noSandbox,
+		OpenCode:   readsOpenCodeDB(h),
+	}
+	if in.OpenCode {
+		in.DefaultDB = openCodeDefaultDB(inner)
+		in.OpenCodeDB = childOpenCodeDB(h, plan, plan.Native && !noSandbox)
+	}
+	return in, nil
+}
+
+// readsOpenCodeDB reports whether h keeps its sessions in the OpenCode
+// database a launch chooses.
+func readsOpenCodeDB(h config.Harness) bool {
+	return h.Session != nil && h.Session.ListKind == config.SessionListOpenCodeSQLite
+}
+
+// childOpenCodeDB is the OPENCODE_DB value that reaches the agent, nil when
+// none does. filtered reports whether omac's sandbox filters the environment.
+func childOpenCodeDB(h config.Harness, plan sandboxPlan, filtered bool) *string {
+	value, ok := os.LookupEnv("OPENCODE_DB")
+	if !ok {
+		return nil
+	}
+	if filtered {
+		if plan.Policy == nil {
+			return nil
+		}
+		allow := slices.Concat(sandboxprofile.EffectiveAllowVars(plan.Policy.Environment.AllowVars), harnessEnvAllowVars(h, plan))
+		if len(sandboxprofile.FilterEnv([]string{"OPENCODE_DB=" + value}, allow, plan.Policy.Environment.DenyVars, nil)) == 0 {
+			return nil
+		}
+	}
+	return &value
+}
+
+var openCodePackageTag = regexp.MustCompile(`^(?:--package=)?(?:@opencode/cli|opencode(?:-ai)?)@(.+)$`)
+
+var openCodeReleaseTag = regexp.MustCompile(`^(?:latest|beta|v?\d+(?:\.\d+){0,2})$`)
+
+// openCodeDefaultDB is the file name OpenCode gives its database when no
+// OPENCODE_DB reaches it: opencode.db for release builds. It is "" when inner
+// visibly runs another build, such as bunx opencode-ai@0.0.0-dev-202601011200,
+// whose channel decides the name.
+func openCodeDefaultDB(inner []string) string {
+	cmd := openCodeInnerCommand(inner)
+	if len(cmd) > 0 && openCodeWrappers[filepath.Base(cmd[0])] {
+		for _, arg := range cmd[1:] {
+			if m := openCodePackageTag.FindStringSubmatch(arg); m != nil && !openCodeReleaseTag.MatchString(m[1]) {
+				return ""
+			}
+		}
+	}
+	return "opencode.db"
+}
+
+// checkLookupSource refuses to search a database outside the folders this
+// launch already lets the agent use: a file name gives the lookup no rights.
+// It also refuses a folder that holds a home folder, which the lookup would
+// open in full.
+func checkLookupSource(env *Env, plan sandboxPlan, h config.Harness, noSandbox bool) error {
+	src := plan.Data
+	if src.Isolated || src.DBPath == "" {
+		return nil
+	}
+	if home, err := os.UserHomeDir(); err == nil && pathutil.Under(src.ReaderRoot, home) {
+		return fmt.Errorf("will not search %s for sessions: it contains the home folder %s; keep the database named by OPENCODE_DB in a folder of its own", src.ReaderRoot, home)
+	}
+	for _, name := range h.DataDirs {
+		if pathutil.Under(filepath.Join(src.Dir, name), src.DBPath) {
+			return nil
+		}
+	}
+	if noSandbox || plan.Native && policyGrantsReadWrite(plan.Policy, env.Workdir, src.DBPath) {
+		return nil
+	}
+	return fmt.Errorf("will not search %s for sessions: the sandbox profile does not let the agent read and write it; grant its folder in the profile's filesystem.allow", src.DBPath)
+}
+
+// policyGrantsReadWrite reports whether policy grants path read-write and
+// denies none of it.
+func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string) bool {
+	if policy == nil {
+		return false
+	}
+	expanded := func(entry string) string {
+		p, err := sandboxprofile.ExpandPathAt(workdir, entry)
+		if err != nil {
+			return ""
+		}
+		return p
+	}
+	for _, deny := range policy.Filesystem.Deny {
+		if strings.ContainsRune(deny, filepath.Separator) && pathutil.Under(expanded(deny), path) {
+			return false
+		}
+	}
+	if policy.Workdir.Access == sandboxprofile.AccessReadWrite && pathutil.Under(workdir, path) {
+		return true
+	}
+	return slices.ContainsFunc(policy.Filesystem.Allow, func(entry string) bool {
+		return pathutil.Under(expanded(entry), path)
+	})
+}
+
+// selectOpenCodeSession picks the OpenCode session continue and resume
+// re-enter, among the main sessions of the workdir in dbPath, and hands its
+// id to the agent. It reports whether the launch goes on.
+func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath string) (launch bool, code int) {
+	if opts.label != "continue" && opts.label != "resume" || !readsOpenCodeDB(opts.harness) {
+		return true, ExitOK
+	}
+	prefix := "omac " + opts.label
+	if dbPath == "" {
+		fmt.Fprintf(env.Stderr, "%s: this launch keeps no OpenCode history, because OPENCODE_DB is empty or :memory:\n", prefix)
+		return false, ExitConfigInvalid
+	}
+	if arg := sessionArg(opts.innerArgs); arg != "" {
+		fmt.Fprintf(env.Stderr, "%s: %s after -- picks a session too; choose it with omac continue -s <id> instead\n", prefix, arg)
+		return false, ExitMisuse
+	}
+	sessions, err := readOpenCode(context.Background(), root, dbPath, env.Workdir)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "%s: %v\n", prefix, err)
+		return false, ExitIOError
+	}
+	var id string
+	switch {
+	case opts.sessionID != "":
+		if !hasSession(sessions, opts.sessionID) {
+			fmt.Fprintf(env.Stderr, "%s: %s is not a session of %s in %s\n", prefix, stripControlChars(opts.sessionID), env.Workdir, dbPath)
+			return false, ExitMisuse
+		}
+		id = opts.sessionID
+	case len(sessions) == 0 && opts.label == "resume":
+		fmt.Fprintf(env.Stdout, "No resumable sessions for this directory (%s).\n", env.Workdir)
+		return false, ExitOK
+	case len(sessions) == 0:
+		fmt.Fprintf(env.Stderr, "%s: no session to continue for %s in %s\n", prefix, env.Workdir, dbPath)
+		return false, ExitMisuse
+	case opts.label == "continue":
+		id = sessions[0].ID
+	default:
+		idx, ok := pickSession(env, opts.harness.Name, sessions)
+		if !ok {
+			return false, ExitOK
+		}
+		id = sessions[idx].ID
+	}
+	opts.sessionID = id
+	opts.innerArgs = buildResumeInnerArgs(opts.harness.Session, id, opts.innerArgs)
+	return true, ExitOK
+}
+
+// sessionArg returns the first of args that makes OpenCode pick a session,
+// or "".
+func sessionArg(args []string) string {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		switch name {
+		case "-c", "--continue", "-s", "--session":
+			return arg
+		}
+	}
+	return ""
+}
+
+func hasSession(sessions []session.Session, id string) bool {
+	return slices.ContainsFunc(sessions, func(s session.Session) bool { return s.ID == id })
+}
+
+// confirmOpenCodeSession re-reads the chosen database right before the
+// agent starts, so a session deleted or moved since the selection is not
+// resumed.
+func confirmOpenCodeSession(root, dbPath, workdir, id string) error {
+	sessions, err := readOpenCode(context.Background(), root, dbPath, workdir)
+	if err != nil {
+		return err
+	}
+	if !hasSession(sessions, id) {
+		return fmt.Errorf("session %s is no longer a session of %s in %s", stripControlChars(id), workdir, dbPath)
+	}
+	return nil
+}
+
+// prepareDataDirs creates the folders an actual launch keeps its data in and
+// returns those the launcher grants. omac's sandbox grants a workdir data
+// folder itself, after its checks. In the host's data base only the
+// harness's own folders are granted, never the base.
+func prepareDataDirs(src appdata.Source, h config.Harness) ([]string, error) {
+	if src.Isolated {
+		return nil, prepareSandboxDirs([]string{src.Dir})
+	}
+	var dirs []string
+	for _, name := range h.DataDirs {
+		dirs = append(dirs, filepath.Join(src.Dir, name))
+	}
+	return dirs, prepareSandboxDirs(dirs)
+}
+
+// injectDataChecks hands the launch's data source to omac's sandbox, which
+// refuses to start the agent when the final grants or environment would give
+// it other data.
+func injectDataChecks(argv []string, workdir string, src appdata.Source, defaultDB string) []string {
+	argv = injectSandboxFlag(argv, "--data-dir", src.Dir)
+	argv = injectSandboxFlag(argv, "--data-workdir", workdir)
+	if src.Isolated {
+		argv = injectSandboxFlag(argv, "--data-isolated", "")
+	}
+	if src.DBPath != "" {
+		argv = injectSandboxFlag(argv, "--data-db", src.DBPath)
+		argv = injectSandboxFlag(argv, "--data-default-db", defaultDB)
+	}
+	return argv
+}
+
+// printOpenCodeHint tells the user how to get back to this launch's session.
+// Only a main session of the workdir that this launch resumed or the agent
+// reported, and no other, gets `continue -s`; otherwise the hint is resume.
+// scope is the --data-scope this invocation passed, if any.
+func printOpenCodeHint(env *Env, src appdata.Source, scope, resumed string, reported []string, complete bool) {
+	if src.DBPath == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hintTimeout)
+	defer cancel()
+	sessions, err := readOpenCode(ctx, src.ReaderRoot, src.DBPath, env.Workdir)
+	if err == nil && len(sessions) == 0 {
+		return
+	}
+	var id string
+	if err == nil && complete {
+		id = launchSession(sessions, append(reported, resumed))
+	}
+	if id == "" {
+		fmt.Fprintf(env.Stderr, "\nTo resume a session of this folder: %s\n", openCodeHint(env.Workdir, scope, ""))
+		return
+	}
+	fmt.Fprintf(env.Stderr, "\nTo resume this session: %s\n", openCodeHint(env.Workdir, scope, id))
+}
+
+// launchSession returns the one session among candidates, or "" when none
+// or several are.
+func launchSession(sessions []session.Session, candidates []string) string {
+	var match string
+	for _, s := range sessions {
+		if !slices.Contains(candidates, s.ID) {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = s.ID
+	}
+	return match
+}
+
+// openCodeHint is the command that continues session id in workdir, or
+// opens the session picker when id is "". It names the data scope only when
+// the user passed one.
+func openCodeHint(workdir, scope, id string) string {
+	hint := "omac --workdir " + shellQuote(workdir)
+	if id == "" {
+		hint += " resume"
+	} else {
+		hint += " continue"
+	}
+	if scope != "" {
+		hint += " --data-scope " + scope
+	}
+	if id != "" {
+		hint += " -s " + shellQuote(id)
+	}
+	return hint
+}

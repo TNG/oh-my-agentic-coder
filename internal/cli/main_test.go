@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == bareReaderArg {
 		runBareReader(os.Args[2], os.Args[3])
 	}
-	if isConfinedReaderExec() {
+	if isConfinedReaderExec() || isRealSandboxRun() {
 		os.Exit(Run(os.Args[1:], "test"))
 	}
 	testenv.ClearXDGBaseDirs()
@@ -129,6 +129,12 @@ func runBareReader(dbPath, workdir string) {
 // isSandboxRunCapture reports whether this test binary was exec'd as the
 // native launcher (`{{self}} sandbox run ...`) by a launch test that set
 // OMAC_TEST_ARGS and OMAC_TEST_ENV.
+// isRealSandboxRun reports whether a launch test asked this test binary,
+// exec'd as `sandbox run`, to run the sandbox instead of recording it.
+func isRealSandboxRun() bool {
+	return len(os.Args) > 2 && os.Args[1] == "sandbox" && os.Args[2] == "run" && os.Getenv(realSandboxEnv) != ""
+}
+
 func isSandboxRunCapture() bool {
 	return len(os.Args) > 2 && os.Args[1] == "sandbox" && os.Args[2] == "run" &&
 		os.Getenv("OMAC_TEST_ARGS") != "" && os.Getenv("OMAC_TEST_ENV") != ""

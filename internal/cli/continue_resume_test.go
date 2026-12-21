@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
@@ -41,15 +42,16 @@ func TestBuildContinueOpts(t *testing.T) {
 		wantNoSandbox bool
 		wantEphemeral bool
 	}{
-		{"default harness", nil, "opencode", []string{"--continue"}, false, false, false},
+		// OpenCode gets its session flag only after runLaunch has picked the
+		// session in the launch's database (see TestContinueExistingOnly).
+		{"default harness", nil, "opencode", nil, false, false, false},
 		{"claude token", []string{"claude"}, "claude-code", []string{"--continue"}, false, false, false},
-		{"start flags preserved", []string{"--verbose", "--no-sandbox"}, "opencode", []string{"--continue"}, true, true, false},
-		{"trailing inner args preserved", []string{"--", "--model", "anthropic/x"}, "opencode", []string{"--continue", "--model", "anthropic/x"}, false, false, false},
+		{"start flags preserved", []string{"--verbose", "--no-sandbox"}, "opencode", nil, true, true, false},
+		{"trailing inner args preserved", []string{"--", "--model", "anthropic/x"}, "opencode", []string{"--model", "anthropic/x"}, false, false, false},
 		{"claude with flags and inner", []string{"claude", "--verbose", "--", "--foo"}, "claude-code", []string{"--continue", "--foo"}, true, false, false},
-		{"session id flag (-s)", []string{"-s", "ses_X"}, "opencode", []string{"--session", "ses_X"}, false, false, false},
-		{"session id flag (--session)", []string{"--session", "ses_Y"}, "opencode", []string{"--session", "ses_Y"}, false, false, false},
+		{"session id flag (-s)", []string{"-s", "ses_X"}, "opencode", nil, false, false, false},
 		{"claude session id", []string{"claude", "-s", "uuid-9"}, "claude-code", []string{"--resume", "uuid-9"}, false, false, false},
-		{"session id with inner args", []string{"-s", "ses_Z", "--", "--model", "x"}, "opencode", []string{"--session", "ses_Z", "--model", "x"}, false, false, false},
+		{"session id with inner args", []string{"-s", "ses_Z", "--", "--model", "x"}, "opencode", []string{"--model", "x"}, false, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -60,7 +62,7 @@ func TestBuildContinueOpts(t *testing.T) {
 			if opts.harness.Name != c.wantHarness {
 				t.Errorf("harness = %q, want %q", opts.harness.Name, c.wantHarness)
 			}
-			if !reflect.DeepEqual(opts.innerArgs, c.wantInnerArgs) {
+			if !slices.Equal(opts.innerArgs, c.wantInnerArgs) {
 				t.Errorf("innerArgs = %v, want %v", opts.innerArgs, c.wantInnerArgs)
 			}
 			if opts.verbose != c.wantVerbose {
@@ -337,19 +339,35 @@ func TestLaunchCacheOmitsVerboseOutputWithoutVerbose(t *testing.T) {
 	}
 }
 
+// An external launcher keeps the host's data: the launch creates and grants
+// OpenCode's and OpenTUI's folders in the data base, not the base itself.
 func TestLaunchOpenCodeCreatesAndGrantsRuntimeDirs(t *testing.T) {
 	capture := launchCacheCaptureForHarness(t, "opencode", false, false, false)
-	opentuiDir := filepath.Join(capture.home, ".local", "share", "opentui")
-	if info, err := os.Stat(opentuiDir); err != nil || !info.IsDir() {
-		t.Fatalf("opentui runtime dir was not created before start: info=%v err=%v", info, err)
-	}
-
-	for i := 0; i+1 < len(capture.args); i++ {
-		if capture.args[i] == "--allow" && capture.args[i+1] == "~/.local/share/opentui" {
-			return
+	base := pathutil.Canonical(filepath.Join(capture.home, ".local", "share"))
+	grants := allowGrants(capture.args)
+	for _, name := range []string{"opencode", "opentui"} {
+		dir := filepath.Join(base, name)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Errorf("%s was not created private before start: info=%v err=%v", dir, info, err)
+		}
+		if !slices.Contains(grants, dir) {
+			t.Errorf("start argv missing read/write grant on %s: %v", dir, capture.args)
 		}
 	}
-	t.Fatalf("start argv missing opentui read/write grant: %v", capture.args)
+	if slices.Contains(grants, base) {
+		t.Errorf("start granted the whole data base %s: %v", base, capture.args)
+	}
+}
+
+// allowGrants returns the --allow values of a sandbox argv.
+func allowGrants(args []string) []string {
+	var grants []string
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--allow" {
+			grants = append(grants, args[i+1])
+		}
+	}
+	return grants
 }
 
 // A redirect at a not-yet-existing home must be created before grant

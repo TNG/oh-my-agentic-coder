@@ -18,8 +18,9 @@ func runContinue(args []string, env *Env) int {
 
 // buildContinueOpts parses the continue command line (the same surface as
 // start) and prepends the resolved harness's continue flag to the inner args.
-// It returns the assembled opts and ExitOK, or a non-OK exit code (with a
-// message already written to stderr) on error.
+// OpenCode gets no flag here: runLaunch picks its session in the launch's
+// database and passes the id. It returns the assembled opts and ExitOK, or a
+// non-OK exit code (with a message already written to stderr) on error.
 func buildContinueOpts(args []string, env *Env) (launchOpts, int) {
 	opts, code := parseLaunchArgs("continue", args, env)
 	if code != ExitOK {
@@ -38,16 +39,17 @@ func buildContinueOpts(args []string, env *Env) (launchOpts, int) {
 	// resume-by-id flag (opencode --session <id>, claude --resume <id>).
 	// Without one we fall back to the bare continue flag (--continue),
 	// which re-enters the most recent session for this workdir.
-	var inner []string
-	if id := opts.sessionID; id != "" {
-		if sess.ResumeByIDArgs == nil {
-			fmt.Fprintf(env.Stderr,
-				"omac continue: harness %q does not support resuming a specific session id\n", opts.harness.Name)
-			return launchOpts{}, ExitMisuse
-		}
-		inner = buildResumeInnerArgs(sess, id, nil)
-	} else {
-		inner = append([]string(nil), sess.ContinueArgs...)
+	if opts.sessionID != "" && sess.ResumeByIDArgs == nil {
+		fmt.Fprintf(env.Stderr,
+			"omac continue: harness %q does not support resuming a specific session id\n", opts.harness.Name)
+		return launchOpts{}, ExitMisuse
+	}
+	if readsOpenCodeDB(opts.harness) {
+		return opts, ExitOK
+	}
+	inner := append([]string(nil), sess.ContinueArgs...)
+	if opts.sessionID != "" {
+		inner = buildResumeInnerArgs(sess, opts.sessionID, nil)
 	}
 	// Put the continue/resume flag first, then any user-supplied inner
 	// args, so a trailing user positional (if any) is not mistaken for the

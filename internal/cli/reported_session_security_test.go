@@ -2,6 +2,7 @@ package cli
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,7 @@ import (
 // cannot carry terminal control sequences into the post-exit continue hint.
 //
 // handleSession stores body.Session verbatim with no validation at all —
-// not even a charset check — and reportedSession hands it straight back to
+// not even a charset check — and reportedSessions hands it straight back to
 // whatever prints the resume hint.
 //
 // Driven via httptest.NewRecorder()/NewRequest() rather than a bound
@@ -26,7 +27,7 @@ func TestSecurityReportedSessionIDRejectsControlSequences(t *testing.T) {
 	ok := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/__omac__/session", strings.NewReader(`{"session":"ses_normal"}`))
 	r.handleSession(ok, req)
-	if got := r.reportedSession(); got != "ses_normal" {
+	if got, _ := r.reportedSessions(); !slices.Equal(got, []string{"ses_normal"}) {
 		t.Fatalf("control: an ordinary session id was not recorded (%q): the fixture is broken, not the security property", got)
 	}
 
@@ -35,9 +36,11 @@ func TestSecurityReportedSessionIDRejectsControlSequences(t *testing.T) {
 	req = httptest.NewRequest("POST", "/__omac__/session", strings.NewReader(`{"session":`+jsonQuote(hostile)+`}`))
 	r.handleSession(w, req)
 
-	got := r.reportedSession()
-	if strings.ContainsRune(got, 0x1b) || strings.ContainsRune(got, '\r') {
-		t.Errorf("reportedSession() returned a session id with raw control bytes intact (%q): it is printed verbatim in the post-exit continue hint", got)
+	got, _ := r.reportedSessions()
+	for _, id := range got {
+		if strings.ContainsRune(id, 0x1b) || strings.ContainsRune(id, '\r') {
+			t.Errorf("reportedSessions() returned a session id with raw control bytes intact (%q): it is printed verbatim in the post-exit continue hint", id)
+		}
 	}
 }
 

@@ -68,6 +68,20 @@ func Resolve(in Input) (Source, error) {
 	return withOpenCodeDB(src, in)
 }
 
+// HostDataBase is the host's data base: XDG_DATA_HOME, else ~/.local/share.
+// The launcher chooses the data folder in it and the sandbox confirms the
+// choice with the same rule.
+func HostDataBase(getenv func(string) string) (string, error) {
+	base := getenv("XDG_DATA_HOME")
+	if base == "" && getenv("HOME") != "" {
+		base = filepath.Join(getenv("HOME"), ".local", "share")
+	}
+	if !filepath.IsAbs(base) {
+		return "", fmt.Errorf("cannot tell this host's data base: XDG_DATA_HOME=%q and HOME=%q name no absolute folder", getenv("XDG_DATA_HOME"), getenv("HOME"))
+	}
+	return filepath.Clean(base), nil
+}
+
 // WorkdirDataDir is the data folder of the workdir scope for one canonical
 // workdir under the host data base.
 func WorkdirDataDir(hostData, workdir string) string {

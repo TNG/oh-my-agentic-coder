@@ -4,10 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -25,237 +22,61 @@ func opencodeHarness(t *testing.T) config.Harness {
 
 func TestListUnsupported(t *testing.T) {
 	// Harness with no Session block.
-	if _, err := list(config.Harness{}, "/w", nil, "", "", "", "", "", "", ""); !errors.Is(err, ErrUnsupported) {
+	if _, err := list(config.Harness{}, "/w", "", "", "", "", "", ""); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("nil Session: err = %v, want ErrUnsupported", err)
 	}
 	// Harness whose Session declares no listing strategy.
 	h := config.Harness{Session: &config.HarnessSession{ListKind: config.SessionListNone}}
-	if _, err := list(h, "/w", nil, "", "", "", "", "", "", ""); !errors.Is(err, ErrUnsupported) {
+	if _, err := list(h, "/w", "", "", "", "", "", ""); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("SessionListNone: err = %v, want ErrUnsupported", err)
 	}
 }
 
-func TestListOpenCodeParseAndFilter(t *testing.T) {
+// TestListOpenCodeOpensNoImplicitSource keeps List away from OpenCode's
+// sessions: only the database the launch chose may answer for them, so List
+// neither reads the host's default database nor runs a program to ask.
+func TestListOpenCodeOpensNoImplicitSource(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "")
 	const wd = "/home/u/proj"
-	run := func(_, name string, args ...string) ([]byte, error) {
-		return []byte(`[
-			{"id":"ses_new","title":"newest","updated":2000,"directory":"/home/u/proj"},
-			{"id":"ses_old","title":"oldest","updated":1000,"directory":"/home/u/proj"},
-			{"id":"ses_other","title":"elsewhere","updated":3000,"directory":"/home/u/other"}
-		]`), nil
-	}
-	got, err := list(opencodeHarness(t), wd, run, "", "", "", "", "", "", "")
+	db, err := sql.Open("sqlite", filepath.Join(home, "opencode.db"))
 	if err != nil {
-		t.Fatalf("list: %v", err)
+		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("got %d sessions, want 2 (filtered to workdir): %+v", len(got), got)
+	defer db.Close()
+	hostDB := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+	if err := os.MkdirAll(filepath.Dir(hostDB), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if got[0].ID != "ses_new" || got[1].ID != "ses_old" {
-		t.Errorf("order = [%s,%s], want newest-first [ses_new,ses_old]", got[0].ID, got[1].ID)
-	}
-	if !got[0].When.Equal(time.UnixMilli(2000)) {
-		t.Errorf("ses_new When = %v, want epoch-ms 2000", got[0].When)
-	}
-}
-
-func TestListOpenCodeCLIFailureIsEmpty(t *testing.T) {
-	run := func(_, name string, args ...string) ([]byte, error) { return nil, errors.New("not found") }
-	got, err := list(opencodeHarness(t), "/w", run, "", "", "", "", "", "", "")
-	if err != nil {
-		t.Fatalf("CLI failure should not error, got %v", err)
-	}
-	if got != nil {
-		t.Errorf("CLI failure should yield nil sessions, got %+v", got)
-	}
-}
-
-func TestListOpenCodeDBMissingReturnsNil(t *testing.T) {
-	// No db file -> nil (falls back to CLI, which also returns nil here).
-	if got := listOpenCodeDB("/w", filepath.Join(t.TempDir(), "nope.db")); got != nil {
-		t.Errorf("missing db should yield nil, got %+v", got)
-	}
-}
-
-func TestListOpenCodeDBParseAndFilter(t *testing.T) {
-	// Build a fake db with a session table mirroring opencode's schema and
-	// verify listOpenCodeDB parses it. Requires sqlite3 on PATH; skip when
-	// unavailable (best-effort, like the production path).
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		t.Skip("sqlite3 not on PATH; skipping DB parse test")
-	}
-	db := filepath.Join(t.TempDir(), "opencode.db")
-	wd := "/home/u/proj"
-	createSessionTable(t, db, []ocDBRow{
-		{ID: "ses_new", Title: "newest", Updated: 2000, Directory: wd},
-		{ID: "ses_old", Title: "oldest", Updated: 1000, Directory: wd},
-		{ID: "ses_other", Title: "elsewhere", Updated: 3000, Directory: "/home/u/other"},
-		// A sub-agent child session in the same workdir, updated most recently:
-		// it must be excluded so it never becomes the "resume this session" id.
-		{ID: "ses_child", Title: "child", Updated: 9000, Directory: wd, ParentID: "ses_new"},
-	})
-	got := listOpenCodeDB(wd, db)
-	if len(got) != 2 {
-		t.Fatalf("got %d sessions, want 2 (workdir + top-level only): %+v", len(got), got)
-	}
-	if got[0].ID != "ses_new" || got[1].ID != "ses_old" {
-		t.Errorf("order = [%s,%s], want newest-first top-level [ses_new,ses_old]", got[0].ID, got[1].ID)
-	}
-	if !got[0].When.Equal(time.UnixMilli(2000)) {
-		t.Errorf("ses_new When = %v, want epoch-ms 2000", got[0].When)
-	}
-}
-
-type ocDBRow struct {
-	ID, Title string
-	Updated   int64
-	Directory string
-	ParentID  string // empty → stored as NULL (top-level session)
-}
-
-func createSessionTable(t *testing.T, db string, rows []ocDBRow) {
-	t.Helper()
-	args := []string{db,
-		"CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, slug TEXT NOT NULL, directory TEXT NOT NULL, title TEXT NOT NULL, version TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);"}
-	for _, r := range rows {
-		parent := "NULL"
-		if r.ParentID != "" {
-			parent = "'" + r.ParentID + "'"
-		}
-		args = append(args,
-			"INSERT INTO session (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated) VALUES ('"+
-				r.ID+"','p',"+parent+",'s','"+r.Directory+"','"+r.Title+"','v',0,"+strconv.FormatInt(r.Updated, 10)+");")
-	}
-	cmd := exec.Command("sqlite3", args...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("create session table: %v\n%s", err, out)
-	}
-}
-
-// createSessionV2Table builds OpenCode v2's session_v2 table (the columns
-// listOpenCodeDB reads plus time_archived). v2 databases have no session table.
-func createSessionV2Table(t *testing.T, db string, rows []ocDBRow, archived map[string]bool) {
-	t.Helper()
-	args := []string{db,
-		"CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT, slug TEXT NOT NULL, directory TEXT NOT NULL, title TEXT, version TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, time_archived INTEGER);"}
-	for _, r := range rows {
-		parent := "NULL"
-		if r.ParentID != "" {
-			parent = "'" + r.ParentID + "'"
-		}
-		arch := "NULL"
-		if archived[r.ID] {
-			arch = "1"
-		}
-		args = append(args,
-			"INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated, time_archived) VALUES ('"+
-				r.ID+"','p',"+parent+",'s','"+r.Directory+"','"+r.Title+"','v',0,"+strconv.FormatInt(r.Updated, 10)+","+arch+");")
-	}
-	if out, err := exec.Command("sqlite3", args...).CombinedOutput(); err != nil {
-		t.Fatalf("create session_v2 table: %v\n%s", err, out)
-	}
-}
-
-func TestListOpenCodeDBV2Table(t *testing.T) {
-	if _, err := exec.LookPath("sqlite3"); err != nil {
-		t.Skip("sqlite3 not on PATH; skipping DB parse test")
-	}
-	db := filepath.Join(t.TempDir(), "opencode.db")
-	wd := "/home/u/proj"
-	createSessionV2Table(t, db, []ocDBRow{
-		{ID: "ses_new", Title: "newest", Updated: 2000, Directory: wd},
-		{ID: "ses_old", Title: "oldest", Updated: 1000, Directory: wd},
-		{ID: "ses_other", Title: "elsewhere", Updated: 3000, Directory: "/home/u/other"},
-		{ID: "ses_child", Title: "child", Updated: 9000, Directory: wd, ParentID: "ses_new"},
-	}, map[string]bool{"ses_old": true})
-	got := listOpenCodeDB(wd, db)
-	// Archived ses_old stays listed: v2's `opencode session list` shows it too.
-	if len(got) != 2 {
-		t.Fatalf("got %d sessions, want 2 (workdir + top-level only): %+v", len(got), got)
-	}
-	if got[0].ID != "ses_new" || got[1].ID != "ses_old" {
-		t.Errorf("order = [%s,%s], want newest-first top-level [ses_new,ses_old]", got[0].ID, got[1].ID)
-	}
-	if got[0].Title != "newest" || !got[0].When.Equal(time.UnixMilli(2000)) {
-		t.Errorf("ses_new = %+v, want title newest at epoch-ms 2000", got[0])
-	}
-}
-
-// ocCall records one invocation made through a fake runner.
-type ocCall struct {
-	dir  string
-	args []string
-}
-
-// fakeOpenCode returns a runner that answers `opencode --version` with
-// version and `opencode session list ...` with listJSON, recording each call.
-func fakeOpenCode(version, listJSON string, calls *[]ocCall) runner {
-	return func(dir, name string, args ...string) ([]byte, error) {
-		if name != "opencode" {
-			return nil, errors.New("unexpected binary " + name)
-		}
-		*calls = append(*calls, ocCall{dir: dir, args: args})
-		if len(args) == 1 && args[0] == "--version" {
-			return []byte(version + "\n"), nil
-		}
-		if len(args) >= 2 && args[0] == "session" && args[1] == "list" {
-			return []byte(listJSON), nil
-		}
-		return nil, errors.New("unexpected args")
-	}
-}
-
-const ocListJSON = `[
-	{"id":"ses_a","title":"a","updated":2000,"created":1000,"projectId":"p","directory":"/home/u/proj"},
-	{"id":"ses_b","title":"b","updated":3000,"created":1000,"projectId":"p","directory":"/home/u/other"}
-]`
-
-func TestListOpenCodeCLIV2UsesStandaloneInWorkdir(t *testing.T) {
-	const wd = "/home/u/proj"
-	var calls []ocCall
-	got := listOpenCodeCLI(wd, fakeOpenCode("opencode v2.0.26", ocListJSON, &calls))
-	if len(got) != 1 || got[0].ID != "ses_a" {
-		t.Fatalf("got %+v, want only ses_a", got)
-	}
-	last := calls[len(calls)-1]
-	want := []string{"session", "list", "--standalone", "--format", "json"}
-	if strings.Join(last.args, " ") != strings.Join(want, " ") {
-		t.Errorf("args = %q, want %q (--standalone keeps the shared v2 service from starting)", last.args, want)
-	}
-	if last.dir != wd {
-		t.Errorf("dir = %q, want workdir %q (v2 lists the cwd's project)", last.dir, wd)
-	}
-}
-
-func TestListOpenCodeCLIV1Unchanged(t *testing.T) {
-	// "garbage": an unparseable version falls back to the v1 invocation.
-	for _, version := range []string{"1.18.29", "garbage"} {
-		var calls []ocCall
-		got := listOpenCodeCLI("/home/u/proj", fakeOpenCode(version, ocListJSON, &calls))
-		if len(got) != 1 || got[0].ID != "ses_a" {
-			t.Fatalf("version %q: got %+v, want only ses_a", version, got)
-		}
-		last := calls[len(calls)-1]
-		want := []string{"session", "list", "--format", "json"}
-		if strings.Join(last.args, " ") != strings.Join(want, " ") || last.dir != "" {
-			t.Errorf("version %q: call = %+v, want args %q in the current dir", version, last, want)
+	for _, stmt := range []string{
+		"ATTACH DATABASE '" + hostDB + "' AS host",
+		"CREATE TABLE host.session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, time_updated INTEGER NOT NULL)",
+		"INSERT INTO host.session_v2 VALUES ('ses_host', NULL, '" + wd + "', 'host', 1)",
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
 		}
 	}
-}
+	bin := t.TempDir()
+	ran := filepath.Join(home, "ran")
+	for _, name := range []string{"opencode", "sqlite3"} {
+		script := "#!/bin/sh\necho " + name + " >> '" + ran + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
 
-func TestExecRunnerHonorsDir(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("sh not on PATH")
+	got, err := List(opencodeHarness(t), wd)
+	if !errors.Is(err, ErrUnsupported) || len(got) != 0 {
+		t.Errorf("List(opencode) = %+v, %v; want no sessions and ErrUnsupported", got, err)
 	}
-	dir := t.TempDir()
-	out, err := execRunner(dir, sh, "-c", "pwd -P")
-	if err != nil {
-		t.Fatalf("execRunner: %v", err)
+	if out, err := os.ReadFile(ran); err == nil {
+		t.Errorf("List(opencode) ran %s", out)
 	}
-	want, _ := filepath.EvalSymlinks(dir)
-	if got := strings.TrimSpace(string(out)); got != want {
-		t.Errorf("cwd = %q, want %q", got, want)
+	if known := KnownIDs(opencodeHarness(t), wd); len(known) != 0 {
+		t.Errorf("KnownIDs(opencode) = %v; want none", known)
 	}
 }
 
@@ -385,14 +206,14 @@ func copilotHarness(t *testing.T) config.Harness {
 func TestListCodexDispatchesNotUnsupported(t *testing.T) {
 	// Even with empty paths, codex listing must NOT return ErrUnsupported —
 	// it dispatches to the codex backend (which returns nil best-effort).
-	_, err := list(codexHarness(t), "/w", nil, "", "", "", "", "", "", "")
+	_, err := list(codexHarness(t), "/w", "", "", "", "", "", "")
 	if errors.Is(err, ErrUnsupported) {
 		t.Errorf("codex listing returned ErrUnsupported, want dispatch (err=%v)", err)
 	}
 }
 
 func TestListCopilotDispatchesNotUnsupported(t *testing.T) {
-	_, err := list(copilotHarness(t), "/w", nil, "", "", "", "", "", "", "")
+	_, err := list(copilotHarness(t), "/w", "", "", "", "", "", "")
 	if errors.Is(err, ErrUnsupported) {
 		t.Errorf("copilot listing returned ErrUnsupported, want dispatch (err=%v)", err)
 	}
@@ -401,7 +222,7 @@ func TestListCopilotDispatchesNotUnsupported(t *testing.T) {
 func TestListCodexMissingStoreIsEmpty(t *testing.T) {
 	// No codex session store at the given root → nil, no error.
 	root := filepath.Join(t.TempDir(), "no-sessions-dir")
-	got, err := list(codexHarness(t), "/w", nil, "", "", root, "", "", "", "")
+	got, err := list(codexHarness(t), "/w", "", root, "", "", "", "")
 	if err != nil {
 		t.Fatalf("codex missing store: err = %v, want nil", err)
 	}
@@ -413,7 +234,7 @@ func TestListCodexMissingStoreIsEmpty(t *testing.T) {
 func TestListCopilotMissingDBIsEmpty(t *testing.T) {
 	// No copilot session-store.db → nil, no error.
 	dbPath := filepath.Join(t.TempDir(), "nope.db")
-	got, err := list(copilotHarness(t), "/w", nil, "", "", "", dbPath, "", "", "")
+	got, err := list(copilotHarness(t), "/w", "", "", dbPath, "", "", "")
 	if err != nil {
 		t.Fatalf("copilot missing db: err = %v, want nil", err)
 	}
@@ -558,7 +379,7 @@ func piHarness(t *testing.T) config.Harness {
 }
 
 func TestListPiDispatchesNotUnsupported(t *testing.T) {
-	_, err := list(piHarness(t), "/w", nil, "", "", "", "", "", "", "")
+	_, err := list(piHarness(t), "/w", "", "", "", "", "", "")
 	if errors.Is(err, ErrUnsupported) {
 		t.Errorf("pi listing returned ErrUnsupported, want dispatch (err=%v)", err)
 	}
@@ -566,7 +387,7 @@ func TestListPiDispatchesNotUnsupported(t *testing.T) {
 
 func TestListPiMissingStoreIsEmpty(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "no-sessions-dir")
-	got, err := list(piHarness(t), "/w", nil, "", "", "", "", "", root, "")
+	got, err := list(piHarness(t), "/w", "", "", "", "", root, "")
 	if err != nil {
 		t.Fatalf("pi missing store: err = %v, want nil", err)
 	}
@@ -648,7 +469,7 @@ func codewhaleHarness(t *testing.T) config.Harness {
 }
 
 func TestListCodewhaleDispatchesNotUnsupported(t *testing.T) {
-	_, err := list(codewhaleHarness(t), "/w", nil, "", "", "", "", "", "", "")
+	_, err := list(codewhaleHarness(t), "/w", "", "", "", "", "", "")
 	if errors.Is(err, ErrUnsupported) {
 		t.Errorf("codewhale listing returned ErrUnsupported, want dispatch (err=%v)", err)
 	}

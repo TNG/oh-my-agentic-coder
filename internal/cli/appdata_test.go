@@ -1,0 +1,824 @@
+package cli
+
+import (
+	"bytes"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
+	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+)
+
+// realSandboxEnv makes this test binary run `sandbox run` for real instead
+// of recording its arguments, so the internal launch checks decide.
+const realSandboxEnv = "OMAC_TEST_REAL_SANDBOX"
+
+// dataFixture is a native OpenCode launch in workdir. The workdir's own
+// database dbA and the host's shared database dbB both hold a main session
+// ses_a of workdir, titled A and B. Every resolution after the first returns
+// the shared database, so a launch that decides twice shows B somewhere. An
+// opencode on PATH leaves hostOpenCode behind when anything runs it.
+type dataFixture struct {
+	home, workdir, hostData, dirA, dbA, dbB string
+	a, b                                    *sql.DB
+	captured, agent, marker, hostOpenCode   string
+	resolutions                             int
+}
+
+func newDataFixture(t *testing.T) *dataFixture {
+	t.Helper()
+	t.Setenv("XDG_RUNTIME_DIR", shortTmpDir(t))
+	isolateHome(t)
+	t.Setenv("XDG_DATA_HOME", "")
+	unsetEnv(t, "OPENCODE_DB")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &dataFixture{home: home, workdir: physicalPath(t, mkdirTempIn(t, "/tmp", "omac-cli-data-"))}
+	f.hostData = pathutil.Canonical(filepath.Join(home, ".local", "share"))
+	f.dirA = appdata.WorkdirDataDir(f.hostData, f.workdir)
+	f.dbA = filepath.Join(f.dirA, "opencode", "opencode.db")
+	f.dbB = filepath.Join(f.hostData, "opencode", "opencode.db")
+	f.a, f.b = openCodeTestDB(t, f.dbA), openCodeTestDB(t, f.dbB)
+	f.addSession(t, f.a, "ses_a", "", "A", 100)
+	f.addSession(t, f.b, "ses_a", "", "B", 200)
+
+	stageProfile(t, home, f.profile(""))
+	stageBuiltinLauncher(t, home)
+	outsideBaselineCacheHome(t)
+	f.captured = t.TempDir()
+	t.Setenv("OMAC_TEST_ARGS", filepath.Join(f.captured, "args"))
+	t.Setenv("OMAC_TEST_ENV", filepath.Join(f.captured, "env"))
+	f.marker = filepath.Join(f.workdir, "agent-started")
+	f.agent = filepath.Join(f.workdir, "agent")
+	if err := os.WriteFile(f.agent, []byte("#!/bin/sh\ntouch '"+f.marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	f.hostOpenCode = filepath.Join(f.captured, "host-opencode-ran")
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("#!/bin/sh\ntouch '"+f.hostOpenCode+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	resolve := resolveData
+	resolveData = func(in appdata.Input) (appdata.Source, error) {
+		f.resolutions++
+		if f.resolutions > 1 {
+			return appdata.Source{Dir: f.hostData, DBPath: f.dbB, ReaderRoot: filepath.Dir(f.dbB)}, nil
+		}
+		return resolve(in)
+	}
+	t.Cleanup(func() { resolveData = resolve })
+	return f
+}
+
+// profile is the default sandbox profile, optionally denying one path.
+func (f *dataFixture) profile(deny string) string {
+	filesystem := ""
+	if deny != "" {
+		filesystem = `, "filesystem": {"deny": ["` + deny + `"]}`
+	}
+	return `{"workdir": {"access": "readwrite"}, "environment": {"allow_vars": ["OMAC_*"]}` + filesystem + `}`
+}
+
+func (f *dataFixture) addSession(t *testing.T, db *sql.DB, id, parent, title string, updated int64) {
+	t.Helper()
+	var parentID any
+	if parent != "" {
+		parentID = parent
+	}
+	if _, err := db.Exec(`INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated)
+		VALUES (?, 'p', ?, 's', ?, ?, 'v', 0, ?)`, id, parentID, f.workdir, title, updated); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setUserScope makes data.scope the user's default from now on.
+func (f *dataFixture) setUserScope(t *testing.T, scope string) {
+	t.Helper()
+	path := filepath.Join(f.home, ".config", "omac", "config.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, "data:\n  scope: "+scope+"\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// launch runs `omac <args>` in workdir. When the session picker asks, it
+// calls onPrompt and answers with choice. It returns the exit code, what
+// the terminal showed and what omac reported on stderr.
+func (f *dataFixture) launch(t *testing.T, choice string, onPrompt func(), args ...string) (code int, screen, stderr string) {
+	t.Helper()
+	master, slave := openTestPTY(t)
+	errFile, err := os.CreateTemp(t.TempDir(), "stderr-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errFile.Close()
+	var (
+		mu       sync.Mutex
+		shown    bytes.Buffer
+		prompted = make(chan struct{})
+		once     sync.Once
+		drained  = make(chan struct{})
+	)
+	go func() {
+		defer close(drained)
+		buf := make([]byte, 4096)
+		for {
+			n, err := master.Read(buf)
+			mu.Lock()
+			shown.Write(buf[:n])
+			asked := strings.Contains(shown.String(), "Select a session")
+			mu.Unlock()
+			if asked {
+				once.Do(func() { close(prompted) })
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	env := &Env{Version: "test", Workdir: f.workdir, Stdin: slave, Stdout: slave, Stderr: errFile}
+	done := make(chan int, 1)
+	go func() { done <- commands()[args[0]].Run(args[1:], env) }()
+	timeout := time.After(time.Minute)
+	select {
+	case <-prompted:
+		if onPrompt != nil {
+			onPrompt()
+		}
+		if _, err := master.Write([]byte(choice + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case code = <-done:
+		case <-timeout:
+			t.Fatal("launch did not finish")
+		}
+	case code = <-done:
+	case <-timeout:
+		t.Fatal("launch did not finish")
+	}
+	// The terminal hands out what omac wrote, then reports the closed end.
+	slave.Close()
+	select {
+	case <-drained:
+	case <-timeout:
+		t.Fatal("terminal output did not end")
+	}
+	printed, err := os.ReadFile(errFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return code, shown.String(), string(printed)
+}
+
+var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// pickedTitle is the title the picker showed for entry n.
+func pickedTitle(screen, n string) string {
+	for _, line := range strings.Split(ansiEscape.ReplaceAllString(screen, ""), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 2 && fields[0] == n && strings.HasPrefix(fields[len(fields)-2], "ses_") {
+			return fields[len(fields)-1]
+		}
+	}
+	return ""
+}
+
+// capturedArgs is the argv the native launcher received.
+func (f *dataFixture) capturedArgs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.captured, "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// capturedFlag is the value of the launcher flag name before `--`.
+func (f *dataFixture) capturedFlag(t *testing.T, name string) string {
+	t.Helper()
+	args := f.capturedArgs(t)
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == name && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// capturedInnerArgs are the arguments the agent receives.
+func (f *dataFixture) capturedInnerArgs(t *testing.T) []string {
+	t.Helper()
+	args := f.capturedArgs(t)
+	for i, arg := range args {
+		if arg == "--" && i+1 < len(args) && args[i+1] == f.agent {
+			return args[i+2:]
+		}
+	}
+	t.Fatal("agent not launched:", args)
+	return nil
+}
+
+// launched reports whether the launch reached the native launcher.
+func (f *dataFixture) launched(t *testing.T) bool {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(f.captured, "args"))
+	return err == nil
+}
+
+func unsetEnv(t *testing.T, name string) {
+	t.Helper()
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLaunchDataOnce(t *testing.T) {
+	f := newDataFixture(t)
+	dbA := f.dbA
+	code, screen, stderr := f.launch(t, "1", func() { f.setUserScope(t, "global") }, "resume", "--inner", f.agent)
+	if code != ExitOK {
+		t.Fatalf("resume = %d\n%s\n%s", code, screen, stderr)
+	}
+	resolutions, selectedTitle, openedDB := f.resolutions, pickedTitle(screen, "1"), f.capturedFlag(t, "--data-db")
+	if resolutions != 1 || selectedTitle != "A" || openedDB != dbA {
+		t.Fatal(resolutions, selectedTitle, openedDB)
+	}
+}
+
+func TestResumeDataHandoff(t *testing.T) {
+	t.Run("user default changes during selection", func(t *testing.T) {
+		f := newDataFixture(t)
+		code, screen, stderr := f.launch(t, "1", func() { f.setUserScope(t, "global") }, "resume", "--inner", f.agent)
+		if code != ExitOK {
+			t.Fatalf("resume = %d\n%s\n%s", code, screen, stderr)
+		}
+		innerArgs := f.capturedInnerArgs(t)
+		if !slices.Equal(innerArgs, []string{"--session", "ses_a"}) {
+			t.Fatal(innerArgs)
+		}
+		checks := map[string]string{"--data-dir": f.dirA, "--data-workdir": f.workdir, "--data-db": f.dbA, "--data-default-db": "opencode.db"}
+		for name, want := range checks {
+			if got := f.capturedFlag(t, name); got != want {
+				t.Errorf("%s = %q, want %q", name, got, want)
+			}
+		}
+		if !slices.Contains(f.capturedArgs(t), "--data-isolated") {
+			t.Error("--data-isolated missing:", f.capturedArgs(t))
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		deny   bool
+		starts bool
+	}{
+		{name: "unchanged policy starts the agent", starts: true},
+		{name: "policy tightened during selection", deny: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDataFixture(t)
+			t.Setenv(realSandboxEnv, "1")
+			onPrompt := func() {
+				if tc.deny {
+					stageProfile(t, f.home, f.profile(f.dirA))
+				}
+			}
+			code, screen, stderr := f.launch(t, "1", onPrompt, "resume", "--inner", f.agent)
+			_, err := os.Stat(f.marker)
+			if started := err == nil; started != tc.starts || (code == ExitOK) != tc.starts {
+				t.Fatalf("agent started = %v, exit %d; want started %v\n%s\n%s", started, code, tc.starts, screen, stderr)
+			}
+		})
+	}
+}
+
+// TestChosenDatabaseFilteredOut: a global launch picks a session in the
+// database OPENCODE_DB names. When the profile stops passing OPENCODE_DB
+// before the start, the agent would open the default database instead, so
+// the sandbox refuses to start it.
+func TestChosenDatabaseFilteredOut(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		drop   bool
+		starts bool
+	}{
+		{name: "OPENCODE_DB still passed", starts: true},
+		{name: "OPENCODE_DB dropped during selection", drop: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDataFixture(t)
+			t.Setenv(realSandboxEnv, "1")
+			review := filepath.Join(f.hostData, "opencode", "review.db")
+			f.addSession(t, openCodeTestDB(t, review), "ses_r", "", "R", 100)
+			withOpenCodeDB("review.db")(t, f)
+			onPrompt := func() {
+				if tc.drop {
+					stageProfile(t, f.home, f.profile(""))
+				}
+			}
+			code, screen, stderr := f.launch(t, "1", onPrompt, "resume", "--data-scope", "global", "--inner", f.agent)
+			if pickedTitle(screen, "1") != "R" {
+				t.Fatalf("picked %q, want R from %s\n%s", pickedTitle(screen, "1"), review, screen)
+			}
+			_, err := os.Stat(f.marker)
+			if started := err == nil; started != tc.starts || (code == ExitOK) != tc.starts {
+				t.Fatalf("agent started = %v, exit %d; want started %v\n%s\n%s", started, code, tc.starts, screen, stderr)
+			}
+		})
+	}
+}
+
+// TestContinueExistingOnly: continue and resume start the agent only with a
+// main session of the workdir that the launch's own database still holds
+// right before the start.
+func TestContinueExistingOnly(t *testing.T) {
+	const refused = -1
+	for _, tc := range []struct {
+		name     string
+		setup    func(t *testing.T, f *dataFixture)
+		args     []string
+		choice   string
+		onPrompt func(t *testing.T, f *dataFixture)
+		code     int // refused: any code but ExitOK
+		session  string
+		message  string
+	}{
+		{name: "continue picks the newest main session", args: []string{"continue"}, session: "ses_new",
+			setup: func(t *testing.T, f *dataFixture) {
+				f.addSession(t, f.a, "ses_new", "", "new", 300)
+				f.addSession(t, f.a, "ses_child", "ses_new", "child", 900)
+			}},
+		{name: "continue -s an existing session", args: []string{"continue", "-s", "ses_a"}, session: "ses_a"},
+		{name: "missing id", args: []string{"continue", "-s", "ses_missing"}, code: refused, message: "ses_missing"},
+		{name: "id only in the host's database", args: []string{"continue", "-s", "ses_b"}, code: refused, message: "ses_b",
+			setup: func(t *testing.T, f *dataFixture) { f.addSession(t, f.b, "ses_b", "", "B", 300) }},
+		{name: "id of another folder", args: []string{"continue", "-s", "ses_f"}, code: refused, message: "ses_f",
+			setup: func(t *testing.T, f *dataFixture) {
+				execSQL(t, f.a, `INSERT INTO session_v2 (id, project_id, parent_id, slug, directory, title, version, time_created, time_updated)
+					VALUES ('ses_f', 'p', NULL, 's', '/elsewhere', 'F', 'v', 0, 999)`)
+			}},
+		{name: "child id", args: []string{"continue", "-s", "ses_child"}, code: refused, message: "ses_child",
+			setup: func(t *testing.T, f *dataFixture) { f.addSession(t, f.a, "ses_child", "ses_a", "child", 300) }},
+		{name: "session deleted after the selection", args: []string{"resume"}, choice: "1", code: refused, message: "no longer",
+			onPrompt: func(t *testing.T, f *dataFixture) { execSQL(t, f.a, "DELETE FROM session_v2 WHERE id = 'ses_a'") }},
+		{name: "newer session after the selection", args: []string{"resume"}, choice: "1", session: "ses_a",
+			onPrompt: func(t *testing.T, f *dataFixture) { f.addSession(t, f.a, "ses_newer", "", "newer", 999) }},
+		{name: "cancelled picker", args: []string{"resume"}, choice: "", code: ExitOK},
+		{name: "empty list", args: []string{"resume"}, code: ExitOK, message: "No resumable sessions",
+			setup: func(t *testing.T, f *dataFixture) { execSQL(t, f.a, "DELETE FROM session_v2") }},
+		{name: "nothing to continue", args: []string{"continue"}, code: refused, message: "no session to continue",
+			setup: func(t *testing.T, f *dataFixture) { execSQL(t, f.a, "DELETE FROM session_v2") }},
+		{name: "session chosen after --", args: []string{"continue", "--", "--session", "ses_a"}, code: ExitMisuse, message: "--session"},
+		{name: "continue flag after --", args: []string{"resume", "--", "-c"}, code: ExitMisuse, message: "-c"},
+		{name: "continue without a history", args: []string{"continue", "--data-scope", "global"}, code: refused, message: "no OpenCode history",
+			setup: withOpenCodeDB("")},
+		{name: "resume without a history", args: []string{"resume", "--data-scope", "global"}, code: refused, message: "no OpenCode history",
+			setup: withOpenCodeDB(":memory:")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDataFixture(t)
+			if tc.setup != nil {
+				tc.setup(t, f)
+			}
+			var onPrompt func()
+			if tc.onPrompt != nil {
+				onPrompt = func() { tc.onPrompt(t, f) }
+			}
+			code, screen, stderr := f.launch(t, tc.choice, onPrompt, append(tc.args, "--inner", f.agent)...)
+			if tc.code == refused && code == ExitOK || tc.code != refused && code != tc.code {
+				t.Fatalf("exit %d, want %d\n%s\n%s", code, tc.code, screen, stderr)
+			}
+			if !strings.Contains(screen+stderr, tc.message) {
+				t.Errorf("output does not mention %q:\n%s\n%s", tc.message, screen, stderr)
+			}
+			if _, err := os.Stat(f.hostOpenCode); err == nil {
+				t.Error("the lookup ran the host's opencode")
+			}
+			if tc.session == "" {
+				if f.launched(t) {
+					t.Fatal("agent launched:", f.capturedArgs(t))
+				}
+				return
+			}
+			if got := f.capturedInnerArgs(t); !slices.Equal(got, []string{"--session", tc.session}) {
+				t.Fatalf("agent args = %v, want --session %s", got, tc.session)
+			}
+		})
+	}
+}
+
+// withOpenCodeDB lets value through the sandbox profile as OPENCODE_DB.
+func withOpenCodeDB(value string) func(t *testing.T, f *dataFixture) {
+	return func(t *testing.T, f *dataFixture) {
+		t.Setenv("OPENCODE_DB", value)
+		stageProfile(t, f.home, `{"workdir": {"access": "readwrite"}, "environment": {"allow_vars": ["OMAC_*", "OPENCODE_DB"]}}`)
+	}
+}
+
+// TestOpenCodeHintRoundTrip: the exit hint names a session only when the
+// launch's database confirms exactly one this launch resumed or the agent
+// reported, and both forms of the hint bring a user in another folder back
+// to the same data.
+func TestOpenCodeHintRoundTrip(t *testing.T) {
+	f := newDataFixture(t)
+	f.addSession(t, f.a, "ses_child", "ses_a", "child", 900)
+	f.addSession(t, f.a, "ses_new", "", "new", 300)
+	f.addSession(t, f.a, "ses_other", "", "other", 200)
+	f.addSession(t, f.b, "ses_b", "", "B", 300)
+	srcA := appdata.Source{Dir: f.dirA, DBPath: f.dbA, ReaderRoot: f.dirA, Isolated: true}
+	continueA := "To resume this session: " + openCodeHint(f.workdir, "", "ses_a")
+	resumeA := "To resume a session of this folder: " + openCodeHint(f.workdir, "", "")
+
+	fifoDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(fifoDir, "opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(fifoDir, "opencode", "opencode.db"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := appdata.Source{Dir: fifoDir, DBPath: filepath.Join(fifoDir, "opencode", "opencode.db"), ReaderRoot: fifoDir, Isolated: true}
+	lockedDir := t.TempDir()
+	locked := appdata.Source{Dir: lockedDir, DBPath: lockedOpenCodeDB(t, lockedDir), ReaderRoot: lockedDir, Isolated: true}
+
+	for _, tc := range []struct {
+		name, resumed string
+		reported      []string
+		incomplete    bool
+		scope         string
+		src           *appdata.Source
+		want          string
+	}{
+		{name: "resumed session and a subagent's report", resumed: "ses_a", reported: []string{"ses_child"}, want: continueA},
+		{name: "reported new session", reported: []string{"ses_new"}, want: "To resume this session: " + openCodeHint(f.workdir, "", "ses_new")},
+		{name: "no report names no newest session", want: resumeA},
+		{name: "two main sessions reported", reported: []string{"ses_new", "ses_other"}, want: resumeA},
+		{name: "resumed and a new main session", resumed: "ses_a", reported: []string{"ses_new"}, want: resumeA},
+		{name: "report from another database", reported: []string{"ses_b"}, want: resumeA},
+		{name: "too many reports", reported: []string{"ses_new"}, incomplete: true, want: resumeA},
+		{name: "lookup fails", resumed: "ses_a", src: &unreadable, want: resumeA},
+		{name: "database locked by the agent", resumed: "ses_a", src: &locked, want: resumeA},
+		{name: "explicit scope", resumed: "ses_a", scope: "workdir", want: "To resume this session: omac --workdir " + shellQuote(f.workdir) + " continue --data-scope workdir -s 'ses_a'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := srcA
+			if tc.src != nil {
+				src = *tc.src
+			}
+			env, stderr := launchTestEnv(t, f.workdir)
+			start := time.Now()
+			printOpenCodeHint(env, src, tc.scope, tc.resumed, tc.reported, !tc.incomplete)
+			if got := strings.TrimSpace(stderr()); got != tc.want {
+				t.Fatalf("hint = %q\nwant   %q", got, tc.want)
+			}
+			if elapsed := time.Since(start); elapsed > hintTimeout+time.Second {
+				t.Fatalf("hint took %v, longer than its timeout %v", elapsed, hintTimeout)
+			}
+		})
+	}
+
+	b := t.TempDir()
+	hintOf := func(t *testing.T, args ...string) string {
+		t.Helper()
+		f.resolutions = 0
+		os.Remove(filepath.Join(f.captured, "args"))
+		code, screen, stderr := f.launch(t, "", nil, append(args, "--inner", f.agent)...)
+		if code != ExitOK {
+			t.Fatalf("%v = %d\n%s\n%s", args, code, screen, stderr)
+		}
+		_, hint, _ := strings.Cut(stderr, "\nTo resume ")
+		return "To resume " + strings.TrimSpace(hint)
+	}
+
+	t.Run("continue hint from another folder", func(t *testing.T) {
+		hint := hintOf(t, "continue", "-s", "ses_a")
+		if hint != continueA {
+			t.Fatalf("hint = %q, want %q", hint, continueA)
+		}
+		f.resolutions = 0
+		os.Remove(filepath.Join(f.captured, "args"))
+		if code, out := runOmacFrom(t, b, append(hintArgs(t, hint), "--inner", f.agent)...); code != ExitOK {
+			t.Fatalf("%s = %d\n%s", hint, code, out)
+		}
+		if got := f.capturedInnerArgs(t); !slices.Equal(got, []string{"--session", "ses_a"}) || f.capturedFlag(t, "--data-db") != f.dbA {
+			t.Fatal(got, f.capturedFlag(t, "--data-db"))
+		}
+	})
+
+	t.Run("scope only when passed", func(t *testing.T) {
+		if hint := hintOf(t, "continue", "--data-scope", "workdir", "-s", "ses_a"); !strings.Contains(hint, " continue --data-scope workdir -s ") {
+			t.Fatalf("hint = %q, want the scope this invocation passed", hint)
+		}
+	})
+
+	t.Run("resume hint from another folder", func(t *testing.T) {
+		f.resolutions = 0
+		os.Remove(filepath.Join(f.captured, "args"))
+		code, out := runOmacFrom(t, b, hintArgs(t, resumeA)...)
+		if code != ExitOK || !strings.Contains(out, "ses_a") || !strings.Contains(out, "ses_new") || strings.Contains(out, "ses_b") || f.launched(t) {
+			t.Fatalf("%s = %d\n%s", resumeA, code, out)
+		}
+	})
+
+	t.Run("hint keeps the agent's exit code", func(t *testing.T) {
+		t.Setenv(realSandboxEnv, "1")
+		failing := filepath.Join(f.workdir, "failing-agent")
+		if err := os.WriteFile(failing, []byte("#!/bin/sh\nexit 3\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.resolutions = 0
+		code, screen, stderr := f.launch(t, "", nil, "start", "--inner", failing)
+		if code != 3 || !strings.Contains(stderr, resumeA) {
+			t.Fatalf("exit %d, want 3 with %q\n%s\n%s", code, resumeA, screen, stderr)
+		}
+	})
+}
+
+// hintArgs returns the arguments after "omac" in a printed hint, with its
+// single quotes removed.
+func hintArgs(t *testing.T, hint string) []string {
+	t.Helper()
+	_, cmd, ok := strings.Cut(hint, ": omac ")
+	if !ok {
+		t.Fatalf("not a hint: %q", hint)
+	}
+	var (
+		args   []string
+		word   strings.Builder
+		quoted bool
+		inWord bool
+	)
+	for _, r := range cmd {
+		switch {
+		case r == '\'':
+			quoted, inWord = !quoted, true
+		case r == ' ' && !quoted:
+			if inWord {
+				args = append(args, word.String())
+				word.Reset()
+				inWord = false
+			}
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		args = append(args, word.String())
+	}
+	return args
+}
+
+func TestOpenCodeDefaultDB(t *testing.T) {
+	for _, tc := range []struct {
+		inner []string
+		want  string
+	}{
+		{[]string{"opencode"}, "opencode.db"},
+		{[]string{"/usr/local/bin/opencode", "serve"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@latest"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@beta"}, "opencode.db"},
+		{[]string{"npx", "-y", "opencode-ai@2.5.1"}, "opencode.db"},
+		{[]string{"env", "A=1", "bunx", "@opencode/cli@v2"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@0.0.0-dev-202601011200"}, ""},
+		{[]string{"bunx", "opencode-ai@2.1.0-rc.1"}, ""},
+		{[]string{"pnpm", "dlx", "opencode@dev"}, ""},
+	} {
+		if got := openCodeDefaultDB(tc.inner); got != tc.want {
+			t.Errorf("openCodeDefaultDB(%v) = %q, want %q", tc.inner, got, tc.want)
+		}
+	}
+}
+
+func TestChildOpenCodeDB(t *testing.T) {
+	oc, _ := config.LookupHarness("opencode")
+	policy := func(allow, deny []string) sandboxPlan {
+		return sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{Environment: sandboxprofile.Environment{AllowVars: allow, DenyVars: deny}}}
+	}
+	t.Setenv("OPENCODE_DB", "review.db")
+	for _, tc := range []struct {
+		name     string
+		plan     sandboxPlan
+		filtered bool
+		want     *string
+	}{
+		{"without the sandbox", sandboxPlan{}, false, new("review.db")},
+		{"allowed", policy([]string{"OPENCODE_DB"}, nil), true, new("review.db")},
+		{"not allowed", policy([]string{"OMAC_*"}, nil), true, nil},
+		{"denied", policy([]string{"*"}, []string{"OPENCODE_*"}), true, nil},
+		{"policy not loaded", sandboxPlan{Native: true}, true, nil},
+	} {
+		got := childOpenCodeDB(oc, tc.plan, tc.filtered)
+		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
+			t.Errorf("%s: childOpenCodeDB = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	unsetEnv(t, "OPENCODE_DB")
+	if got := childOpenCodeDB(oc, sandboxPlan{}, false); got != nil {
+		t.Errorf("unset OPENCODE_DB reaches the agent as %q", *got)
+	}
+	t.Setenv("OPENCODE_DB", "")
+	if got := childOpenCodeDB(oc, sandboxPlan{}, false); got == nil || *got != "" {
+		t.Errorf("empty OPENCODE_DB = %v, want the empty value", got)
+	}
+}
+
+// TestCheckLookupSource: a session lookup in the host's data opens only a
+// database the agent may already use, never a folder holding a home folder.
+func TestCheckLookupSource(t *testing.T) {
+	home := physicalPath(t, t.TempDir())
+	t.Setenv("HOME", home)
+	oc, _ := config.LookupHarness("opencode")
+	base := filepath.Join(home, ".local", "share")
+	custom := filepath.Join(physicalPath(t, t.TempDir()), "dbs", "review.db")
+	global := func(db string) appdata.Source {
+		return appdata.Source{Dir: base, DBPath: db, ReaderRoot: filepath.Dir(db)}
+	}
+	native := func(filesystem sandboxprofile.Filesystem) sandboxPlan {
+		return sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{Filesystem: filesystem}}
+	}
+	for _, tc := range []struct {
+		name      string
+		src       appdata.Source
+		plan      sandboxPlan
+		noSandbox bool
+		refused   string
+	}{
+		{name: "the harness's own data folder", src: global(filepath.Join(base, "opencode", "opencode.db")), plan: native(sandboxprofile.Filesystem{})},
+		{name: "workdir data folder", src: appdata.Source{Dir: base + "/omac/x", DBPath: base + "/omac/x/opencode/opencode.db", ReaderRoot: base + "/omac/x", Isolated: true}},
+		{name: "granted by the profile", src: global(custom), plan: native(sandboxprofile.Filesystem{Allow: []string{filepath.Dir(custom)}})},
+		{name: "without the sandbox", src: global(custom), noSandbox: true},
+		{name: "not granted", src: global(custom), plan: native(sandboxprofile.Filesystem{}), refused: "does not let the agent"},
+		{name: "granted but denied", src: global(custom), plan: native(sandboxprofile.Filesystem{Allow: []string{filepath.Dir(custom)}, Deny: []string{custom}}), refused: "does not let the agent"},
+		{name: "external launcher", src: global(custom), plan: sandboxPlan{}, refused: "does not let the agent"},
+		{name: "database in the home folder", src: global(filepath.Join(home, "review.db")), noSandbox: true, refused: "home folder"},
+		{name: "database above the home folder", src: global(filepath.Join(filepath.Dir(home), "review.db")), noSandbox: true, refused: "home folder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.plan.Data = tc.src
+			err := checkLookupSource(&Env{Workdir: t.TempDir()}, tc.plan, oc, tc.noSandbox)
+			if tc.refused == "" && err != nil || tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused)) {
+				t.Fatalf("checkLookupSource = %v, want refusal %q", err, tc.refused)
+			}
+		})
+	}
+}
+
+func TestPrepareDataDirs(t *testing.T) {
+	oc, _ := config.LookupHarness("opencode")
+	base := t.TempDir()
+	grants, err := prepareDataDirs(appdata.Source{Dir: base}, oc)
+	if err != nil || !slices.Equal(grants, []string{filepath.Join(base, "opencode"), filepath.Join(base, "opentui")}) {
+		t.Fatalf("global grants = %v, %v", grants, err)
+	}
+	own := appdata.WorkdirDataDir(base, "/projects/a")
+	grants, err = prepareDataDirs(appdata.Source{Dir: own, Isolated: true}, oc)
+	if err != nil || grants != nil {
+		t.Fatalf("workdir grants = %v, %v; want none from the launcher", grants, err)
+	}
+	for _, dir := range []string{filepath.Join(base, "opencode"), filepath.Join(base, "opentui"), own, filepath.Join(base, "omac")} {
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%s not created private: %v %v", dir, info, err)
+		}
+	}
+}
+
+func TestDataScopeFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want *string
+		ok   bool
+	}{
+		{nil, nil, true},
+		{[]string{"--data-scope", "global"}, new("global"), true},
+		{[]string{"--data-scope=workdir"}, new("workdir"), true},
+		{[]string{"--data-scope", "shared"}, nil, false},
+		{[]string{"--data-scope="}, nil, false},
+	} {
+		opts, code := parseLaunchArgs("start", tc.args, devnullEnv(t))
+		if (code == ExitOK) != tc.ok || tc.ok && !reflect.DeepEqual(opts.dataScope, tc.want) {
+			t.Errorf("start %v: code %d, scope %v", tc.args, code, opts.dataScope)
+		}
+		parsed, ok := parseServeArgs(tc.args, devnullEnv(t))
+		if ok != tc.ok || tc.ok && !reflect.DeepEqual(parsed.dataScope, tc.want) {
+			t.Errorf("serve %v: ok %v, scope %v", tc.args, ok, parsed.dataScope)
+		}
+	}
+	if _, ok := parseServeArgs([]string{"--no-inner", "--data-scope", "global"}, devnullEnv(t)); ok {
+		t.Error("serve accepted --data-scope with --no-inner")
+	}
+}
+
+// TestDataScopeRefusals: a launch that cannot keep the data it was asked to
+// keep stops before any session lookup and before any data folder exists.
+func TestDataScopeRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setup   func(t *testing.T, f *dataFixture)
+		args    []string
+		message string
+	}{
+		{name: "explicit workdir without omac's sandbox", args: []string{"continue", "--no-sandbox", "--data-scope", "workdir"}, message: "needs omac's built-in sandbox"},
+		{name: "user's workdir without omac's sandbox", args: []string{"resume", "--no-sandbox"}, message: "needs omac's built-in sandbox",
+			setup: func(t *testing.T, f *dataFixture) { f.setUserScope(t, "workdir") }},
+		{name: "OpenCode build of an unknown channel", args: []string{"start"}, message: "Pin a release in inner_cmd",
+			setup: func(t *testing.T, f *dataFixture) {
+				path := filepath.Join(f.home, ".config", "omac", "config.yaml")
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pinned := strings.Replace(string(data), "command:", "inner_cmd: [bunx, opencode-ai@0.0.0-dev-202601011200]\n      command:", 1)
+				if err := os.WriteFile(path, []byte(pinned), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		{name: "other database in the workdir scope", args: []string{"continue"}, message: "XDG_DATA_HOME",
+			setup: withOpenCodeDB("review.db")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDataFixture(t)
+			if err := os.RemoveAll(f.dirA); err != nil {
+				t.Fatal(err)
+			}
+			if tc.setup != nil {
+				tc.setup(t, f)
+			}
+			code, screen, stderr := f.launch(t, "1", nil, tc.args...)
+			if code != ExitConfigInvalid || !strings.Contains(stderr, tc.message) || strings.Contains(screen, "Select a session") || f.launched(t) {
+				t.Fatalf("exit %d, want %d naming %q before any lookup\n%s\n%s", code, ExitConfigInvalid, tc.message, screen, stderr)
+			}
+			if _, err := os.Stat(f.dirA); !os.IsNotExist(err) {
+				t.Errorf("refused launch left the data folder %s: %v", f.dirA, err)
+			}
+		})
+	}
+}
+
+// A lookup that starts no agent creates no data folder.
+func TestDataFolderOnlyForALaunch(t *testing.T) {
+	f := newDataFixture(t)
+	if err := os.RemoveAll(f.dirA); err != nil {
+		t.Fatal(err)
+	}
+	if code, screen, stderr := f.launch(t, "", nil, "resume", "--inner", f.agent); code != ExitOK || !strings.Contains(screen, "No resumable sessions") {
+		t.Fatalf("resume = %d\n%s\n%s", code, screen, stderr)
+	}
+	if _, err := os.Stat(f.dirA); !os.IsNotExist(err) {
+		t.Fatalf("resume without a session created %s: %v", f.dirA, err)
+	}
+	f.resolutions = 0
+	if code, screen, stderr := f.launch(t, "", nil, "start", "--inner", f.agent); code != ExitOK || !f.launched(t) {
+		t.Fatalf("start = %d\n%s\n%s", code, screen, stderr)
+	}
+	if info, err := os.Stat(f.dirA); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("start did not create its data folder private: %v %v", info, err)
+	}
+}
+
+// TestDesktopAndStartShareDataInput: the desktop service and a terminal
+// launch in the same folder tell appdata the same, so they find the same
+// OpenCode chats.
+func TestDesktopAndStartShareDataInput(t *testing.T) {
+	f := newDataFixture(t)
+	var inputs []appdata.Input
+	resolveData = func(in appdata.Input) (appdata.Source, error) {
+		inputs = append(inputs, in)
+		return appdata.Resolve(in)
+	}
+	for _, args := range [][]string{
+		{"start", "--inner", "/bin/true"},
+		{"serve", "opencode", "--for-opencode-desktop", "--inner", "/bin/true"},
+	} {
+		if code, out := runOmacFrom(t, f.workdir, args...); code != ExitOK {
+			t.Fatalf("omac %v = %d\n%s", args, code, out)
+		}
+	}
+	if len(inputs) != 2 || !reflect.DeepEqual(inputs[0], inputs[1]) || !inputs[0].CanIsolate {
+		t.Fatalf("start and desktop disagree:\n%+v", inputs)
+	}
+}

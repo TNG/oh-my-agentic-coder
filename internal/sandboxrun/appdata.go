@@ -24,7 +24,7 @@ const dataScopeWays = "to move all application data, set XDG_DATA_HOME before st
 // handed data folder in the workdir scope, "" otherwise. getenv reads the
 // host environment this process was started with.
 func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) string) (string, error) {
-	if f.DataDir == "" && f.DataDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
+	if f.DataDir == "" && f.DataDB == "" && f.DataDefaultDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
 		return "", nil
 	}
 	if !isCleanAbs(f.DataDir) || !isCleanAbs(f.DataWorkdir) {
@@ -33,7 +33,7 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 	if actual, err := filepath.EvalSymlinks(workdir); err != nil || actual != f.DataWorkdir {
 		return "", fmt.Errorf("the agent would run in %s, but its data was chosen for workdir %s", workdir, f.DataWorkdir)
 	}
-	base, err := hostDataBase(getenv)
+	base, err := appdata.HostDataBase(getenv)
 	if err != nil {
 		return "", err
 	}
@@ -50,19 +50,6 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 		return "", fmt.Errorf("%s does not lie in this host's data base %s", f.DataDir, base)
 	}
 	return f.DataDir, nil
-}
-
-// hostDataBase is the data base the launcher chose the data folder in:
-// XDG_DATA_HOME, else ~/.local/share.
-func hostDataBase(getenv func(string) string) (string, error) {
-	base := getenv("XDG_DATA_HOME")
-	if base == "" && getenv("HOME") != "" {
-		base = filepath.Join(getenv("HOME"), ".local", "share")
-	}
-	if !filepath.IsAbs(base) {
-		return "", fmt.Errorf("cannot tell this host's data base: XDG_DATA_HOME=%q and HOME=%q name no absolute folder", getenv("XDG_DATA_HOME"), getenv("HOME"))
-	}
-	return filepath.Clean(base), nil
 }
 
 // hostDataOf returns the host data base of a folder that dataGrant
@@ -177,20 +164,15 @@ func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 		}
 		dataHome = filepath.Join(home, ".local", "share")
 	}
-	dataHome = filepath.Clean(dataHome)
-	if dataHome != f.DataDir {
+	if dataHome = filepath.Clean(dataHome); dataHome != f.DataDir && !sameRealPath(dataHome, f.DataDir) {
 		return fmt.Errorf("the agent would get XDG_DATA_HOME=%s, but this launch keeps its data in %s; %s", dataHome, f.DataDir, dataScopeWays)
 	}
 	if f.DataDB == "" {
 		return nil
 	}
 
-	// In the workdir scope appdata accepts only the channel's default
-	// database, so DataDB's base name is that default. In the global scope
-	// DataDB may name another file and the default name is not handed over:
-	// without OPENCODE_DB in env, a DataDB in <data home>/opencode passes.
 	in := appdata.Input{
-		Workdir: f.DataWorkdir, HostData: dataHome, DefaultDB: filepath.Base(f.DataDB),
+		Workdir: f.DataWorkdir, HostData: f.DataDir, DefaultDB: f.DataDefaultDB,
 		Flag: new(config.DataScopeGlobal), OpenCode: true,
 	}
 	if f.DataIsolated {

@@ -69,12 +69,13 @@ func (l dataLayout) flags(inner ...string) *sandboxprofile.Flags {
 		inner = []string{"true"}
 	}
 	return &sandboxprofile.Flags{
-		ProfileRef:   "data",
-		InnerArgv:    inner,
-		DataDir:      l.own,
-		DataDB:       filepath.Join(l.own, "opencode", "opencode.db"),
-		DataWorkdir:  l.workdir,
-		DataIsolated: true,
+		ProfileRef:    "data",
+		InnerArgv:     inner,
+		DataDir:       l.own,
+		DataDB:        filepath.Join(l.own, "opencode", "opencode.db"),
+		DataDefaultDB: "opencode.db",
+		DataWorkdir:   l.workdir,
+		DataIsolated:  true,
 	}
 }
 
@@ -460,14 +461,18 @@ func TestDataEnv(t *testing.T) {
 		if len(inner) == 0 {
 			inner = []string{"opencode"}
 		}
-		return &sandboxprofile.Flags{DataDir: own, DataDB: ownDB, DataWorkdir: "/projects/a", DataIsolated: true, InnerArgv: inner}
+		return &sandboxprofile.Flags{DataDir: own, DataDB: ownDB, DataDefaultDB: "opencode.db", DataWorkdir: "/projects/a", DataIsolated: true, InnerArgv: inner}
 	}
 	isolatedDB := func(db string) *sandboxprofile.Flags {
 		f := isolated()
 		f.DataDB = db
 		return f
 	}
-	global := &sandboxprofile.Flags{DataDir: "/home/u/.local/share", DataDB: "/home/u/.local/share/opencode/opencode.db", DataWorkdir: "/projects/a", InnerArgv: []string{"opencode"}}
+	globalDB := func(db, defaultDB string) *sandboxprofile.Flags {
+		return &sandboxprofile.Flags{DataDir: "/home/u/.local/share", DataDB: db, DataDefaultDB: defaultDB, DataWorkdir: "/projects/a", InnerArgv: []string{"opencode"}}
+	}
+	global := globalDB("/home/u/.local/share/opencode/opencode.db", "opencode.db")
+	globalReview := globalDB("/home/u/.local/share/opencode/review.db", "opencode.db")
 	cases := []struct {
 		name    string
 		f       *sandboxprofile.Flags
@@ -493,6 +498,10 @@ func TestDataEnv(t *testing.T) {
 		{name: "global host data home", f: global, env: []string{"XDG_DATA_HOME=/home/u/.local/share"}},
 		{name: "global default data home", f: global, env: []string{"HOME=/home/u"}},
 		{name: "global data home filtered to another home", f: global, env: []string{"HOME=/other"}, wantErr: "/other/.local/share"},
+		{name: "global chosen database reaches the agent", f: globalReview, env: []string{"HOME=/home/u", "OPENCODE_DB=review.db"}},
+		{name: "global chosen database filtered out", f: globalReview, env: []string{"HOME=/home/u"}, wantErr: "/home/u/.local/share/opencode/opencode.db"},
+		{name: "global channel database", f: globalDB("/home/u/.local/share/opencode/opencode-dev.db", "opencode-dev.db"), env: []string{"HOME=/home/u"}},
+		{name: "default database name not handed over", f: globalDB("/home/u/.local/share/opencode/opencode.db", ""), env: []string{"HOME=/home/u"}, wantErr: "cannot tell which database"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

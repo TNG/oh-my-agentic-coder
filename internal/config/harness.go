@@ -132,6 +132,11 @@ type Harness struct {
 	// SandboxCreateDirs is the subset of SandboxDirs that omac must create
 	// before grant resolution so a dependency can populate it on first use.
 	SandboxCreateDirs []string
+	// DataDirs are the folders the harness keeps below its XDG data base. A
+	// launch that keeps the host's application data creates and grants them
+	// there; a launch with a data folder of its own grants that folder
+	// instead.
+	DataDirs []string
 	// SandboxDenyPaths are explicit paths (no globs) the sandbox may neither
 	// read nor write, even inside a granted SandboxDirs entry. omac passes
 	// them as --deny, so they become protected paths. Use it for files in a
@@ -180,8 +185,9 @@ const (
 	// SessionListNone means the harness has no way to list sessions; `omac
 	// resume` reports listing unsupported (continue may still work).
 	SessionListNone SessionListKind = iota
-	// SessionListOpenCodeCLI lists via `opencode session list --format json`.
-	SessionListOpenCodeCLI
+	// SessionListOpenCodeSQLite reads OpenCode's SQLite database, the one
+	// the launch's data source names.
+	SessionListOpenCodeSQLite
 	// SessionListClaudeFiles lists by reading Claude Code's per-project
 	// session store under ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl.
 	SessionListClaudeFiles
@@ -275,7 +281,6 @@ const defaultHarnessName = "opencode"
 // Order is significant only for the human-readable list in error messages
 // (canonical names are sorted there).
 func harnessRegistry() []Harness {
-	opentuiDataDir := xdgDataDir("opentui")
 	return []Harness{
 		{
 			Name:         "opencode",
@@ -294,18 +299,16 @@ func harnessRegistry() []Harness {
 			Session: &HarnessSession{
 				ContinueArgs:   []string{"--continue"},
 				ResumeByIDArgs: func(id string) []string { return []string{"--session", id} },
-				ListKind:       SessionListOpenCodeCLI,
+				ListKind:       SessionListOpenCodeSQLite,
 			},
 			// OpenCode stores configuration and runtime state under XDG dirs and ~/.opencode.
-			// Its opentui dependency caches tree-sitter grammars under the XDG data dir.
 			SandboxDirs: []string{
-				"~/.local/share/opencode",
-				opentuiDataDir,
 				"~/.local/state/opencode",
 				"~/.config/opencode",
 				"~/.opencode",
 			},
-			SandboxCreateDirs: []string{opentuiDataDir},
+			// Its opentui dependency caches tree-sitter grammars in the data base.
+			DataDirs: []string{"opencode", "opentui"},
 			// The host's OpenCode v2 shared service keeps its configuration
 			// and registration in service.json inside two granted dirs. The
 			// sandboxed OpenCode gets a private service.json in the sandbox
@@ -935,15 +938,6 @@ func envJoin(name string, elem ...string) string {
 		return ""
 	}
 	return filepath.Join(append([]string{root}, elem...)...)
-}
-
-// xdgDataDir returns an application's XDG data directory while preserving the
-// compact home-relative form used in sandbox profiles for the default root.
-func xdgDataDir(name string) string {
-	if root := os.Getenv("XDG_DATA_HOME"); root != "" {
-		return filepath.Join(root, name)
-	}
-	return filepath.Join("~", ".local", "share", name)
 }
 
 // ApplyServerLaunch ensures the inner command launches this harness's server

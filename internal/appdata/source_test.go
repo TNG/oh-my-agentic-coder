@@ -260,3 +260,20 @@ func tree(t *testing.T, roots ...string) []string {
 	}
 	return paths
 }
+
+func TestHostDataBase(t *testing.T) {
+	for _, tc := range []struct {
+		xdg, home, want string
+	}{
+		{xdg: "/data/", home: "/home/u", want: "/data"},
+		{home: "/home/u", want: "/home/u/.local/share"},
+		{xdg: "data", home: "/home/u"},
+		{},
+	} {
+		env := map[string]string{"XDG_DATA_HOME": tc.xdg, "HOME": tc.home}
+		got, err := HostDataBase(func(key string) string { return env[key] })
+		if got != tc.want || (err == nil) != (tc.want != "") {
+			t.Errorf("HostDataBase(XDG_DATA_HOME=%q, HOME=%q) = %q, %v; want %q", tc.xdg, tc.home, got, err, tc.want)
+		}
+	}
+}
