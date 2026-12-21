@@ -16,6 +16,7 @@ import (
 
 // Programs work inside the project while no directory above it is listable.
 func TestIntegrationAncestorDirectoriesNotListable(t *testing.T) {
+	requireSeatbelt(t)
 	for _, layout := range []string{"inside-home", "outside-home", "symlinked-ancestor"} {
 		t.Run(layout, func(t *testing.T) {
 			testIntegrationAncestorDirectoriesNotListable(t, layout)

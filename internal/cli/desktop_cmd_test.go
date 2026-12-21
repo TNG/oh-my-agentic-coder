@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 )
 
 func TestDesktopCommandRegistered(t *testing.T) {
@@ -95,5 +98,44 @@ func TestCleanupDesktopServersNothingListed(t *testing.T) {
 	var out bytes.Buffer
 	if err := cleanupDesktopServers(t.Context(), http.DefaultClient, false, &out); err != nil || !strings.Contains(out.String(), "No servers") {
 		t.Errorf("got %q, %v", out.String(), err)
+	}
+}
+
+// Desktop 2.6 and later: a server file left behind by a killed omac serve
+// goes; the file of a running one stays.
+func TestCleanupDesktopServersInDesktop26(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	servers := filepath.Join(home, "Library", "Application Support", "rune-opencode", "plugin-data", plugin.DesktopPluginID, "servers")
+	if err := os.MkdirAll(servers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, url, password string) {
+		data, _ := json.Marshal(map[string]string{"name": "omac: " + name, "url": url, "password": password, "directory": "/work/" + name})
+		if err := os.WriteFile(filepath.Join(servers, name+".json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("running", "http://127.0.0.1:4097", "alive")
+	write("killed", "http://127.0.0.1:4098", "dead")
+	running := fakeOpenCode(t, 2, "alive", "")
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "127.0.0.1:4097" {
+			return running.Client.Transport.RoundTrip(r)
+		}
+		return nil, errConnRefused
+	})}
+
+	var out bytes.Buffer
+	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(servers, "killed.json")); !os.IsNotExist(err) {
+		t.Errorf("stale server file kept: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "running.json")); err != nil {
+		t.Errorf("running server's file removed: %v\n%s", err, out.String())
 	}
 }

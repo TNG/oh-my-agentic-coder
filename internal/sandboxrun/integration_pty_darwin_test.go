@@ -26,6 +26,7 @@ const connectUnixSocketScript = `IO::Socket::UNIX->new(Type => SOCK_STREAM(), Pe
 // of touching a real helper. The connect must fail with EPERM, and a
 // connect to a granted but unprotected folder must succeed.
 func TestIntegrationSharedOpenCodePTYDirStaysClosed(t *testing.T) {
+	requireSeatbelt(t)
 	protected := newSocketFolder(t, "omac-ptytest-*")
 	open := newSocketFolder(t, "omac-pty-*")
 	protectedSock := filepath.Join(protected, "p.sock")
@@ -75,6 +76,7 @@ func TestIntegrationSharedOpenCodePTYDirStaysClosed(t *testing.T) {
 // folder and one open port), one sandboxed process listens on
 // <folder>/opencode-pty-<uid>/<32 hex>.sock and another connects to it.
 func TestIntegrationPTYDirListenAndConnect(t *testing.T) {
+	requireSeatbelt(t)
 	folder := newSocketFolder(t, "omac-pty-*")
 	token := make([]byte, 16)
 	if _, err := rand.Read(token); err != nil {

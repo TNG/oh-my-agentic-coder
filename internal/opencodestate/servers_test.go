@@ -452,3 +452,33 @@ func TestDesktopServerUnreadableDatabase(t *testing.T) {
 		t.Errorf("ForeignDesktopServers error = %v, want one naming %s", err, desktopV2Database)
 	}
 }
+
+// Desktop 1.x before 2.0 keeps servers added in versions before 1.2.16 as
+// plain URL strings. omac keeps them as they are, and treats one at its
+// address as someone else's server.
+func TestDesktopServerKeepsLegacyStringEntries(t *testing.T) {
+	dir := desktopHome(t)
+	file, _ := writeV1Record(t, dir, map[string]any{"list": []any{"http://example.test:4096"}})
+	if _, err := RegisterDesktopServer(testServer("/work/proj")); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := readJSONFileRecord(t, file)
+	list := rec["list"].([]any)
+	if len(list) != 2 || list[0] != "http://example.test:4096" {
+		t.Errorf("list = %v, want the string entry kept first", list)
+	}
+	if err := RemoveDesktopServer(testURL, "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := readJSONFileRecord(t, file); !reflect.DeepEqual(rec["list"], []any{"http://example.test:4096"}) {
+		t.Errorf("list after removal = %v", rec["list"])
+	}
+
+	writeV1Record(t, dir, map[string]any{"list": []any{testURL}})
+	if _, err := RegisterDesktopServer(testServer("/work/proj")); !errors.Is(err, ErrForeignServer) {
+		t.Errorf("RegisterDesktopServer error = %v, want ErrForeignServer for a string entry at its URL", err)
+	}
+	if foreign, _ := ForeignDesktopServers(); !foreign[testURL] {
+		t.Errorf("ForeignDesktopServers = %v, want %s", foreign, testURL)
+	}
+}

@@ -24,6 +24,7 @@ import (
 // test fails where the result differs. It also logs one MATRIX line per
 // probe; docs/contributing/testing.md says how to compare them.
 func TestIntegrationUsabilityMatrix(t *testing.T) {
+	requireSeatbelt(t)
 	fx := newUsabilityFixture(t)
 	// Every probe must succeed outside the sandbox, so a "denied" row can
 	// only come from the profile.

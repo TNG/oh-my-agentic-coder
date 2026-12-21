@@ -18,6 +18,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/displaytext"
 	"github.com/TNG/oh-my-agentic-coder/internal/manifest"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 )
 
@@ -102,6 +103,7 @@ func TestSkillStartRefusalUnicode(t *testing.T) {
 }
 
 func TestSkillMetadataToActivationBridges(t *testing.T) {
+	sectest.RequireLoopbackListener(t) // the shell hooks call the control plane
 	s := newServeServerForTest(t)
 	wd := t.TempDir()
 	for i, r := range displaytext.UnsafeRunes() {

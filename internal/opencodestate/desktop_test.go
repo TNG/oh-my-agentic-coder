@@ -50,11 +50,15 @@ func TestDesktopDataDirsAreProtected(t *testing.T) {
 	for _, p := range sandboxprofile.PlatformBaseline().ProtectedPaths {
 		protected[p] = true
 	}
-	for _, id := range desktopAppIDs {
-		for _, dir := range desktopDataCandidates("~", id) {
-			if !protected[dir] {
-				t.Errorf("%s is not a protected path of the sandbox baseline", dir)
+	check := func(ids []string, candidates func(home, appID string) []string) {
+		for _, id := range ids {
+			for _, dir := range candidates("~", id) {
+				if !protected[dir] {
+					t.Errorf("%s is not a protected path of the sandbox baseline", dir)
+				}
 			}
 		}
 	}
+	check(desktopAppIDs, desktopDataCandidates)
+	check(runeAppIDs, runeDataCandidates)
 }

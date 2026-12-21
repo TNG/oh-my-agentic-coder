@@ -54,7 +54,7 @@ cd ~/my-project && omac serve --for-opencode-desktop
 |---|---|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--workdir <dir>` | — | Activate this directory immediately at startup, so skills are ready as soon as a client connects. Without it, a directory is activated when a client (the OpenCode plugin, or a hook of another harness) asks for it. With `--for-opencode-desktop`, `--workdir` must name the current folder. |
 | `--root <dir>` | — | Only allow directories under this path to be activated (repeatable). For example, `--root ~/work --root ~/personal` restricts activation to those two trees. If not set, any directory can be activated.                                       |
-| `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server and folder in OpenCode Desktop (1.x and 2.x) until `omac serve` stops. See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
+| `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server in OpenCode Desktop until `omac serve` stops (from Desktop 2.6 on through omac's Desktop plugin, which it installs). See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
 | `--skip-unregistered` | false | Start even if user-global skills are unregistered, changed since registration, or have a broken `omac.yaml`. omac lists each with the command that fixes it, and they do not run until you register them. Skills in a project never stop `omac serve`. A changed skill whose files match a version you approved earlier runs that version with a warning. |
 
 | Environment variable | Description |
@@ -238,7 +238,7 @@ omac cache clear --all  # remove all caches not currently in use
 
 ### omac desktop
 
-Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; entries you added yourself are never touched. Reload the Desktop window afterwards.
+Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; entries you added yourself are never touched. Desktop 2.6 and later drop the entries within seconds; reload the window of older versions afterwards.
 
 ```bash
 omac desktop cleanup            # remove stale entries

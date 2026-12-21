@@ -18,6 +18,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // fakeVersionBinary writes an executable sh script that prints script as its --version output.
@@ -709,6 +710,7 @@ func writeRegistration(t *testing.T, stateDir string, port, pid int, password st
 var fastServiceCheck = serviceCheck{Poll: 20 * time.Millisecond, Grace: 300 * time.Millisecond, Window: 500 * time.Millisecond}
 
 func TestVerifyService(t *testing.T) {
+	testenv.RequireLoopback(t)
 	t.Run("own service proven", func(t *testing.T) {
 		port := fakeOpenCodeService(t, "pw", 4321)
 		pin := &openCodeServicePin{Port: port, StateDir: t.TempDir()}

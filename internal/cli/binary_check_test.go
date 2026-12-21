@@ -106,6 +106,7 @@ func testHarnessWithInnerCmd(bin string) config.Harness {
 }
 
 func TestDoctorHarnessBinarySection(t *testing.T) {
+	isolateHome(t)
 	dir := t.TempDir()
 	env, outBuf, _, drain := newPipeEnv(t, "")
 	env.Workdir = dir

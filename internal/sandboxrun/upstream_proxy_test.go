@@ -14,12 +14,14 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/netproxy"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // startCountingListener starts a TCP listener on 127.0.0.1:0 that counts
 // accepted connections and immediately closes them.
 func startCountingListener(t *testing.T) (net.Listener, func() int32) {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +60,7 @@ func dialThroughOmacProxy(t *testing.T, srv *netproxy.Server, targetHost string,
 
 func makeProxyServer(t *testing.T, dialer netproxy.Dialer) *netproxy.Server {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	filter := netproxy.NewFilter(netproxy.FilterConfig{
 		AllowDomains:        []string{"example.com"},
 		AllowLoopbackOrigin: true,

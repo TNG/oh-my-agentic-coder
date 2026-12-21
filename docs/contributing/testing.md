@@ -50,12 +50,19 @@ A test that needs a compiled binary, such as `omac` or a fake sidecar, builds it
 
 Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output. Security tests in the migrated packages do not skip on a missing loopback capability: `sectest` fails instead, so the capability cannot read as the property holding. In a sandbox that denies loopback, they run with `go test -skip 'TestSecurity' ./internal/config ./internal/facade ./internal/netproxy`. `internal/cli` and `internal/e2e` are not migrated yet: they need a host run, and a loopback-less run there can still skip a security test.
 
-Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and a socket path may be at most about 100 characters long. Inside an omac sandbox the temporary folder's path is too long, so these tests fail with `bind: invalid argument`. Run them with a short `TMPDIR` in the checkout:
+Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and on macOS a socket path may be at most 104 bytes long. When `$TMPDIR` is too long for that, as inside an omac sandbox, the `internal/cli` tests move `TMPDIR` to a new folder in `/tmp` for their run. Where `/tmp` is not writable either, these tests skip locally and fail in CI. To run them anyway, set a short `TMPDIR` yourself, for example a folder in a checkout with a short path:
 
 ```bash
 mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/
 rm -rf .t
 ```
+
+Other tests depend on the machine in the same way, and skip locally but fail in CI (`testenv.SkipOrFailCI`) when it lacks what they need:
+
+- Tests that start a server on `127.0.0.1` call `testenv.RequireLoopback`. Security tests call `sectest.RequireLoopbackListener` instead, which fails everywhere (see above).
+- Tests that need a short folder outside every sandbox's write grants create it with `testenv.ShortTmpDir`, which needs a writable `/tmp`.
+- The macOS sandbox integration tests in `internal/sandboxrun` first check that `sandbox-exec` can apply a profile. It cannot inside another sandbox, and a test would then pass for the wrong reason: a command that never ran also looks denied.
+- Tests that run `git` add `testenv.GitEnv()` to its environment, so your own git config cannot change the result.
 
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
 

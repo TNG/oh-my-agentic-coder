@@ -1,0 +1,15 @@
+id = "omac"
+name = "omac"
+version = "1.0.0"
+contract = "1.21"
+description = "Lists the OpenCode servers that omac serve --for-opencode-desktop runs."
+app = "app.js"
+# process: Desktop 2.6.0 to 2.6.3 (contract 1.21) cannot read the plugin's
+# data folder itself, so the plugin reads it with /bin/sh there.
+capabilities = ["servers", "process"]
+homepage = "https://github.com/TNG/oh-my-agentic-coder"
+license = "Apache-2.0"
+
+# Server keys whose folder the window half opened once (init.js).
+[[stores]]
+name = "opened"

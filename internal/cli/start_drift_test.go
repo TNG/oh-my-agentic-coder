@@ -361,6 +361,7 @@ func TestAutoDeregisterMissing_DecidesOnReloadedRegistry(t *testing.T) {
 // omac start removes the registrations of deleted workdir-local and
 // user-global skills and starts.
 func TestStartDeregistersVanishedSkills(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
@@ -400,6 +401,7 @@ func TestStartDeregistersVanishedSkills(t *testing.T) {
 // registered: next to it in the project's registry, and alone in the
 // user-global one.
 func TestStartKeepsVanishedSkillOfOtherHarness(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	if err := registry.Save(wd, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{

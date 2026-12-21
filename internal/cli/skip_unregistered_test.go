@@ -25,6 +25,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 func TestRemovedAcceptSkillChangesFlagNamesReplacement(t *testing.T) {
@@ -154,6 +155,7 @@ func assertContains(t *testing.T, out string, wants ...string) {
 }
 
 func TestSkipUnregisteredStartsWithoutChangedSkill(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	dir := stageApprovedSkill(t, wd, "demo")
@@ -181,6 +183,7 @@ func TestSkipUnregisteredStartsWithoutChangedSkill(t *testing.T) {
 // launch with the flag: the changed skill does not run, so its values are
 // not read at all.
 func TestSkipUnregisteredIgnoresValuesOfChangedSkill(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	dir := stageApprovedSkill(t, wd, "demo")
@@ -201,6 +204,7 @@ func TestSkipUnregisteredIgnoresValuesOfChangedSkill(t *testing.T) {
 }
 
 func TestSkipUnregisteredStartsWithoutBrokenManifest(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	dir := stageApprovedSkill(t, wd, "demo")
@@ -224,6 +228,7 @@ func TestSkipUnregisteredStartsWithoutBrokenManifest(t *testing.T) {
 // Discovery only checks that omac.yaml exists, so an unregistered skill with
 // a broken one is skipped like any other unregistered skill.
 func TestSkipUnregisteredStartsWithoutUnregisteredBrokenManifest(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	stageSkillWithSidecar(t, wd, "garbled", "::: not yaml\n")
@@ -238,6 +243,7 @@ func TestSkipUnregisteredStartsWithoutUnregisteredBrokenManifest(t *testing.T) {
 // Without the flag nothing changes: a missing value aborts the launch even
 // for a registered skill the spawn gate refuses.
 func TestStartWithoutFlagStillChecksValuesOfRefusedSkills(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	rel := filepath.Join(".opencode", "skills", "demo")
@@ -303,6 +309,8 @@ func TestPreflightRunsEarlierApprovalOnlyWithFlag(t *testing.T) {
 
 // The launch warns about the earlier approved version it runs and audits it.
 func TestSkipUnregisteredRunsEarlierApprovalWithWarning(t *testing.T) {
+	requireLaunchSocket(t)
+	testenv.RequireLoopback(t) // the sidecar's health check
 	isolateHome(t)
 	wd := t.TempDir()
 	stageEarlierApproval(t, wd, "demo")
@@ -452,6 +460,7 @@ func TestCheckGlobalDriftSkipUnregisteredPassesChangedAndBroken(t *testing.T) {
 // starts without, with the command that fixes each, like `omac start`. The
 // run fails later on purpose, at the missing --workdir, after the report.
 func TestRunServeSkipUnregisteredListsRefusedGlobalSkills(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	changed := stageUserGlobalSkill(t, "changed")
 	writeSidecarManifest(t, changed, "changed")
@@ -507,6 +516,7 @@ func TestBringUpSkipUnregisteredLeavesDriftToGate(t *testing.T) {
 // serve runs the earlier approved version under the flag, and warns and
 // audits it like start.
 func TestBringUpSkipUnregisteredRunsEarlierApprovalWithWarning(t *testing.T) {
+	testenv.RequireLoopback(t) // the sidecar's health check
 	s := newServeServerForTest(t)
 	env, stderr := launchTestEnv(t, t.TempDir())
 	s.env = env
@@ -541,6 +551,7 @@ func TestBringUpSkipUnregisteredRunsEarlierApprovalWithWarning(t *testing.T) {
 // serve audits the unregistered skills it goes on without right after
 // session.start. The run starts and ends a real inner command.
 func TestRunServeAuditsSkippedUnregisteredInsideSession(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	stageUserGlobalSkill(t, "weather")
 	trueBin, err := exec.LookPath("true")
@@ -568,6 +579,7 @@ func TestRunServeAuditsSkippedUnregisteredInsideSession(t *testing.T) {
 // through tests that set the field. The run fails later on purpose, at the
 // missing --workdir, once it is past that check.
 func TestRunServeSkipUnregisteredReachesGlobalCheck(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	stageUserGlobalSkill(t, "weather")
 	missing := filepath.Join(t.TempDir(), "missing")

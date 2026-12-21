@@ -13,17 +13,14 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // shortTmpDir makes TMPDIR a folder directly under /tmp, so Unix socket paths
 // below it stay under the 104-byte macOS limit.
 func shortTmpDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "omac-cli-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testenv.ShortTmpDir(t, "omac-cli-")
 	t.Setenv("TMPDIR", dir)
 	return dir
 }

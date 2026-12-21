@@ -57,6 +57,7 @@ func workflowDefaultGrants(t *testing.T, wd string) *Grants {
 // works end-to-end under the real default profile and a real Seatbelt
 // sandbox.
 func TestIntegrationWorkflowGitBattery(t *testing.T) {
+	requireSeatbelt(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -103,6 +104,7 @@ func TestIntegrationWorkflowGitBattery(t *testing.T) {
 // be caught by a future credential-protection change aimed at files
 // like ~/.git-credentials.
 func TestIntegrationWorkflowGitconfigReadable(t *testing.T) {
+	requireSeatbelt(t)
 	home := workflowTestHome(t)
 	wd := t.TempDir()
 	g := workflowDefaultGrants(t, wd)
@@ -122,6 +124,7 @@ func TestIntegrationWorkflowGitconfigReadable(t *testing.T) {
 // and GOPATH ($HOME/go, covered by the ~/go grant) to actually be
 // writable, not just the workdir itself.
 func TestIntegrationWorkflowGoBuild(t *testing.T) {
+	requireSeatbelt(t)
 	home := workflowTestHome(t)
 	wd := t.TempDir()
 	g := workflowDefaultGrants(t, wd)
@@ -152,6 +155,7 @@ func TestIntegrationWorkflowGoBuild(t *testing.T) {
 // behavior for whatever is installed rather than asserting a specific
 // toolchain must exist.
 func TestIntegrationWorkflowInterpretersRunnable(t *testing.T) {
+	requireSeatbelt(t)
 	workflowTestHome(t)
 	wd := t.TempDir()
 	g := workflowDefaultGrants(t, wd)
@@ -184,6 +188,7 @@ func TestIntegrationWorkflowInterpretersRunnable(t *testing.T) {
 // hand-built Profile, so a change to the default profile's Network
 // stanza is exercised here too.
 func TestIntegrationWorkflowDefaultProfileOpenPort(t *testing.T) {
+	requireSeatbelt(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "workflow-ok")
 	}))

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -31,7 +33,9 @@ import (
 // It redirects ptySocketParent to a per-run folder under $TMPDIR, so the PTY
 // folder helper's unit tests and the tests that build the omac binary do not
 // depend on /tmp. Launch tests still need a writable /tmp, like the other
-// launch tests, because the facade socket path there must stay short.
+// launch tests, because the facade socket path there must stay short. When
+// TMPDIR itself is too long for that socket, it moves to /tmp for the run
+// (see runWithShortTMPDIR).
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
 // (see captureSandboxRun), and as a healthy sidecar (see
@@ -53,7 +57,40 @@ func TestMain(m *testing.M) {
 	// doctor tests check doctor, not whether this host can run bubblewrap.
 	checkSandboxPlatform = func() error { return nil }
 	clearHarnessHomeEnvs()
-	os.Exit(runWithTestPTYSocketParent(m))
+	os.Exit(runWithShortTMPDIR(func() int { return runWithTestPTYSocketParent(m) }))
+}
+
+// launchSocketPathLen is the length of the longest Unix socket path a launch
+// creates below TMPDIR: the facade's <TMPDIR>/omac/omac-serve-<n>/bridge.sock.
+func launchSocketPathLen(tmp string) int {
+	return len(filepath.Join(tmp, "omac", "omac-serve-4294967295", "bridge.sock"))
+}
+
+// requireLaunchSocket skips a test that launches omac locally, and fails it
+// in CI, when the facade's Unix socket below TMPDIR would be too long for
+// macOS and runWithShortTMPDIR could not move TMPDIR to /tmp.
+func requireLaunchSocket(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "darwin" && launchSocketPathLen(os.TempDir()) >= 104 {
+		testenv.SkipOrFailCI(t, "TMPDIR %s is too long for the facade's Unix socket, and /tmp is not writable", os.TempDir())
+	}
+}
+
+// runWithShortTMPDIR runs the tests with TMPDIR in /tmp when the given TMPDIR
+// is too long for the sockets a launch creates below it (104 bytes on
+// macOS), e.g. inside a sandbox that has its own temp folder. Where /tmp is
+// not writable, TMPDIR stays and the launch tests report the socket error.
+func runWithShortTMPDIR(run func() int) int {
+	if launchSocketPathLen(os.TempDir()) < 104 {
+		return run()
+	}
+	dir, err := os.MkdirTemp("/tmp", "omac-t-")
+	if err != nil {
+		return run()
+	}
+	defer os.RemoveAll(dir)
+	os.Setenv("TMPDIR", dir)
+	return run()
 }
 
 // testSidecarArg makes this test binary run as a sidecar: it answers every

@@ -13,6 +13,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // Gate subtests compare paths only, so "outside" locations never need to
@@ -35,6 +36,7 @@ const (
 // disk (to plant a file in it) creates it from the path.
 func outsideBaselineCacheHome(t *testing.T) string {
 	t.Helper()
+	testenv.RequireWritableTmp(t)
 	dir := "/tmp/omac-cli-cache-home-" +
 		strings.NewReplacer(string(filepath.Separator), "_").Replace(t.Name())
 	t.Setenv("XDG_CACHE_HOME", dir)
@@ -369,11 +371,7 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	// stay outside every baseline write tree: on macOS t.TempDir lives
 	// inside one, and the baseline grant would refuse this layout
 	// regardless of the profile.
-	workdir, err := os.MkdirTemp("/tmp", "omac-cli-read-workdir-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(workdir) })
+	workdir := testenv.ShortTmpDir(t, "omac-cli-read-workdir-")
 	// A read-only workdir leaves the agent no way to write a cache root
 	// inside it, so the gate must let this layout launch normally. Only
 	// the native sandbox can prove that: its resolved plan policy is what
