@@ -1579,9 +1579,10 @@ type dataToolHome struct {
 
 func newDataToolHome(t *testing.T) dataToolHome {
 	t.Helper()
-	// The macOS baseline grants /tmp, which would expose every data folder.
-	base := e2eShortBase(t, "omac-data-tools-")
+	var base string
 	if runtime.GOOS == "darwin" {
+		// The macOS baseline grants every temp tree, which would expose
+		// every data folder placed there, and the real binary cannot drop it.
 		hostHome, err := os.UserHomeDir()
 		if err != nil {
 			t.Fatal(err)
@@ -1590,6 +1591,8 @@ func newDataToolHome(t *testing.T) dataToolHome {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(base) })
+	} else {
+		base = e2eShortBase(t, "omac-data-tools-")
 	}
 	base, err := filepath.EvalSymlinks(base)
 	if err != nil {

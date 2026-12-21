@@ -40,6 +40,10 @@ type Grants struct {
 	// DataDir is this launch's own application data folder, also listed
 	// in AllowPaths. Empty unless the launcher handed an isolated one.
 	DataDir string
+	// dataForms are DataDir's spellings that validateDataAccess fixed. The
+	// rules use them instead of resolving DataDir again, which could follow
+	// a link put in its place after the check.
+	dataForms []string
 
 	// ProtectedPaths are denied even under broader grants (expanded;
 	// override_deny holes already punched). Not existence-filtered:
@@ -173,8 +177,11 @@ func ResolveGrantsWithScreen(p *sandboxprofile.Profile, workdir string, notices,
 	return resolveGrants(p, workdir, notices, screen)
 }
 
+// platformBaseline is replaceable in tests only.
+var platformBaseline = sandboxprofile.PlatformBaseline
+
 func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io.Writer) (*Grants, error) {
-	base := sandboxprofile.PlatformBaseline()
+	base := platformBaseline()
 
 	read, err := sandboxprofile.ExpandExisting(workdir, append(append([]string{}, base.Read...), p.Filesystem.Read...), notices)
 	if err != nil {

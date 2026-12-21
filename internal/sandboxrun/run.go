@@ -134,7 +134,7 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
-	dataDir, err := dataGrant(opts.Flags, opts.Workdir)
+	dataDir, err := dataGrant(opts.Flags, opts.Workdir, os.Getenv)
 	if err != nil {
 		return fail("%v", err)
 	}

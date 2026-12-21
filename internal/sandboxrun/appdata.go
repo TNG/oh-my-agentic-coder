@@ -21,8 +21,9 @@ const dataScopeWays = "to move all application data, set XDG_DATA_HOME before st
 
 // dataGrant checks the data check values the launcher passed against the
 // launch they describe and returns the folder to grant read-write: the
-// handed data folder in the workdir scope, "" otherwise.
-func dataGrant(f *sandboxprofile.Flags, workdir string) (string, error) {
+// handed data folder in the workdir scope, "" otherwise. getenv reads the
+// host environment this process was started with.
+func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) string) (string, error) {
 	if f.DataDir == "" && f.DataDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
 		return "", nil
 	}
@@ -32,13 +33,36 @@ func dataGrant(f *sandboxprofile.Flags, workdir string) (string, error) {
 	if actual, err := filepath.EvalSymlinks(workdir); err != nil || actual != f.DataWorkdir {
 		return "", fmt.Errorf("the agent would run in %s, but its data was chosen for workdir %s", workdir, f.DataWorkdir)
 	}
+	base, err := hostDataBase(getenv)
+	if err != nil {
+		return "", err
+	}
 	if !f.DataIsolated {
+		if canonicalPath(f.DataDir) != canonicalPath(base) {
+			return "", fmt.Errorf("%s is not this host's data base %s", f.DataDir, base)
+		}
 		return "", nil
 	}
 	if appdata.WorkdirDataDir(hostDataOf(f.DataDir), f.DataWorkdir) != f.DataDir {
 		return "", fmt.Errorf("%s is not the data folder omac keeps for workdir %s", f.DataDir, f.DataWorkdir)
 	}
+	if canonicalPath(hostDataOf(f.DataDir)) != canonicalPath(base) {
+		return "", fmt.Errorf("%s does not lie in this host's data base %s", f.DataDir, base)
+	}
 	return f.DataDir, nil
+}
+
+// hostDataBase is the data base the launcher chose the data folder in:
+// XDG_DATA_HOME, else ~/.local/share.
+func hostDataBase(getenv func(string) string) (string, error) {
+	base := getenv("XDG_DATA_HOME")
+	if base == "" && getenv("HOME") != "" {
+		base = filepath.Join(getenv("HOME"), ".local", "share")
+	}
+	if !filepath.IsAbs(base) {
+		return "", fmt.Errorf("cannot tell this host's data base: XDG_DATA_HOME=%q and HOME=%q name no absolute folder", getenv("XDG_DATA_HOME"), getenv("HOME"))
+	}
+	return filepath.Clean(base), nil
 }
 
 // hostDataOf returns the host data base of a folder that dataGrant
@@ -55,8 +79,9 @@ func sharedDataOf(dataDir string) string {
 
 // validateDataAccess confirms that the final grants, program folders
 // included, let the agent write its own data folder and reach no other
-// workdir's data and none of the host data that folder replaces. The backends
-// call it right before they turn the grants into rules.
+// workdir's data and none of the host data that folder replaces, and fixes
+// the data folder's spellings for the rules. The backends call it right
+// before they turn the grants into rules.
 func (g *Grants) validateDataAccess() error {
 	own := g.DataDir
 	if own == "" {
@@ -75,6 +100,14 @@ func (g *Grants) validateDataAccess() error {
 	}
 	if !slices.Contains(g.AllowPaths, own) {
 		return fmt.Errorf("the data folder %s is not granted read-write", own)
+	}
+	rel, err := filepath.Rel(host, own)
+	if err != nil {
+		return err
+	}
+	g.dataForms = []string{own}
+	if pinned := filepath.Join(canonicalPath(host), rel); pinned != own {
+		g.dataForms = append(g.dataForms, pinned)
 	}
 	for _, p := range g.ProtectedPaths {
 		if atOrBelow(own, p) {
@@ -159,6 +192,9 @@ func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 	in := appdata.Input{
 		Workdir: f.DataWorkdir, HostData: dataHome, DefaultDB: filepath.Base(f.DataDB),
 		Flag: new(config.DataScopeGlobal), OpenCode: true,
+	}
+	if f.DataIsolated {
+		in.HostData, in.Flag, in.CanIsolate = hostDataOf(f.DataDir), new(config.DataScopeWorkdir), true
 	}
 	setting := "OPENCODE_DB unset"
 	for _, kv := range env {
