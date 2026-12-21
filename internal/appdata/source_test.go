@@ -1,0 +1,250 @@
+package appdata
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+)
+
+const defaultDB = "opencode.db"
+
+func ptr(s string) *string { return &s }
+
+func nativeOpenCode(workdir, hostData string) Input {
+	return Input{Workdir: workdir, HostData: hostData, DefaultDB: defaultDB, CanIsolate: true, OpenCode: true}
+}
+
+func TestResolveDataSource(t *testing.T) {
+	hostData := t.TempDir()
+	root := pathutil.Canonical(t.TempDir())
+	repoA := filepath.Join(root, "A")
+	repoB := filepath.Join(root, "B")
+	worktree := filepath.Join(root, "A-feature")
+	noGit := filepath.Join(root, "plain")
+	for _, dir := range []string{filepath.Join(repoA, ".git", "x"), filepath.Join(repoA, "sub"), repoB, worktree, noGit} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+filepath.Join(repoA, ".git", "worktrees", "A-feature")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "link-to-A")
+	if err := os.Symlink(repoA, alias); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, hostData, root)
+
+	resolve := func(in Input) Source {
+		t.Helper()
+		src, err := Resolve(in)
+		if err != nil {
+			t.Fatalf("Resolve(%+v): %v", in, err)
+		}
+		return src
+	}
+
+	a := resolve(nativeOpenCode(repoA, hostData))
+	b := resolve(nativeOpenCode(repoB, hostData))
+	reopened := resolve(nativeOpenCode(pathutil.Canonical(alias), hostData))
+	globalIn := nativeOpenCode(repoA, hostData)
+	globalIn.Flag = ptr("global")
+	global := resolve(globalIn)
+	if a.Dir == b.Dir || a != reopened || global.Dir != hostData {
+		t.Fatal(a, b, reopened, global)
+	}
+
+	dirA := isolatedDir(hostData, repoA)
+	wantA := Source{Dir: dirA, DBPath: filepath.Join(dirA, "opencode", defaultDB), ReaderRoot: dirA, Isolated: true}
+	if a != wantA {
+		t.Errorf("workdir A = %+v, want %+v", a, wantA)
+	}
+	wantGlobal := Source{Dir: hostData, DBPath: filepath.Join(hostData, "opencode", defaultDB), ReaderRoot: filepath.Join(hostData, "opencode")}
+	if global != wantGlobal {
+		t.Errorf("global = %+v, want %+v", global, wantGlobal)
+	}
+
+	for name, dir := range map[string]string{
+		"subfolder":          filepath.Join(repoA, "sub"),
+		"second worktree":    worktree,
+		"folder without git": noGit,
+	} {
+		if got := resolve(nativeOpenCode(dir, hostData)); got.Dir == a.Dir || !got.Isolated {
+			t.Errorf("%s shares A's data or is not isolated: %+v", name, got)
+		}
+	}
+
+	// serve --for-opencode-desktop and start build the same input, so the
+	// desktop app and the terminal find the same chats.
+	if desktop := resolve(nativeOpenCode(repoA, hostData)); desktop != a {
+		t.Errorf("desktop = %+v, want %+v", desktop, a)
+	}
+
+	precedence := []struct {
+		name       string
+		flag, user *string
+		isolated   bool
+	}{
+		{name: "default", isolated: true},
+		{name: "user global", user: ptr("global")},
+		{name: "user workdir", user: ptr("workdir"), isolated: true},
+		{name: "flag over user", flag: ptr("workdir"), user: ptr("global"), isolated: true},
+		{name: "flag global over user workdir", flag: ptr("global"), user: ptr("workdir")},
+	}
+	for _, tc := range precedence {
+		in := nativeOpenCode(repoA, hostData)
+		in.Flag, in.User = tc.flag, tc.user
+		if got := resolve(in); got.Isolated != tc.isolated {
+			t.Errorf("%s: isolated = %v, want %v", tc.name, got.Isolated, tc.isolated)
+		}
+	}
+	for _, bad := range []Input{
+		{Flag: ptr("")}, {Flag: ptr("shared")}, {User: ptr("shared")},
+	} {
+		in := nativeOpenCode(repoA, hostData)
+		in.Flag, in.User = bad.Flag, bad.User
+		if _, err := Resolve(in); err == nil {
+			t.Errorf("accepted flag %v user %v", scope(bad.Flag), scope(bad.User))
+		}
+	}
+
+	// External launchers, --no-inner, --no-sandbox and classic serve cannot
+	// isolate: without an explicit choice they keep the host data, and an
+	// explicit workdir is refused instead of silently falling back.
+	notNative := nativeOpenCode(repoA, hostData)
+	notNative.CanIsolate = false
+	if got := resolve(notNative); got != wantGlobal {
+		t.Errorf("non-native default = %+v, want %+v", got, wantGlobal)
+	}
+	notNative.Flag = ptr("global")
+	if got := resolve(notNative); got != wantGlobal {
+		t.Errorf("non-native global = %+v, want %+v", got, wantGlobal)
+	}
+	for _, explicit := range []Input{{Flag: ptr("workdir")}, {User: ptr("workdir")}} {
+		in := notNative
+		in.Flag, in.User = explicit.Flag, explicit.User
+		if _, err := Resolve(in); err == nil {
+			t.Errorf("non-native launch accepted explicit workdir (flag %v, user %v)", scope(in.Flag), scope(in.User))
+		}
+	}
+
+	otherAgent := nativeOpenCode(repoA, hostData)
+	otherAgent.OpenCode = false
+	otherAgent.OpenCodeDB = ptr("review.db")
+	if got := resolve(otherAgent); got != (Source{Dir: a.Dir, Isolated: true}) {
+		t.Errorf("non-OpenCode agent = %+v, want only Dir %s", got, a.Dir)
+	}
+
+	for _, in := range []Input{
+		{Workdir: "rel", HostData: hostData, CanIsolate: true},
+		{Workdir: repoA, HostData: "rel", CanIsolate: true},
+	} {
+		if _, err := Resolve(in); err == nil {
+			t.Errorf("accepted relative path in %+v", in)
+		}
+	}
+
+	if after := tree(t, hostData, root); !reflect.DeepEqual(before, after) {
+		t.Errorf("Resolve touched the file system:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+// TestResolveOpenCodeDatabase covers which OPENCODE_DB value reaching the
+// service is accepted per scope, and which file the host-side reader opens.
+func TestResolveOpenCodeDatabase(t *testing.T) {
+	const hostData = "/home/u/.local/share"
+	const workdir = "/projects/A"
+	isolated := isolatedDir(hostData, workdir)
+	isolatedDB := filepath.Join(isolated, "opencode", defaultDB)
+	hostOpenCode := filepath.Join(hostData, "opencode")
+
+	cases := []struct {
+		name      string
+		db        *string
+		defaultDB string
+		scope     string
+		want      Source
+		wantErr   bool
+	}{
+		{name: "workdir, unset", scope: "workdir", want: Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}},
+		{name: "workdir, default name", db: ptr(defaultDB), scope: "workdir", want: Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}},
+		{name: "workdir, absolute default", db: ptr(isolatedDB), scope: "workdir", want: Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}},
+		{name: "workdir, other relative", db: ptr("review.db"), scope: "workdir", wantErr: true},
+		{name: "workdir, host default", db: ptr(filepath.Join(hostOpenCode, defaultDB)), scope: "workdir", wantErr: true},
+		{name: "workdir, empty", db: ptr(""), scope: "workdir", wantErr: true},
+		{name: "workdir, in memory", db: ptr(":memory:"), scope: "workdir", wantErr: true},
+		{name: "workdir, other channel's default", db: ptr(defaultDB), defaultDB: "opencode-dev.db", scope: "workdir", wantErr: true},
+		{name: "workdir, channel default", defaultDB: "opencode-dev.db", scope: "workdir",
+			want: Source{Dir: isolated, DBPath: filepath.Join(isolated, "opencode", "opencode-dev.db"), ReaderRoot: isolated, Isolated: true}},
+
+		{name: "global, unset", scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, defaultDB), ReaderRoot: hostOpenCode}},
+		{name: "global, default name", db: ptr(defaultDB), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, defaultDB), ReaderRoot: hostOpenCode}},
+		{name: "global, relative to the OpenCode folder", db: ptr("review.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "review.db"), ReaderRoot: hostOpenCode}},
+		{name: "global, relative outside the OpenCode folder", db: ptr("../dbs/review.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostData, "dbs", "review.db"), ReaderRoot: filepath.Join(hostData, "dbs")}},
+		{name: "global, absolute", db: ptr("/srv/db/review.db"), scope: "global", want: Source{Dir: hostData, DBPath: "/srv/db/review.db", ReaderRoot: "/srv/db"}},
+		{name: "global, URL-like name is a file name", db: ptr("file:review.db?mode=ro"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "file:review.db?mode=ro"), ReaderRoot: hostOpenCode}},
+		{name: "global, empty is not the default file", db: ptr(""), scope: "global", want: Source{Dir: hostData}},
+		{name: "global, in memory", db: ptr(":memory:"), scope: "global", want: Source{Dir: hostData}},
+		{name: "global, channel default", defaultDB: "opencode-dev.db", scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "opencode-dev.db"), ReaderRoot: hostOpenCode}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := nativeOpenCode(workdir, hostData)
+			in.Flag = ptr(tc.scope)
+			in.OpenCodeDB = tc.db
+			if tc.defaultDB != "" {
+				in.DefaultDB = tc.defaultDB
+			}
+			got, err := Resolve(in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("accepted a different database: %+v", got)
+				}
+				if !strings.Contains(err.Error(), "XDG_DATA_HOME") || !strings.Contains(err.Error(), "--data-scope global") {
+					t.Errorf("error does not explain both ways out: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("got  %+v\nwant %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func isolatedDir(hostData, workdir string) string {
+	sum := sha256.Sum256([]byte(workdir))
+	return filepath.Join(hostData, "omac", "workdirs", hex.EncodeToString(sum[:]), "data")
+}
+
+func scope(s *string) string {
+	if s == nil {
+		return "unset"
+	}
+	return *s
+}
+
+// tree lists every path below the given roots.
+func tree(t *testing.T, roots ...string) []string {
+	t.Helper()
+	var paths []string
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
+			paths = append(paths, path)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return paths
+}

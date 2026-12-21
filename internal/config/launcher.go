@@ -24,6 +24,30 @@ type LauncherConfig struct {
 	Facade  FacadeConfig  `yaml:"facade"  json:"facade"`
 	Audit   AuditConfig   `yaml:"audit"   json:"audit"`
 	Cache   CacheConfig   `yaml:"cache"   json:"cache"`
+	Data    DataConfig    `yaml:"data"    json:"data"`
+}
+
+// DataConfig selects where the agent's persistent application data lives.
+// Scope stays nil when unset so the resolver can tell an explicit
+// "workdir" from the default.
+type DataConfig struct {
+	Scope *string `yaml:"scope" json:"scope"`
+}
+
+const (
+	DataScopeWorkdir = "workdir"
+	DataScopeGlobal  = "global"
+)
+
+// ValidateDataScope checks a data scope from the user config or the
+// --data-scope flag.
+func ValidateDataScope(s string) error {
+	switch s {
+	case DataScopeWorkdir, DataScopeGlobal:
+		return nil
+	default:
+		return fmt.Errorf("invalid data scope %q (want workdir or global)", s)
+	}
 }
 
 // CacheScope selects how the persistent tool cache is partitioned.
@@ -290,7 +314,9 @@ const GlobalFileName = "config.yaml"
 // Security-sensitive fields (sandbox profiles/selection, audit settings,
 // facade env passthrough) come exclusively from the global config or
 // compiled-in defaults — the workdir file may only contribute operational
-// settings (facade timeouts/body limit, cache scope).
+// settings (facade timeouts/body limit, cache scope). A data scope in the
+// workdir file is an error, so a repository cannot choose its own access
+// to the host's application data.
 //
 // The returned path is the workdir file when it exists (its operational
 // settings are applied), the global file when only that exists, or ""
@@ -317,6 +343,15 @@ func LoadLauncher(workdir string) (LauncherConfig, string, error) {
 	local, localPath, err := loadLauncherFile(workdirFile)
 	if err != nil {
 		return LauncherConfig{}, "", err
+	}
+
+	if local.Data.Scope != nil {
+		return LauncherConfig{}, "", fmt.Errorf("parse %s: data.scope is not allowed in a project config; set it in the user config or pass --data-scope", localPath)
+	}
+	if global.Data.Scope != nil {
+		if err := ValidateDataScope(*global.Data.Scope); err != nil {
+			return LauncherConfig{}, "", fmt.Errorf("parse %s: %w", globalPath, err)
+		}
 	}
 
 	switch {
