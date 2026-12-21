@@ -212,12 +212,14 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve:", misuse)
 			return ExitMisuse
 		}
-		if code := checkLaunchWorkdir(env, "omac serve"); code != ExitOK {
-			return code
-		}
 		// Pre-activate the served folder so its skills are ready as soon as
 		// the Desktop connects.
 		workdir = desktop.folder()
+	}
+	if !noInner {
+		if code := checkLaunchWorkdir(env, "omac serve"); code != ExitOK {
+			return code
+		}
 	}
 
 	lc, cfgPath, err := config.LoadLauncher(env.Workdir)
@@ -380,7 +382,7 @@ func runServe(args []string, env *Env) int {
 		}
 		return approver.Scope{}
 	})
-	wireFacadeSandbox(f, noSandbox, learn, plan, func(format string, args ...any) {
+	wireFacadeSandbox(f, noSandbox, learn, plan, env.Workdir, func(format string, args ...any) {
 		fmt.Fprintf(env.Stderr, format+"\n", args...)
 	})
 	// Mint both per-session tokens before the listener accepts connections so
@@ -716,11 +718,11 @@ func runServe(args []string, env *Env) int {
 	auditor.Emit(audit.InnerExec(argv, profName, sandboxed))
 
 	// Run the inner command (opencode serve) in the sandbox, with the
-	// control plane already serving; for the Desktop it runs in the served
-	// folder. The exec blocks until the child exits; the deferred Desktop
-	// removal and facade/supervisor/control teardown then run.
+	// control plane already serving. The exec blocks until the child exits;
+	// the deferred Desktop removal and facade/supervisor/control teardown
+	// then run.
 	desktop.releasePort()
-	code, err := sandbox.ExecWithReadyPIDIn(argv, extra, desktop.folder(), func(int) {
+	code, err := sandbox.ExecWithReadyPIDIn(argv, extra, env.Workdir, func(int) {
 		if verbose {
 			fmt.Fprintln(env.Stderr, "[verbose] inner command started; control plane live")
 		}

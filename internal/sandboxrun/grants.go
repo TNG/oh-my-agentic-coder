@@ -862,8 +862,8 @@ func literalDenies(p *sandboxprofile.Profile) []string {
 // sandboxprofile.ExpandPathAt). Glob entries are skipped —
 // they need a tree walk (walkGlobMatches). Shared by ResolveGrants (the
 // child's real enforcement) and NewProtectedPathSet (the facade-side
-// coarse checker) so the two agree on what counts as an explicitly
-// denied path.
+// coarse checker) so, given the same workdir as base, the two agree on
+// what counts as an explicitly denied path.
 func pathFormDenies(base string, deny []string, notices io.Writer) []string {
 	var out []string
 	for _, d := range deny {

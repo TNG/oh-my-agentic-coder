@@ -770,8 +770,9 @@ func TestContinueHintSkipsSiblingSession(t *testing.T) {
 
 // TestNativeLaunchWorkdir starts omac in folder B with --workdir naming a
 // symlink to folder A and expects the same launch as one started in A: the
-// native launcher runs in A with PWD=A, and the host resolves the profile's
-// relative grant and deny, and the tool-cache check, against A.
+// native launcher runs in A with PWD=A, the tool-cache check anchors the
+// profile's relative grant at A, and the host's grant and .env scan
+// resolvers anchor relative entries at their workdir, not at B.
 func TestNativeLaunchWorkdir(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", shortTmpDir(t))
 	isolateHome(t)
@@ -805,11 +806,22 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 	t.Setenv("OMAC_TEST_ENV", filepath.Join(captured, "env"))
 	t.Setenv("OMAC_TEST_CWD", filepath.Join(captured, "cwd"))
 
+	clearCapture := func(t *testing.T) {
+		t.Helper()
+		for _, name := range []string{"args", "env", "cwd"} {
+			if err := os.RemoveAll(filepath.Join(captured, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
 	// observe returns the launcher's working directory and PWD, the exit
 	// code of the same launch with the cache root inside A's relative
-	// grant, and the relative entries of the host's grants and .env scan.
+	// grant, and the relative entries of ResolveGrants and ScanProtected
+	// for workdir A, called from the same folder as the launch.
 	observe := func(t *testing.T, from string, args ...string) []string {
 		t.Helper()
+		clearCapture(t)
 		t.Setenv("XDG_CACHE_HOME", cacheOutside)
 		if code, out := runOmacFrom(t, from, args...); code != ExitOK {
 			t.Fatalf("omac %v from %s = %d, want %d\n%s", args, from, code, ExitOK, out)
@@ -840,6 +852,7 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 		"terminal": {"start", "claude", "--inner", "/bin/true"},
 		"continue": {"continue", "claude", "--inner", "/bin/true"},
 		"desktop":  {"serve", "opencode", "--for-opencode-desktop", "--inner", "/bin/true"},
+		"serve":    {"serve", "claude", "--inner", "/bin/true"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fromB := observe(t, b, append([]string{"--workdir", alias}, launch...)...)
@@ -853,10 +866,9 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 
 	t.Run("serve --workdir only pre-activates", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", cacheOutside)
-		if err := os.RemoveAll(filepath.Join(captured, "cwd")); err != nil {
-			t.Fatal(err)
-		}
-		if code, out := runOmacFrom(t, a, "serve", "claude", "--workdir", b, "--inner", "/bin/true"); code != ExitOK {
+		clearCapture(t)
+		preActivated := physicalPath(t, t.TempDir())
+		if code, out := runOmacFrom(t, b, "--workdir", alias, "serve", "claude", "--workdir", preActivated, "--inner", "/bin/true"); code != ExitOK {
 			t.Fatalf("omac serve = %d, want %d\n%s", code, ExitOK, out)
 		}
 		if cwd, err := os.ReadFile(filepath.Join(captured, "cwd")); err != nil || string(cwd) != a {
@@ -866,12 +878,11 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 
 	t.Run("an unresolvable workdir stops the launch", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", cacheOutside)
-		if err := os.RemoveAll(filepath.Join(captured, "cwd")); err != nil {
-			t.Fatal(err)
-		}
+		clearCapture(t)
 		missing := filepath.Join(b, "missing")
-		// --ephemeral-cache skips the persistent cache setup, which fails on
-		// a missing workdir for reasons of its own.
+		// Without --ephemeral-cache the persistent cache setup also rejects
+		// the missing folder, so this subtest would pass without the
+		// up-front refusal.
 		code, out := runOmacFrom(t, b, "--workdir", missing, "start", "claude", "--ephemeral-cache", "--inner", "/bin/true")
 		if code == ExitOK || !strings.Contains(out, missing) {
 			t.Fatalf("omac start in %s = %d, want a refusal naming it\n%s", missing, code, out)

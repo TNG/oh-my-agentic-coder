@@ -9,7 +9,7 @@ import (
 
 func TestProtectedPathSetBaselineMatch(t *testing.T) {
 	prof := &sandboxprofile.Profile{}
-	set := NewProtectedPathSet(prof)
+	set := NewProtectedPathSet(prof, "")
 	if set == nil {
 		t.Fatal("nil set")
 	}
@@ -35,7 +35,7 @@ func TestProtectedPathSetBaselineMatch(t *testing.T) {
 
 func TestProtectedPathSetSubpathMatch(t *testing.T) {
 	prof := &sandboxprofile.Profile{}
-	set := NewProtectedPathSet(prof)
+	set := NewProtectedPathSet(prof, "")
 	var sample string
 	for _, e := range set.entries {
 		if len(e) > 0 && e[0] == '/' {
@@ -58,7 +58,7 @@ func TestProtectedPathSetSubpathMatch(t *testing.T) {
 
 func TestProtectedPathSetNoMatch(t *testing.T) {
 	prof := &sandboxprofile.Profile{}
-	set := NewProtectedPathSet(prof)
+	set := NewProtectedPathSet(prof, "")
 	_, ok := set.IsProtected("/tmp/random-file")
 	if ok {
 		t.Error("IsProtected(/tmp/random-file) = true; want false")
@@ -71,7 +71,7 @@ func TestProtectedPathSetProfileDeny(t *testing.T) {
 			Deny: []string{"~/secrets.json"},
 		},
 	}
-	set := NewProtectedPathSet(prof)
+	set := NewProtectedPathSet(prof, "")
 	var found bool
 	for _, e := range set.entries {
 		rule, ok := set.IsProtected(e)
@@ -95,7 +95,7 @@ func TestProtectedPathSetNilSafe(t *testing.T) {
 }
 
 func TestProtectedPathSetAddMidSession(t *testing.T) {
-	set := NewProtectedPathSet(&sandboxprofile.Profile{})
+	set := NewProtectedPathSet(&sandboxprofile.Profile{}, "")
 	if _, ok := set.IsProtected("/workdir/.env"); ok {
 		t.Fatal("IsProtected before Add = true; want false")
 	}

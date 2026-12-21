@@ -8,6 +8,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
 // wireForTest runs the real launch wiring for the named launcher profile
@@ -25,7 +26,7 @@ func wireModeForTest(t *testing.T, launcherProfile string, noSandbox, learnMode 
 	}
 	f := facade.New("", "", nil, 0, 0, "", "test")
 	var warnings []string
-	wireFacadeSandbox(f, noSandbox, learnMode, plan, func(format string, args ...any) {
+	wireFacadeSandbox(f, noSandbox, learnMode, plan, "", func(format string, args ...any) {
 		warnings = append(warnings, fmt.Sprintf(format, args...))
 	})
 	return f, warnings
@@ -146,5 +147,29 @@ func TestWireFacadeSandboxLearnModeProtectsNothing(t *testing.T) {
 	creds := filepath.Join(home, ".aws", "credentials")
 	if rule, ok := f.ProtectedPathChecker.IsProtected(creds); ok {
 		t.Errorf("IsProtected(%q) = (%q, true) under --learn; nothing is protected in a learn session", creds, rule)
+	}
+}
+
+// TestWireFacadeSandboxAnchorsRelativeDenyAtWorkdir runs omac from another
+// folder: the facade must report a relative deny where the sandbox applies
+// it, below the workdir.
+func TestWireFacadeSandboxAnchorsRelativeDenyAtWorkdir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	workdir := t.TempDir()
+	processDir := t.TempDir()
+	t.Chdir(processDir)
+	plan := sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{Deny: []string{"rel-deny/secret"}},
+	}}
+	f := facade.New("", "", nil, 0, 0, "", "test")
+	wireFacadeSandbox(f, false, false, plan, workdir, func(format string, args ...any) {
+		t.Errorf("unexpected warning: "+format, args...)
+	})
+
+	if _, ok := f.ProtectedPathChecker.IsProtected(filepath.Join(workdir, "rel-deny", "secret")); !ok {
+		t.Error("the deny below the workdir is not reported as protected")
+	}
+	if rule, ok := f.ProtectedPathChecker.IsProtected(filepath.Join(processDir, "rel-deny", "secret")); ok {
+		t.Errorf("the deny is reported below the process folder (rule %q)", rule)
 	}
 }
