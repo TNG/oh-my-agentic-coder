@@ -13,6 +13,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
@@ -417,11 +418,7 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	// under /var/folders, also a baseline write). /tmp itself is outside
 	// every platform baseline's write trees — the same reason the e2e
 	// suite stages its homes there (see e2eShortBase).
-	markerBase, err := os.MkdirTemp("/tmp", "omac-cli-cache-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(markerBase) })
+	markerBase := testenv.ShortTmpDir(t, "omac-cli-cache-")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))

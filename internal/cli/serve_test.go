@@ -20,6 +20,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
@@ -1096,11 +1097,7 @@ func TestRunServeInnerFlagsNeedDashDash(t *testing.T) {
 
 func TestRunServeRetainsCacheLockAndAllowsOnlyScope(t *testing.T) {
 	isolateHome(t)
-	shortTmp, err := os.MkdirTemp("/tmp", "omac-serve-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(shortTmp) })
+	shortTmp := testenv.ShortTmpDir(t, "omac-serve-")
 	t.Setenv("TMPDIR", shortTmp)
 	// Runtime dir now lives under XDG_RUNTIME_DIR (not TMPDIR). Use a short
 	// path so the bridge socket stays under the 108-char Unix socket limit.
@@ -1244,11 +1241,7 @@ func TestRunServeRetainsCacheLockAndAllowsOnlyScope(t *testing.T) {
 func TestServeRefusesWithoutTerminal(t *testing.T) {
 	isolateHome(t)
 	// A short runtime dir keeps the facade socket under the Unix socket path limit.
-	shortTmp, err := os.MkdirTemp("/tmp", "omac-serve-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(shortTmp) })
+	shortTmp := testenv.ShortTmpDir(t, "omac-serve-")
 	t.Setenv("TMPDIR", shortTmp)
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
 	// The cache root must clear the cache-root gate so the launch reaches

@@ -17,6 +17,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 func TestGateApprovedSkillsSplitsAndReports(t *testing.T) {
@@ -134,6 +135,7 @@ func stageRefusedSkill(t *testing.T, workdir, name, rel string) registry.Entry {
 // changes, and never lets a control character through. The routes it mounts
 // carry the copy-selecting command.
 func TestReloadDoesNotRepeatLaunchRefusals(t *testing.T) {
+	testenv.RequireLoopback(t)
 	isolateHome(t)
 	workdir := t.TempDir()
 	local := stageRefusedSkill(t, workdir, "local", filepath.Join(".opencode", "skills", "local"))
@@ -215,6 +217,7 @@ func TestReloadDoesNotRepeatLaunchRefusals(t *testing.T) {
 // TestRunStart_SkipUnregisteredStartsWithWarning it needs a short socket path
 // and a writable TMPDIR, so it runs unsandboxed (CI), not in an omac sandbox.
 func TestLaunchReportsRefusalsOnce(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	stageRefusedSkill(t, wd, "foo", filepath.Join(".opencode", "skills", "foo"))

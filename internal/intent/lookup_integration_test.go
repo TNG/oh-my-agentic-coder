@@ -13,6 +13,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/intent"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 const testFacadeToken = "test-facade-token"
@@ -23,6 +24,7 @@ const testFacadeToken = "test-facade-token"
 // it via the env var the intent lookups authenticate with.
 func startGateArmedFacade(t *testing.T, reg *intent.Registry) string {
 	t.Helper()
+	testenv.RequireLoopback(t)
 	f := facade.New("", "127.0.0.1:0", nil, 1<<20, 0, "", "test")
 	f.IntentRegistry = reg
 	f.FacadeToken = testFacadeToken
@@ -235,6 +237,7 @@ func TestIntentSubtreeRoundTripOverHTTP(t *testing.T) {
 // token is minted and none is in the env: the header is omitted and the
 // facade serves tokenless requests.
 func TestIntentLookupGatelessFacade(t *testing.T) {
+	testenv.RequireLoopback(t)
 	reg := intent.New(time.Minute)
 	t.Cleanup(reg.Close)
 

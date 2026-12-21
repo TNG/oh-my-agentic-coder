@@ -14,6 +14,7 @@ import (
 // scan: secret files at any depth (also inside node_modules, and ones
 // created during the session) are hidden, other files are not.
 func TestIntegrationNameRuleHidesSecretFiles(t *testing.T) {
+	requireSeatbelt(t)
 	g := testGrants(t)
 	g.NameDenyRoots = []string{g.Workdir}
 	g.NameDenyGlobs = []string{".env", ".envrc"}

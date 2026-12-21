@@ -829,6 +829,7 @@ func TestParseLaunchArgs_SkipUnregistered(t *testing.T) {
 }
 
 func TestRunStart_SkipUnregisteredStartsWithWarning(t *testing.T) {
+	requireLaunchSocket(t)
 	isolateHome(t)
 	wd := t.TempDir()
 	stageSkillWithSidecar(t, wd, "no-required", sidecarNoRequired)

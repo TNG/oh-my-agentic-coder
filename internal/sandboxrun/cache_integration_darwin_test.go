@@ -26,6 +26,7 @@ import (
 // sandbox cannot apply in this environment), this test may fail or skip
 // locally — it must pass in CI.
 func TestIntegrationCacheScopeIsolation(t *testing.T) {
+	requireSeatbelt(t)
 	// Skip when the macOS Seatbelt sandbox is unavailable in this
 	// environment (e.g. nested sandboxes, restricted test runners).
 	// CI runners have a working sandbox-exec; this skip only fires

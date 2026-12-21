@@ -14,10 +14,14 @@ import (
 )
 
 var skippedDirs = map[string]bool{
-	".git":         true,
-	".worktrees":   true,
 	"node_modules": true,
 	"website":      true,
+}
+
+// ignoredByGoTool reports whether the go tool skips a directory of this
+// name, so no test in it ever runs: ".git", ".agents", "_old".
+func ignoredByGoTool(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")
 }
 
 func TestNoDirectGoBuildInTests(t *testing.T) {
@@ -38,7 +42,7 @@ func TestNoDirectGoBuildInTests(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if skippedDirs[d.Name()] || path == ownDir {
+			if path != root && ignoredByGoTool(d.Name()) || skippedDirs[d.Name()] || path == ownDir {
 				return filepath.SkipDir
 			}
 			return nil
