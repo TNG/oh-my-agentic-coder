@@ -80,12 +80,6 @@ func TestResolveDataSource(t *testing.T) {
 		}
 	}
 
-	// serve --for-opencode-desktop and start build the same input, so the
-	// desktop app and the terminal find the same chats.
-	if desktop := resolve(nativeOpenCode(repoA, hostData)); desktop != a {
-		t.Errorf("desktop = %+v, want %+v", desktop, a)
-	}
-
 	precedence := []struct {
 		name       string
 		flag, user *string
@@ -114,9 +108,6 @@ func TestResolveDataSource(t *testing.T) {
 		}
 	}
 
-	// External launchers, --no-inner, --no-sandbox and classic serve cannot
-	// isolate: without an explicit choice they keep the host data, and an
-	// explicit workdir is refused instead of silently falling back.
 	notNative := nativeOpenCode(repoA, hostData)
 	notNative.CanIsolate = false
 	if got := resolve(notNative); got != wantGlobal {
@@ -144,9 +135,12 @@ func TestResolveDataSource(t *testing.T) {
 	for _, in := range []Input{
 		{Workdir: "rel", HostData: hostData, CanIsolate: true},
 		{Workdir: repoA, HostData: "rel", CanIsolate: true},
+		{Workdir: repoA + "/", HostData: hostData, CanIsolate: true},
+		{Workdir: filepath.Join(root, "x") + "/../A", HostData: hostData, CanIsolate: true},
+		{Workdir: repoA, HostData: hostData + "/", CanIsolate: true},
 	} {
 		if _, err := Resolve(in); err == nil {
-			t.Errorf("accepted relative path in %+v", in)
+			t.Errorf("accepted a relative or unclean path in %+v", in)
 		}
 	}
 
@@ -164,24 +158,34 @@ func TestResolveOpenCodeDatabase(t *testing.T) {
 	isolatedDB := filepath.Join(isolated, "opencode", defaultDB)
 	hostOpenCode := filepath.Join(hostData, "opencode")
 
+	isolatedDefault := Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}
+	conflict := []string{"XDG_DATA_HOME", "--data-scope global"}
+	unknownChannel := []string{"cannot tell which database"}
+
 	cases := []struct {
 		name      string
 		db        *string
-		defaultDB string
+		defaultDB *string
 		scope     string
 		want      Source
-		wantErr   bool
+		wantErr   []string
 	}{
-		{name: "workdir, unset", scope: "workdir", want: Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}},
-		{name: "workdir, default name", db: ptr(defaultDB), scope: "workdir", want: Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}},
-		{name: "workdir, absolute default", db: ptr(isolatedDB), scope: "workdir", want: Source{Dir: isolated, DBPath: isolatedDB, ReaderRoot: isolated, Isolated: true}},
-		{name: "workdir, other relative", db: ptr("review.db"), scope: "workdir", wantErr: true},
-		{name: "workdir, host default", db: ptr(filepath.Join(hostOpenCode, defaultDB)), scope: "workdir", wantErr: true},
-		{name: "workdir, empty", db: ptr(""), scope: "workdir", wantErr: true},
-		{name: "workdir, in memory", db: ptr(":memory:"), scope: "workdir", wantErr: true},
-		{name: "workdir, other channel's default", db: ptr(defaultDB), defaultDB: "opencode-dev.db", scope: "workdir", wantErr: true},
-		{name: "workdir, channel default", defaultDB: "opencode-dev.db", scope: "workdir",
+		{name: "workdir, unset", scope: "workdir", want: isolatedDefault},
+		{name: "workdir, default name", db: ptr(defaultDB), scope: "workdir", want: isolatedDefault},
+		{name: "workdir, default name with ./", db: ptr("./" + defaultDB), scope: "workdir", want: isolatedDefault},
+		{name: "workdir, default name through ..", db: ptr("../opencode/" + defaultDB), scope: "workdir", want: isolatedDefault},
+		{name: "workdir, absolute default", db: ptr(isolatedDB), scope: "workdir", want: isolatedDefault},
+		{name: "workdir, other relative", db: ptr("review.db"), scope: "workdir", wantErr: conflict},
+		{name: "workdir, percent-encoded default is another file", db: ptr("opencode%2Edb"), scope: "workdir", wantErr: conflict},
+		{name: "workdir, host default", db: ptr(filepath.Join(hostOpenCode, defaultDB)), scope: "workdir", wantErr: conflict},
+		{name: "workdir, empty", db: ptr(""), scope: "workdir", wantErr: conflict},
+		{name: "workdir, in memory", db: ptr(":memory:"), scope: "workdir", wantErr: conflict},
+		{name: "workdir, other channel's default", db: ptr(defaultDB), defaultDB: ptr("opencode-dev.db"), scope: "workdir", wantErr: conflict},
+		{name: "workdir, channel default", defaultDB: ptr("opencode-dev.db"), scope: "workdir",
 			want: Source{Dir: isolated, DBPath: filepath.Join(isolated, "opencode", "opencode-dev.db"), ReaderRoot: isolated, Isolated: true}},
+		{name: "workdir, unknown channel", defaultDB: ptr(""), scope: "workdir", wantErr: unknownChannel},
+		{name: "workdir, path as default name", defaultDB: ptr("../" + defaultDB), scope: "workdir", wantErr: unknownChannel},
+		{name: "workdir, parent as default name", defaultDB: ptr(".."), scope: "workdir", wantErr: unknownChannel},
 
 		{name: "global, unset", scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, defaultDB), ReaderRoot: hostOpenCode}},
 		{name: "global, default name", db: ptr(defaultDB), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, defaultDB), ReaderRoot: hostOpenCode}},
@@ -191,23 +195,31 @@ func TestResolveOpenCodeDatabase(t *testing.T) {
 		{name: "global, URL-like name is a file name", db: ptr("file:review.db?mode=ro"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "file:review.db?mode=ro"), ReaderRoot: hostOpenCode}},
 		{name: "global, empty is not the default file", db: ptr(""), scope: "global", want: Source{Dir: hostData}},
 		{name: "global, in memory", db: ptr(":memory:"), scope: "global", want: Source{Dir: hostData}},
-		{name: "global, channel default", defaultDB: "opencode-dev.db", scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "opencode-dev.db"), ReaderRoot: hostOpenCode}},
+		{name: "global, space in name", db: ptr("my review.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "my review.db"), ReaderRoot: hostOpenCode}},
+		{name: "global, # in name", db: ptr("review#1.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "review#1.db"), ReaderRoot: hostOpenCode}},
+		{name: "global, % in name", db: ptr("review%201.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "review%201.db"), ReaderRoot: hostOpenCode}},
+		{name: "global, channel default", defaultDB: ptr("opencode-dev.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "opencode-dev.db"), ReaderRoot: hostOpenCode}},
+		{name: "global, unknown channel", defaultDB: ptr(""), scope: "global", wantErr: unknownChannel},
+		{name: "global, path as default name", defaultDB: ptr("sub/" + defaultDB), scope: "global", wantErr: unknownChannel},
+		{name: "global, dot as default name", defaultDB: ptr("."), scope: "global", wantErr: unknownChannel},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in := nativeOpenCode(workdir, hostData)
 			in.Flag = ptr(tc.scope)
 			in.OpenCodeDB = tc.db
-			if tc.defaultDB != "" {
-				in.DefaultDB = tc.defaultDB
+			if tc.defaultDB != nil {
+				in.DefaultDB = *tc.defaultDB
 			}
 			got, err := Resolve(in)
-			if tc.wantErr {
+			if tc.wantErr != nil {
 				if err == nil {
 					t.Fatalf("accepted a different database: %+v", got)
 				}
-				if !strings.Contains(err.Error(), "XDG_DATA_HOME") || !strings.Contains(err.Error(), "--data-scope global") {
-					t.Errorf("error does not explain both ways out: %v", err)
+				for _, text := range tc.wantErr {
+					if !strings.Contains(err.Error(), text) {
+						t.Errorf("error does not mention %q: %v", text, err)
+					}
 				}
 				return
 			}

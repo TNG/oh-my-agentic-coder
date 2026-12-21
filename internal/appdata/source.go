@@ -21,7 +21,8 @@ type Input struct {
 	// the OPENCODE_DB value that reaches the service. nil means unset.
 	Flag, User, OpenCodeDB *string
 	// CanIsolate reports whether omac's built-in sandbox can confine the
-	// agent to a data folder of its own.
+	// agent to a data folder of its own. It is false for external
+	// launchers, --no-inner, --no-sandbox and classic multi-folder serve.
 	CanIsolate, OpenCode bool
 }
 
@@ -37,8 +38,8 @@ type Source struct {
 // workdir default, and the OpenCode database within it. It does not touch the
 // file system.
 func Resolve(in Input) (Source, error) {
-	if !filepath.IsAbs(in.Workdir) || !filepath.IsAbs(in.HostData) {
-		return Source{}, fmt.Errorf("data scope needs absolute paths, got workdir %q and host data %q", in.Workdir, in.HostData)
+	if !isCleanAbs(in.Workdir) || !isCleanAbs(in.HostData) {
+		return Source{}, fmt.Errorf("data scope needs clean absolute paths, got workdir %q and host data %q", in.Workdir, in.HostData)
 	}
 	scope, explicit := config.DataScopeWorkdir, false
 	if in.Flag != nil {
@@ -71,6 +72,9 @@ func Resolve(in Input) (Source, error) {
 // withOpenCodeDB resolves OPENCODE_DB against OpenCode's data folder, as
 // OpenCode does for relative names. A value is always a file name, never a URL.
 func withOpenCodeDB(src Source, in Input) (Source, error) {
+	if name := in.DefaultDB; name != filepath.Base(name) || name == "." || name == ".." {
+		return Source{}, fmt.Errorf("cannot tell which database this OpenCode release uses: default database file name %q is not a plain file name", name)
+	}
 	openCodeDir := filepath.Join(src.Dir, "opencode")
 	defaultPath := filepath.Join(openCodeDir, in.DefaultDB)
 	dbPath, persistent := defaultPath, true
@@ -99,4 +103,10 @@ func withOpenCodeDB(src Source, in Input) (Source, error) {
 		src.DBPath, src.ReaderRoot = dbPath, filepath.Dir(dbPath)
 	}
 	return src, nil
+}
+
+// isCleanAbs keeps one folder from getting two histories through spellings
+// such as /projects/A/ and /projects/A.
+func isCleanAbs(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }
