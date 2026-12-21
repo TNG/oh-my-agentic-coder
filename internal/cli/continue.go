@@ -36,9 +36,9 @@ func buildContinueOpts(args []string, env *Env) (launchOpts, int) {
 		return launchOpts{}, ExitMisuse
 	}
 	// A specific session id (--session/-s) routes through the harness's
-	// resume-by-id flag (opencode --session <id>, claude --resume <id>).
-	// Without one we fall back to the bare continue flag (--continue),
-	// which re-enters the most recent session for this workdir.
+	// resume-by-id flag (claude --resume <id>). Without one we fall back to
+	// the bare continue flag (--continue), which re-enters the most recent
+	// session for this workdir.
 	if opts.sessionID != "" && sess.ResumeByIDArgs == nil {
 		fmt.Fprintf(env.Stderr,
 			"omac continue: harness %q does not support resuming a specific session id\n", opts.harness.Name)

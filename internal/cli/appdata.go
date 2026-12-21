@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,11 +42,11 @@ var resolveData = appdata.Resolve
 // lookup, grants, the sandbox's checks and the exit hint all use it.
 func prepareData(plan *sandboxPlan, in appdata.Input) error {
 	src, err := resolveData(in)
+	if errors.Is(err, appdata.ErrUnknownDefaultDB) {
+		return fmt.Errorf("%w; it runs a build other than a release, whose database name omac cannot tell without running it. "+
+			"Pin a release in inner_cmd, for example bunx opencode-ai@latest", err)
+	}
 	if err != nil {
-		if in.OpenCode && in.DefaultDB == "" {
-			return fmt.Errorf("%w; it runs a build other than a release, whose database name omac cannot tell without running it. "+
-				"Pin a release in inner_cmd, for example bunx opencode-ai@latest", err)
-		}
 		return err
 	}
 	plan.Data = src
@@ -169,10 +171,15 @@ func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string)
 	})
 }
 
+// olderChats tells a user of a workdir's own data where the chats from
+// before it are.
+const olderChats = "Chats from before this folder had its own data stay in the host's data; add --data-scope global to reach them."
+
 // selectOpenCodeSession picks the OpenCode session continue and resume
 // re-enter, among the main sessions of the workdir in dbPath, and hands its
-// id to the agent. It reports whether the launch goes on.
-func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath string) (launch bool, code int) {
+// id to the agent. It reports whether the launch goes on. elsewhere, when
+// set, follows every "not found" message.
+func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath, elsewhere string) (launch bool, code int) {
 	if opts.label != "continue" && opts.label != "resume" || !readsOpenCodeDB(opts.harness) {
 		return true, ExitOK
 	}
@@ -190,19 +197,25 @@ func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath string) (lau
 		fmt.Fprintf(env.Stderr, "%s: %v\n", prefix, err)
 		return false, ExitIOError
 	}
+	notFound := func(w io.Writer, format string, args ...any) {
+		fmt.Fprintf(w, format+"\n", args...)
+		if elsewhere != "" {
+			fmt.Fprintln(w, elsewhere)
+		}
+	}
 	var id string
 	switch {
 	case opts.sessionID != "":
 		if !hasSession(sessions, opts.sessionID) {
-			fmt.Fprintf(env.Stderr, "%s: %s is not a session of %s in %s\n", prefix, stripControlChars(opts.sessionID), env.Workdir, dbPath)
+			notFound(env.Stderr, "%s: %s is not a session of %s in %s", prefix, stripControlChars(opts.sessionID), env.Workdir, dbPath)
 			return false, ExitMisuse
 		}
 		id = opts.sessionID
 	case len(sessions) == 0 && opts.label == "resume":
-		fmt.Fprintf(env.Stdout, "No resumable sessions for this directory (%s).\n", env.Workdir)
+		notFound(env.Stdout, "No resumable sessions for this directory (%s).", env.Workdir)
 		return false, ExitOK
 	case len(sessions) == 0:
-		fmt.Fprintf(env.Stderr, "%s: no session to continue for %s in %s\n", prefix, env.Workdir, dbPath)
+		notFound(env.Stderr, "%s: no session to continue for %s in %s", prefix, env.Workdir, dbPath)
 		return false, ExitMisuse
 	case opts.label == "continue":
 		id = sessions[0].ID
@@ -280,11 +293,25 @@ func injectDataChecks(argv []string, workdir string, src appdata.Source, default
 	return argv
 }
 
+// hintFlags are the flags of this invocation that chose its data, so the
+// hint leads back to the same data.
+func hintFlags(opts launchOpts) []string {
+	var flags []string
+	if opts.noSandbox {
+		flags = append(flags, "--no-sandbox")
+	} else if opts.profile != "" {
+		flags = append(flags, "--sandbox", shellQuote(opts.profile))
+	}
+	if opts.dataScope != nil {
+		flags = append(flags, "--data-scope", *opts.dataScope)
+	}
+	return flags
+}
+
 // printOpenCodeHint tells the user how to get back to this launch's session.
 // Only a main session of the workdir that this launch resumed or the agent
 // reported, and no other, gets `continue -s`; otherwise the hint is resume.
-// scope is the --data-scope this invocation passed, if any.
-func printOpenCodeHint(env *Env, src appdata.Source, scope, resumed string, reported []string, complete bool) {
+func printOpenCodeHint(env *Env, src appdata.Source, flags []string, resumed string, reported []string, complete bool) {
 	if src.DBPath == "" {
 		return
 	}
@@ -299,10 +326,10 @@ func printOpenCodeHint(env *Env, src appdata.Source, scope, resumed string, repo
 		id = launchSession(sessions, append(reported, resumed))
 	}
 	if id == "" {
-		fmt.Fprintf(env.Stderr, "\nTo resume a session of this folder: %s\n", openCodeHint(env.Workdir, scope, ""))
+		fmt.Fprintf(env.Stderr, "\nTo resume a session of this folder: %s\n", openCodeHint(env.Workdir, flags, ""))
 		return
 	}
-	fmt.Fprintf(env.Stderr, "\nTo resume this session: %s\n", openCodeHint(env.Workdir, scope, id))
+	fmt.Fprintf(env.Stderr, "\nTo resume this session: %s\n", openCodeHint(env.Workdir, flags, id))
 }
 
 // launchSession returns the one session among candidates, or "" when none
@@ -322,17 +349,16 @@ func launchSession(sessions []session.Session, candidates []string) string {
 }
 
 // openCodeHint is the command that continues session id in workdir, or
-// opens the session picker when id is "". It names the data scope only when
-// the user passed one.
-func openCodeHint(workdir, scope, id string) string {
+// opens the session picker when id is "", with flags repeated.
+func openCodeHint(workdir string, flags []string, id string) string {
 	hint := "omac --workdir " + shellQuote(workdir)
 	if id == "" {
 		hint += " resume"
 	} else {
 		hint += " continue"
 	}
-	if scope != "" {
-		hint += " --data-scope " + scope
+	for _, flag := range flags {
+		hint += " " + flag
 	}
 	if id != "" {
 		hint += " -s " + shellQuote(id)

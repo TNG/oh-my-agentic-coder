@@ -41,10 +41,10 @@ type Flags struct {
 	// Internal: the data source the launcher chose. sandboxrun refuses a
 	// launch whose grants or environment contradict it; the only grant
 	// they add is a --data-dir that matches --data-workdir's layout.
+	DataDir string // --data-dir <dir>
+	DataDB  string // --data-db <file>
 	// DataDefaultDB is the file name the agent's OpenCode build gives its
 	// database when no OPENCODE_DB reaches it.
-	DataDir       string // --data-dir <dir>
-	DataDB        string // --data-db <file>
 	DataDefaultDB string // --data-default-db <name>
 	DataWorkdir   string // --data-workdir <dir>
 	DataIsolated  bool   // --data-isolated

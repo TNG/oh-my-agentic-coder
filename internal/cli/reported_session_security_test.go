@@ -11,9 +11,9 @@ import (
 // session id posted to the harness-plugin-facing /__omac__/session endpoint
 // cannot carry terminal control sequences into the post-exit continue hint.
 //
-// handleSession stores body.Session verbatim with no validation at all —
-// not even a charset check — and reportedSessions hands it straight back to
-// whatever prints the resume hint.
+// handleSession accepts any body.Session and only strips control
+// characters; reportedSessions hands the result to whatever prints the
+// resume hint.
 //
 // Driven via httptest.NewRecorder()/NewRequest() rather than a bound
 // listener: handleSession is an ordinary http.HandlerFunc, so no socket is

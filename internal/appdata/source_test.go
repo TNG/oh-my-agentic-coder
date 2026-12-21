@@ -3,9 +3,11 @@ package appdata
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -221,6 +223,9 @@ func TestResolveOpenCodeDatabase(t *testing.T) {
 						t.Errorf("error does not mention %q: %v", text, err)
 					}
 				}
+				if unknown := slices.Equal(tc.wantErr, unknownChannel); errors.Is(err, ErrUnknownDefaultDB) != unknown {
+					t.Errorf("errors.Is(%v, ErrUnknownDefaultDB) = %v, want %v", err, !unknown, unknown)
+				}
 				return
 			}
 			if err != nil {
@@ -267,7 +272,8 @@ func TestHostDataBase(t *testing.T) {
 	}{
 		{xdg: "/data/", home: "/home/u", want: "/data"},
 		{home: "/home/u", want: "/home/u/.local/share"},
-		{xdg: "data", home: "/home/u"},
+		{xdg: "data", home: "/home/u", want: "/home/u/.local/share"},
+		{xdg: "data"},
 		{},
 	} {
 		env := map[string]string{"XDG_DATA_HOME": tc.xdg, "HOME": tc.home}

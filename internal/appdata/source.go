@@ -5,6 +5,7 @@ package appdata
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -69,11 +70,12 @@ func Resolve(in Input) (Source, error) {
 }
 
 // HostDataBase is the host's data base: XDG_DATA_HOME, else ~/.local/share.
-// The launcher chooses the data folder in it and the sandbox confirms the
-// choice with the same rule.
+// Like the XDG Base Directory spec, it ignores a relative XDG_DATA_HOME. The
+// launcher chooses the data folder in it and the sandbox confirms the choice
+// with the same rule.
 func HostDataBase(getenv func(string) string) (string, error) {
 	base := getenv("XDG_DATA_HOME")
-	if base == "" && getenv("HOME") != "" {
+	if !filepath.IsAbs(base) && getenv("HOME") != "" {
 		base = filepath.Join(getenv("HOME"), ".local", "share")
 	}
 	if !filepath.IsAbs(base) {
@@ -81,6 +83,10 @@ func HostDataBase(getenv func(string) string) (string, error) {
 	}
 	return filepath.Clean(base), nil
 }
+
+// ErrUnknownDefaultDB means the default database file name of the agent's
+// OpenCode build is not known.
+var ErrUnknownDefaultDB = errors.New("cannot tell which database this OpenCode release uses")
 
 // WorkdirDataDir is the data folder of the workdir scope for one canonical
 // workdir under the host data base.
@@ -93,7 +99,7 @@ func WorkdirDataDir(hostData, workdir string) string {
 // OpenCode does for relative names. A value is always a file name, never a URL.
 func withOpenCodeDB(src Source, in Input) (Source, error) {
 	if name := in.DefaultDB; name != filepath.Base(name) || name == "." || name == ".." {
-		return Source{}, fmt.Errorf("cannot tell which database this OpenCode release uses: default database file name %q is not a plain file name", name)
+		return Source{}, fmt.Errorf("%w: default database file name %q is not a plain file name", ErrUnknownDefaultDB, name)
 	}
 	openCodeDir := filepath.Join(src.Dir, "opencode")
 	defaultPath := filepath.Join(openCodeDir, in.DefaultDB)

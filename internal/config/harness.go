@@ -129,9 +129,6 @@ type Harness struct {
 	// declared against the default config home; launch call sites grant
 	// ResolvedSandboxDirs so a HomeEnv redirect is honored.
 	SandboxDirs []string
-	// SandboxCreateDirs is the subset of SandboxDirs that omac must create
-	// before grant resolution so a dependency can populate it on first use.
-	SandboxCreateDirs []string
 	// DataDirs are the folders the harness keeps below its XDG data base. A
 	// launch that keeps the host's application data creates and grants them
 	// there; a launch with a data folder of its own grants that folder
@@ -315,8 +312,8 @@ func harnessRegistry() []Harness {
 			// tmp (internal/cli/opencode_v2_service.go), so it never needs
 			// the host's copies.
 			SandboxDenyPaths: openCodeHostServiceFiles(),
-			// OpenCode authenticates primarily via auth.json (in SandboxDirs,
-			// granted read+write). It also supports several providers'
+			// OpenCode authenticates primarily via auth.json in its data
+			// folder (the launch's data, granted read+write). It also supports several providers'
 			// env-var API keys, but omac does NOT auto-forward them: pushing
 			// every third-party key (Anthropic/OpenAI/OpenRouter/Gemini/Groq)
 			// into the sandbox regardless of which provider is configured is
@@ -766,14 +763,13 @@ func (h Harness) redirectedConfigHome() string {
 }
 
 // ResolvedCreateDirs returns the directories omac must create before grant
-// resolution, which drops missing paths: the declared SandboxCreateDirs plus,
-// under an active HomeEnv redirect, the redirected config home.
+// resolution, which drops missing paths: under an active HomeEnv redirect,
+// the redirected config home.
 func (h Harness) ResolvedCreateDirs() []string {
-	out := append([]string(nil), h.SandboxCreateDirs...)
 	if dir := h.redirectedConfigHome(); dir != "" {
-		out = append(out, dir)
+		return []string{dir}
 	}
-	return out
+	return nil
 }
 
 // DefaultGlobalSkillsDir returns GlobalSkillsDir for the default config home,

@@ -293,7 +293,14 @@ func runLaunch(env *Env, opts launchOpts) int {
 			return ExitConfigInvalid
 		}
 	}
-	if launch, code := selectOpenCodeSession(env, &opts, plan.Data.ReaderRoot, plan.Data.DBPath); !launch {
+	var elsewhere string
+	if plan.Data.Isolated {
+		elsewhere = olderChats
+	}
+	if launch, code := selectOpenCodeSession(env, &opts, plan.Data.ReaderRoot, plan.Data.DBPath, elsewhere); !launch {
+		return code
+	}
+	if launch, code := selectListedSession(env, &opts); !launch {
 		return code
 	}
 
@@ -1051,12 +1058,12 @@ func runLaunch(env *Env, opts launchOpts) int {
 	if !readsOpenCodeDB(harness) {
 		printContinueHint(env, harness, opts.sessionID, priorSessions)
 	} else if checkLookupSource(env, plan, harness, noSandbox) == nil {
-		scope := ""
-		if opts.dataScope != nil {
-			scope = *opts.dataScope
+		var resumed string
+		if resumesOpenCode {
+			resumed = opts.sessionID
 		}
 		reported, complete := reloader.reportedSessions()
-		printOpenCodeHint(env, plan.Data, scope, opts.sessionID, reported, complete)
+		printOpenCodeHint(env, plan.Data, hintFlags(opts), resumed, reported, complete)
 	}
 	return code
 }

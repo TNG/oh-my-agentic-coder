@@ -545,26 +545,6 @@ func TestSandboxDirsOpenCode(t *testing.T) {
 	if !reflect.DeepEqual(h.DataDirs, []string{"opencode", "opentui"}) {
 		t.Errorf("opencode DataDirs = %v; want [opencode opentui]", h.DataDirs)
 	}
-	if len(h.SandboxCreateDirs) != 0 {
-		t.Errorf("opencode SandboxCreateDirs = %v; want none", h.SandboxCreateDirs)
-	}
-}
-
-func TestSandboxCreateDirsAreGranted(t *testing.T) {
-	for _, h := range AllHarnesses() {
-		granted := make(map[string]bool, len(h.SandboxDirs))
-		for _, dir := range h.SandboxDirs {
-			granted[dir] = true
-		}
-		for _, dir := range h.SandboxCreateDirs {
-			if !granted[dir] {
-				t.Errorf("%s SandboxCreateDirs contains ungranted path %q", h.Name, dir)
-			}
-		}
-		if len(h.SandboxCreateDirs) != 0 {
-			t.Errorf("%s SandboxCreateDirs = %v; want none", h.Name, h.SandboxCreateDirs)
-		}
-	}
 }
 
 // clearOpenCodeServiceEnv unsets the env vars openCodeHostServiceFiles reads.
@@ -805,12 +785,12 @@ func TestResolvedCreateDirsFollowsRedirect(t *testing.T) {
 	}
 }
 
-// Without an active redirect, create-dirs are just the declared ones.
-func TestResolvedCreateDirsNoRedirectKeepsDeclared(t *testing.T) {
+// Without an active redirect, nothing needs creating.
+func TestResolvedCreateDirsNoRedirectCreatesNothing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, h := range AllHarnesses() {
-		if got, want := h.ResolvedCreateDirs(), h.SandboxCreateDirs; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s ResolvedCreateDirs() = %v; want %v", h.Name, got, want)
+		if got := h.ResolvedCreateDirs(); got != nil {
+			t.Errorf("%s ResolvedCreateDirs() = %v; want none", h.Name, got)
 		}
 	}
 }
@@ -827,8 +807,8 @@ func TestResolvedCreateDirsIgnoresNonCanonicalDefault(t *testing.T) {
 		t.Run(spelling, func(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", spelling)
 			h, _ := LookupHarness("claude-code")
-			if got, want := h.ResolvedCreateDirs(), h.SandboxCreateDirs; !reflect.DeepEqual(got, want) {
-				t.Errorf("ResolvedCreateDirs() = %v; want %v (not a redirect)", got, want)
+			if got := h.ResolvedCreateDirs(); got != nil {
+				t.Errorf("ResolvedCreateDirs() = %v; want none (not a redirect)", got)
 			}
 		})
 	}
