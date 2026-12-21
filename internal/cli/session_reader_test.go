@@ -207,6 +207,9 @@ func TestReaderBoundary(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("readOpenCode = %v, %v; want an error containing %q", rows, err, tc.wantErr)
 			}
+			rows, err = runConfinedReader(ctx, f.root, bareReaderArg, f.own, readerWorkdir)
+			t.Logf("without the link check: %v, %v", rows, err)
+			f.assertNotCrossed(t, rows)
 		})
 	}
 
@@ -250,6 +253,9 @@ func TestReaderBoundary(t *testing.T) {
 		<-stopped
 		t.Logf("%d runs: %v", readerRaceRuns, outcomes)
 		f.assertNotCrossed(t, all)
+		if outcomes["link refused"] == 0 {
+			t.Fatal("no run saw the swapped folder")
+		}
 	})
 
 	t.Run("missing data folder", func(t *testing.T) {

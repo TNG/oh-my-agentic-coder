@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/session"
 	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
@@ -36,8 +38,11 @@ import (
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
 // (see captureSandboxRun), as a healthy sidecar (see
 // writeTestSidecarManifest), and as the confined OpenCode session reader
-// (see isConfinedReaderExec).
+// (see isConfinedReaderExec and bareReaderArg).
 func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == bareReaderArg {
+		runBareReader(os.Args[2], os.Args[3])
+	}
 	if isConfinedReaderExec() {
 		os.Exit(Run(os.Args[1:], "test"))
 	}
@@ -103,6 +108,22 @@ func clearHarnessHomeEnvs() {
 func isConfinedReaderExec() bool {
 	return len(os.Args) > 1 && os.Args[1] == openCodeReaderArg ||
 		len(os.Args) > 2 && os.Args[1] == "sandbox" && os.Args[2] == "stage2"
+}
+
+// bareReaderArg makes this test binary read OpenCode sessions without omac's
+// link check, so a test can show what the sandbox grants alone keep out.
+const bareReaderArg = "omac-test-bare-opencode-reader"
+
+func runBareReader(dbPath, workdir string) {
+	sessions, err := session.ReadOpenCode(dbPath, workdir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(ExitIOError)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(sessions); err != nil {
+		os.Exit(ExitIOError)
+	}
+	os.Exit(ExitOK)
 }
 
 // isSandboxRunCapture reports whether this test binary was exec'd as the

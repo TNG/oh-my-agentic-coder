@@ -80,7 +80,7 @@ func TestReadOpenCodeWAL(t *testing.T) {
 			insertSession(t, writer, table, "ses_other", "other folder", "/projects/B", "", 900)
 			insertSession(t, writer, table, "-bad", "flag-shaped id", ocWorkdir, "", 900)
 			mustExec(t, writer, "PRAGMA wal_checkpoint(TRUNCATE)")
-			insertSession(t, writer, table, "ses_committed", "fix\x1b[31m‮ it\n", ocWorkdir, "", 300)
+			insertSession(t, writer, table, "ses_committed", "fix\x1b[31m\u202e it\n", ocWorkdir, "", 300)
 			tx, err := writer.Begin()
 			if err != nil {
 				t.Fatal(err)

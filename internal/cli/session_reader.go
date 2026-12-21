@@ -54,6 +54,12 @@ func readOpenCode(parent context.Context, root, dbPath, workdir string) ([]sessi
 	if !info.IsDir() {
 		return nil, fmt.Errorf("OpenCode session lookup: %s is not a directory", root)
 	}
+	return runConfinedReader(parent, root, openCodeReaderArg, root, dbPath, workdir)
+}
+
+// runConfinedReader runs this binary with args in a sandbox that grants only
+// root, and decodes the sessions it prints.
+func runConfinedReader(parent context.Context, root string, args ...string) ([]session.Session, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("OpenCode session lookup: %w", err)
@@ -69,7 +75,7 @@ func readOpenCode(parent context.Context, root, dbPath, workdir string) ([]sessi
 		NetworkMode: sandboxprofile.ModeBlocked,
 		Enforcement: sandboxprofile.EnforceKernel,
 	}
-	argv, err := sandboxrun.BuildChildArgv(grants, []string{self, openCodeReaderArg, root, dbPath, workdir})
+	argv, err := sandboxrun.BuildChildArgv(grants, append([]string{self}, args...))
 	if err != nil {
 		return nil, fmt.Errorf("OpenCode session lookup: %w", err)
 	}
