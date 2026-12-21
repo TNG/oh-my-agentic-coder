@@ -34,9 +34,13 @@ import (
 // launch tests, because the facade socket path there must stay short.
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
-// (see captureSandboxRun), and as a healthy sidecar (see
-// writeTestSidecarManifest).
+// (see captureSandboxRun), as a healthy sidecar (see
+// writeTestSidecarManifest), and as the confined OpenCode session reader
+// (see isConfinedReaderExec).
 func TestMain(m *testing.M) {
+	if isConfinedReaderExec() {
+		os.Exit(Run(os.Args[1:], "test"))
+	}
 	testenv.ClearXDGBaseDirs()
 	if isSandboxRunCapture() {
 		captureSandboxRun()
@@ -92,6 +96,13 @@ func clearHarnessHomeEnvs() {
 	for _, name := range config.HomeEnvNames() {
 		os.Unsetenv(name)
 	}
+}
+
+// isConfinedReaderExec reports whether readOpenCode started this test binary
+// as omac: as the reader itself, or on Linux first as `sandbox stage2`.
+func isConfinedReaderExec() bool {
+	return len(os.Args) > 1 && os.Args[1] == openCodeReaderArg ||
+		len(os.Args) > 2 && os.Args[1] == "sandbox" && os.Args[2] == "stage2"
 }
 
 // isSandboxRunCapture reports whether this test binary was exec'd as the

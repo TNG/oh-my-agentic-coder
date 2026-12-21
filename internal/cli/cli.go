@@ -64,6 +64,9 @@ func Run(args []string, version string) int {
 		Stderr:  os.Stderr,
 		Stdin:   os.Stdin,
 	}
+	if len(args) > 0 && args[0] == openCodeReaderArg {
+		return runOpenCodeReader(args[1:], env)
+	}
 	// Resolve workdir. --workdir <dir> may appear anywhere before the
 	// subcommand. We parse a small top-level flag set greedily.
 	subArgs, wd, err := splitTopLevelFlags(args)
