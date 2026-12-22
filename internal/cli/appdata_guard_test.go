@@ -118,8 +118,8 @@ func TestDataArchitecture(t *testing.T) {
 				t.Errorf("%s in %s uses %s; the OpenCode reader may read only the database and workdir it is given", use.at, use.in, use)
 			}
 			for _, lit := range pkg.stringLiterals(entries...) {
-				if strings.Contains(lit.value, "opencode.db") || strings.Contains(lit.value, "opencode/") || strings.Contains(lit.value, "/opencode") {
-					t.Errorf("%s in %s names %q; the OpenCode reader may not build a database path", lit.at, lit.in, lit.value)
+				if lit.value == "opencode" || strings.Contains(lit.value, "opencode.db") || strings.Contains(lit.value, "opencode/") || strings.Contains(lit.value, "/opencode") {
+					t.Errorf("%s in %s names %q; the OpenCode reader may neither run OpenCode nor build a database path", lit.at, lit.in, lit.value)
 				}
 			}
 		}
@@ -296,7 +296,8 @@ func (p *goPackage) stringLiterals(entries ...string) []literal {
 // walk calls visit for every node of the named declarations and of the
 // package's declarations they reach. A selector's field or method name and
 // a composite literal's field key are not visited as identifiers; a selector
-// x.M reaches every method M of the package, whatever the type of x.
+// x.M reaches every method M of the package, whatever the type of x, unless x
+// names an imported package.
 func (p *goPackage) walk(entries []string, visit func(d declaration, in string, n ast.Node)) {
 	seen := map[string]bool{}
 	queue := slices.Clone(entries)
@@ -312,7 +313,9 @@ func (p *goPackage) walk(entries []string, visit func(d declaration, in string, 
 			inspect = func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.SelectorExpr:
-					queue = append(queue, p.methods[n.Sel.Name]...)
+					if x, ok := n.X.(*ast.Ident); !ok || x.Obj != nil || d.file.importNames[x.Name] == "" {
+						queue = append(queue, p.methods[n.Sel.Name]...)
+					}
 					visit(d, name, n)
 					ast.Inspect(n.X, inspect)
 					return false
