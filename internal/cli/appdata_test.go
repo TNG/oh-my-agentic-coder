@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -45,7 +46,7 @@ func newDataFixture(t *testing.T) *dataFixture {
 func newDataFixtureIn(t *testing.T, pattern string) *dataFixture {
 	t.Helper()
 	t.Setenv("XDG_RUNTIME_DIR", shortTmpDir(t))
-	isolateHome(t)
+	isolateLaunchHome(t)
 	t.Setenv("XDG_DATA_HOME", "")
 	unsetEnv(t, "OPENCODE_DB")
 	home, err := os.UserHomeDir()
@@ -89,6 +90,30 @@ func newDataFixtureIn(t *testing.T, pattern string) *dataFixture {
 	}
 	t.Cleanup(func() { resolveData = resolve })
 	return f
+}
+
+// isolateLaunchHome is isolateHome with a home that no baseline grant
+// reaches. The macOS baseline makes the temp trees readable, and the sandbox
+// refuses a workdir-scope launch whose grants reach the data of every
+// workdir, so on macOS the home lies in the package directory instead.
+func isolateLaunchHome(t *testing.T) {
+	t.Helper()
+	isolateHome(t)
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	dir, err := os.MkdirTemp(".", ".launch-home-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := physicalPath(t, abs)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 }
 
 // profile is the default sandbox profile, optionally denying one path.
@@ -151,11 +176,12 @@ func (f *dataFixture) launch(t *testing.T, choice string, onPrompt func(), args 
 			mu.Lock()
 			shown.Write(buf[:n])
 			asked := strings.Contains(shown.String(), "Select a session")
+			ended := strings.Contains(shown.String(), endOfScreen)
 			mu.Unlock()
 			if asked {
 				once.Do(func() { close(prompted) })
 			}
-			if err != nil {
+			if ended || err != nil {
 				return
 			}
 		}
@@ -181,21 +207,28 @@ func (f *dataFixture) launch(t *testing.T, choice string, onPrompt func(), args 
 	case <-timeout:
 		t.Fatal("launch did not finish")
 	}
-	// The terminal hands out what omac wrote, then reports the closed end.
-	slave.Close()
+	// On macOS closing the terminal drops what the reader has not taken
+	// yet, so the reader first reads up to a mark written after omac's output.
+	if _, err := slave.WriteString(endOfScreen); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case <-drained:
 	case <-timeout:
 		t.Fatal("terminal output did not end")
 	}
+	slave.Close()
 	printed, err := os.ReadFile(errFile.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	return code, shown.String(), string(printed)
+	screen, _, _ = strings.Cut(shown.String(), endOfScreen)
+	return code, screen, string(printed)
 }
+
+const endOfScreen = "[end of the test terminal]"
 
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
