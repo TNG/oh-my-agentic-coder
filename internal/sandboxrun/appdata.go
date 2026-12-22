@@ -73,9 +73,9 @@ func sharedDataOf(dataDir string) string {
 // validateDataAccess confirms that the final grants, program folders
 // included, let the agent write its own data folder, grant nothing inside it
 // separately, and reach no other workdir's data and none of the host data
-// that folder replaces, and fixes
-// the data folder's spellings for the rules. The backends call it right
-// before they turn the grants into rules.
+// that folder replaces. It fixes the data folder's spellings for the rules
+// and lifts the protection of the shared folder above it. The backends
+// call it right before they turn the grants into rules.
 func (g *Grants) validateDataAccess() error {
 	own := g.DataDir
 	if own == "" {
@@ -103,6 +103,15 @@ func (g *Grants) validateDataAccess() error {
 	if pinned := filepath.Join(canonicalPath(host), rel); pinned != own {
 		g.dataForms = append(g.dataForms, pinned)
 	}
+	// The protection of the shared folder would hide the own folder too.
+	// The grant checks below keep every other grant out of it.
+	var protected []string
+	for _, p := range g.ProtectedPaths {
+		if !rootListed(p, []string{shared}) {
+			protected = append(protected, p)
+		}
+	}
+	g.ProtectedPaths = protected
 	for _, p := range g.ProtectedPaths {
 		if atOrBelow(own, p) {
 			return fmt.Errorf("the deny on %s also hides this workdir's data folder %s; narrow the deny or choose --data-scope global", p, own)

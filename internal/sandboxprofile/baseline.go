@@ -77,6 +77,12 @@ func protectedCommon() []string {
 		// ~/Library/Logs/omac, protected in the darwin list below.
 		"~/.local/state/omac",
 		"$XDG_STATE_HOME/omac",
+		// omac data dir: holds the application data of every workdir
+		// (chats, logins). Both spellings cover every data base omac
+		// uses (appdata.HostDataBase). A workdir-scope launch reaches its
+		// own folder below it; see validateDataAccess in sandboxrun.
+		"~/.local/share/omac",
+		"$XDG_DATA_HOME/omac",
 		// credentials
 		"~/.ssh",
 		"~/.gnupg",

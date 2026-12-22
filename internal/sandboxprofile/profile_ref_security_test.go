@@ -121,6 +121,23 @@ func TestSecurityConfigDirIsProtected(t *testing.T) {
 	}
 }
 
+// TestSecurityDataDirIsProtected asserts that every baseline protects
+// omac's data folder in both spellings: it holds the application data of
+// every workdir, which an agent with a grant on the data base could
+// otherwise read in the global data scope.
+func TestSecurityDataDirIsProtected(t *testing.T) {
+	for name, b := range map[string]Baseline{
+		"linux":  linuxBaseline(),
+		"darwin": darwinBaseline(),
+	} {
+		for _, w := range []string{"~/.local/share/omac", "$XDG_DATA_HOME/omac"} {
+			if !slices.Contains(b.ProtectedPaths, w) {
+				t.Errorf("%s baseline's ProtectedPaths lacks %s: the chats and logins of every workdir would be readable from inside the sandbox", name, w)
+			}
+		}
+	}
+}
+
 // TestSecurityStateDirIsProtected asserts that every baseline protects the
 // directories omac's session records live in: the state directory
 // (~/.local/state/omac, holding the sandbox log everywhere and the audit

@@ -161,6 +161,35 @@ func (l dataLaunch) access() (read, write []string) {
 	return read, write
 }
 
+var sbplReadDeny = regexp.MustCompile(`\(deny file-read\* \(subpath "([^"]*)"\)\)`)
+
+// hidden reports whether the backend argv masks path: on Linux the last
+// mount over it is a tmpfs or a bind of something else, on macOS a
+// Seatbelt rule denies reading it.
+func (l dataLaunch) hidden(path string) bool {
+	if len(l.argv) == 0 || filepath.Base(l.argv[0]) != "bwrap" {
+		var denied []string
+		for _, m := range sbplReadDeny.FindAllStringSubmatch(strings.Join(l.argv, "\n"), -1) {
+			denied = append(denied, m[1])
+		}
+		return covered(path, denied)
+	}
+	hidden := false
+	for i := 1; i+1 < len(l.argv) && l.argv[i] != "--"; i++ {
+		switch op := l.argv[i]; op {
+		case "--tmpfs":
+			if covered(path, []string{l.argv[i+1]}) {
+				hidden = true
+			}
+		case "--bind", "--bind-try", "--ro-bind", "--ro-bind-try":
+			if i+2 < len(l.argv) && covered(path, []string{l.argv[i+2]}) {
+				hidden = l.argv[i+1] != l.argv[i+2]
+			}
+		}
+	}
+	return hidden
+}
+
 func covered(path string, roots []string) bool {
 	return slices.ContainsFunc(roots, func(r string) bool { return atOrBelow(path, r) })
 }
@@ -265,9 +294,9 @@ func TestDataBoundary(t *testing.T) {
 		{
 			name: "deny over the own data",
 			setup: func(t *testing.T, l dataLayout) fixture {
-				return fixture{filesystem: map[string]any{"deny": []string{filepath.Join(l.host, "omac")}}, flags: l.flags()}
+				return fixture{filesystem: map[string]any{"deny": []string{filepath.Join(l.host, "omac", "workdirs")}}, flags: l.flags()}
 			},
-			refusal: func(l dataLayout) string { return filepath.Join(l.host, "omac") },
+			refusal: func(l dataLayout) string { return filepath.Join(l.host, "omac", "workdirs") },
 		},
 		{
 			name: "own data swapped for a link to another workdir's data",
@@ -397,11 +426,31 @@ func TestDataBoundary(t *testing.T) {
 			if got.err != nil || !got.childStarted {
 				t.Fatalf("launch refused: %v", got.err)
 			}
-			if !ownWritable || siblingReadable || hostReadable {
-				t.Fatal("wrong effective data grants")
+			if !ownWritable || got.hidden(l.own) || siblingReadable || hostReadable {
+				t.Fatalf("wrong effective data grants: own writable %v, own hidden %v", ownWritable, got.hidden(l.own))
 			}
 		})
 	}
+
+	t.Run("global scope hides every workdir's data under a grant on the data base", func(t *testing.T) {
+		l := newDataLayout(t)
+		f := l.flags()
+		f.DataDir, f.DataDB, f.DataIsolated = l.host, filepath.Join(l.host, "opencode", "opencode.db"), false
+		env := map[string]any{"allow_vars": []string{"PATH", "HOME", "XDG_DATA_HOME"}}
+		got := launchData(t, l.workdir, map[string]any{"read": []string{l.host}}, env, f)
+		if got.err != nil || !got.childStarted {
+			t.Fatalf("launch refused: %v", got.err)
+		}
+		read, _ := got.access()
+		if !covered(l.hostOpenCode, read) || got.hidden(l.hostOpenCode) {
+			t.Error("the grant on the data base does not reach the host's OpenCode data")
+		}
+		for _, dir := range []string{l.own, l.sibling} {
+			if !got.hidden(dir) {
+				t.Errorf("%s is not hidden:\n%s", dir, strings.Join(got.argv, " "))
+			}
+		}
+	})
 
 	t.Run("no data flags change nothing", func(t *testing.T) {
 		l := newDataLayout(t)

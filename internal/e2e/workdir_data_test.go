@@ -39,12 +39,18 @@ func TestE2EWorkdirData(t *testing.T) {
 	if err := os.MkdirAll(h.b, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	profile := sandboxprofile.DefaultProfile()
-	data, err := sandboxprofile.MarshalPretty(profile)
-	if err != nil {
-		t.Fatal(err)
+	profilePath := filepath.Join(h.home, ".config", "omac", "sandbox-profiles", "default.json")
+	writeDefaultProfile := func(t *testing.T, allow ...string) {
+		t.Helper()
+		profile := sandboxprofile.DefaultProfile()
+		profile.Filesystem.Allow = append(profile.Filesystem.Allow, allow...)
+		data, err := sandboxprofile.MarshalPretty(profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, profilePath, data)
 	}
-	writeFile(t, filepath.Join(h.home, ".config", "omac", "sandbox-profiles", "default.json"), data)
+	writeDefaultProfile(t)
 
 	t.Run("access from both sandboxes", func(t *testing.T) {
 		homes := map[string]string{"A": h.dataOf(h.a), "B": h.dataOf(h.b), "global": h.share}
@@ -52,12 +58,19 @@ func TestE2EWorkdirData(t *testing.T) {
 			name, from string
 			args       []string
 			writable   string
+			// grantShare adds a read-write grant on the whole data base.
+			grantShare bool
 		}{
 			{name: "control: global scope reaches the host data", from: h.a, args: []string{"--data-scope", "global"}, writable: "global"},
+			{name: "global scope with a grant on the data base", from: h.a, args: []string{"--data-scope", "global"}, writable: "global", grantShare: true},
 			{name: "A", from: h.a, writable: "A"},
 			{name: "B", from: h.b, writable: "B"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				if tc.grantShare {
+					writeDefaultProfile(t, h.share)
+					t.Cleanup(func() { writeDefaultProfile(t) })
+				}
 				var script strings.Builder
 				for owner, dataHome := range homes {
 					for category, rel := range openCodeDataMarkers {
