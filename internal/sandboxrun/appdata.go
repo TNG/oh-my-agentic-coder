@@ -67,6 +67,27 @@ func (g *Grants) grantData(dir string) {
 	g.ProtectedPaths = slices.DeleteFunc(g.ProtectedPaths, func(p string) bool { return liftedForData(p, dir) })
 }
 
+// noteProfile records which paths come from the profile file itself. The final
+// grants also hold the workdir, command line flags and omac's own folders.
+func (g *Grants) noteProfile(p *sandboxprofile.Profile, file string) {
+	g.profilePath = file
+	fs := p.Filesystem
+	for _, entry := range slices.Concat(fs.Read, fs.Write, fs.Allow, fs.Deny) {
+		if path, err := sandboxprofile.ExpandPathAt(g.Workdir, entry); err == nil {
+			g.profileEntries = append(g.profileEntries, path)
+		}
+	}
+}
+
+// inProfile returns " in <profile file>" when the profile itself lists path,
+// else "".
+func (g *Grants) inProfile(path string) string {
+	if !rootListed(path, g.profileEntries) {
+		return ""
+	}
+	return " in " + profileName(g.profilePath)
+}
+
 // liftedForData reports whether a launch whose workdir data folder is dataDir
 // ("" in the global scope) drops the protected path p.
 func liftedForData(p, dataDir string) bool {
@@ -119,7 +140,7 @@ func (g *Grants) validateDataAccess() error {
 	}
 	for _, p := range g.ProtectedPaths {
 		if atOrBelow(own, p) {
-			return fmt.Errorf("the deny on %s also hides this workdir's data folder %s; narrow the deny in %s or choose --data-scope global", p, own, profileName(g.profilePath))
+			return fmt.Errorf("the deny on %s also hides this workdir's data folder %s; narrow the deny%s or choose --data-scope global", p, own, g.inProfile(p))
 		}
 	}
 	for _, grant := range []struct {
@@ -131,14 +152,14 @@ func (g *Grants) validateDataAccess() error {
 				continue
 			}
 			if insideFolder(p, own) {
-				return fmt.Errorf("the %s grant on %s lies inside this workdir's data folder %s, which the agent can already use in full; remove the grant", grant.kind, p, own)
+				return fmt.Errorf("the %s grant on %s lies inside this workdir's data folder %s, which the agent can already use in full; remove the grant%s", grant.kind, p, own, g.inProfile(p))
 			}
 			if atOrBelow(shared, p) || atOrBelow(p, shared) {
-				return fmt.Errorf("the %s grant on %s reaches %s, where omac keeps the data of every workdir; narrow the grant in %s or choose --data-scope global", grant.kind, p, shared, profileName(g.profilePath))
+				return fmt.Errorf("the %s grant on %s reaches %s, where omac keeps the data of every workdir; narrow the grant%s or choose --data-scope global", grant.kind, p, shared, g.inProfile(p))
 			}
 			for _, name := range hostAppDataNames() {
 				if dir := filepath.Join(host, name); atOrBelow(p, dir) {
-					return fmt.Errorf("the %s grant on %s exposes the host's shared %s data, which this workdir's data folder replaces; remove the grant from %s or choose --data-scope global", grant.kind, p, dir, profileName(g.profilePath))
+					return fmt.Errorf("the %s grant on %s exposes the host's shared %s data, which this workdir's data folder replaces; remove the grant%s or choose --data-scope global", grant.kind, p, dir, g.inProfile(p))
 				}
 			}
 		}

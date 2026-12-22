@@ -44,8 +44,10 @@ type Grants struct {
 	// rules use them instead of resolving DataDir again, which could follow
 	// a link put in its place after the check.
 	dataForms []string
-	// profilePath is the profile a refused data grant is to be fixed in.
-	profilePath string
+	// profilePath and profileEntries are the profile file and the paths it
+	// lists itself, so that a refusal names the file only for those.
+	profilePath    string
+	profileEntries []string
 
 	// ProtectedPaths are denied even under broader grants (expanded;
 	// override_deny holes already punched). Not existence-filtered:

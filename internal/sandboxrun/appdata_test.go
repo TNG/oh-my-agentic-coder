@@ -223,7 +223,16 @@ func TestDataBoundary(t *testing.T) {
 			setup: func(t *testing.T, l dataLayout) fixture {
 				return fixture{filesystem: map[string]any{"read": []string{l.host}}, flags: l.flags()}
 			},
-			refusal: func(l dataLayout) string { return "data.json or choose --data-scope global" },
+			refusal: func(l dataLayout) string { return l.host },
+		},
+		{
+			name: "read grant from the command line",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				f := l.flags()
+				f.Read = []string{l.host}
+				return fixture{flags: f}
+			},
+			refusal: func(l dataLayout) string { return l.host },
 		},
 		{
 			name: "write grant on the shared workdirs folder",
@@ -404,6 +413,12 @@ func TestDataBoundary(t *testing.T) {
 				}
 				if want := tc.refusal(l); !strings.Contains(got.err.Error(), want) {
 					t.Errorf("refusal does not name %s:\n%v", want, got.err)
+				}
+				msg := got.err.Error()
+				if strings.Contains(msg, " grant on ") || strings.Contains(msg, "the deny on ") {
+					if named, inProfile := strings.Contains(msg, "data.json"), fx.filesystem != nil; named != inProfile {
+						t.Errorf("refusal names the profile file: %v, want %v:\n%v", named, inProfile, msg)
+					}
 				}
 				t.Log(got.err)
 				return
@@ -632,11 +647,14 @@ func TestDataEnv(t *testing.T) {
 				readable        bool
 				userDir         string
 				allowed, denied bool
+				hidden          bool
 				want            func(l dataLayout) string
 			}{
 				{name: "granted", readable: true, want: func(l dataLayout) string { return filepath.Join(l.host, tool.dir) }},
 				{name: "control profile without the grant"},
 				{name: "user setting wins", readable: true, userDir: "/opt/tools", allowed: true, want: func(dataLayout) string { return "/opt/tools" }},
+				{name: "user setting that does not reach the agent", readable: true, userDir: "/opt/tools", want: func(l dataLayout) string { return filepath.Join(l.host, tool.dir) }},
+				{name: "filesystem deny wins", readable: true, hidden: true},
 				{name: "deny_vars wins", readable: true, denied: true},
 				{name: "deny_vars removes the user's value and the fallback alike", readable: true, userDir: "/opt/tools", allowed: true, denied: true},
 			} {
@@ -652,6 +670,9 @@ func TestDataEnv(t *testing.T) {
 					var filesystem map[string]any
 					if tc.readable {
 						filesystem = map[string]any{"read": []string{installs}}
+					}
+					if tc.hidden {
+						filesystem["deny"] = []string{installs}
 					}
 					allow := []string{"PATH", "HOME"}
 					if tc.allowed {
