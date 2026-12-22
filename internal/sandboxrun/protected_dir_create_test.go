@@ -15,15 +15,18 @@ func TestCreateMissingProtectedDirs(t *testing.T) {
 		granted     bool
 		protected   bool
 		wantCreated bool
+		// below is a missing folder between the grant and the protected one.
+		below string
 	}{
-		{"missing, protected and under a grant", true, true, true},
-		{"no grant covers it", false, true, false},
-		{"no longer protected (override_deny, learn mode)", true, false, false},
+		{name: "missing, protected and under a grant", granted: true, protected: true, wantCreated: true},
+		{name: "its parent is missing too", granted: true, protected: true, wantCreated: true, below: "share"},
+		{name: "no grant covers it", protected: true},
+		{name: "no longer protected (override_deny, learn mode)", granted: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()
-			dir := filepath.Join(parent, "helper")
+			dir := filepath.Join(parent, tc.below, "helper")
 			g := &Grants{}
 			if tc.granted {
 				g.AllowPaths = []string{parent}
