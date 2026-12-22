@@ -313,6 +313,8 @@ func writeIntentSandboxProfile(t *testing.T, home string, h harnessConfig) {
 	if err := os.WriteFile(filepath.Join(profDir, "default.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The profile grants the whole data base, which the workdir data scope refuses.
+	setLauncherDataScope(t, home, "global")
 }
 
 // runAgentWithEnv is runAgent with extra env vars for the omac subprocess.
