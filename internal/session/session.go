@@ -78,10 +78,7 @@ func list(h config.Harness, workdir string, claudeRoot, codexRoot, copilotDB, co
 		return nil, ErrUnsupported
 	}
 	workdir = filepath.Clean(workdir)
-	var (
-		sessions []Session
-		err      error
-	)
+	var sessions []Session
 	switch h.Session.ListKind {
 	case config.SessionListClaudeFiles:
 		sessions = listClaude(workdir, claudeRoot)
@@ -103,7 +100,7 @@ func list(h config.Harness, workdir string, claudeRoot, codexRoot, copilotDB, co
 			filtered = append(filtered, s)
 		}
 	}
-	return filtered, err
+	return filtered, nil
 }
 
 // KnownIDs returns the set of session IDs that already exist for workdir
