@@ -86,7 +86,7 @@ Under omac's built-in sandbox, each workdir gets a data home of its own. omac se
 ~/.local/share/omac/workdirs/<hash of the workdir path>/data
 ```
 
-omac grants the agent this folder read-write. It grants neither the host's OpenCode data nor the folder of another workdir, and it refuses to start when a sandbox profile grant would reach them. So each workdir has its own OpenCode database. An agent started in `~/work/a` gets no grant on the chats of `~/work/b`, and the OpenCode in `~/work/a` does not see the tasks that an OpenCode in `~/work/b` is still working on, so it cannot take them over. omac's end-to-end tests check this with real OpenCode services on Linux; they have not yet run on macOS.
+omac grants the agent this folder read-write. It grants neither the host's OpenCode data nor the folder of another workdir, and it refuses to start when a sandbox profile grant would reach them. So each workdir has its own OpenCode database. An agent started in `~/work/a` gets no grant on the chats of `~/work/b`, and the OpenCode in `~/work/a` does not see the tasks that an OpenCode in `~/work/b` is still working on, so it cannot take them over. omac's tests check this with real OpenCode services on Linux. On macOS they check the sandbox rules and launches with a stand-in agent; the tests with real OpenCode services have not run there yet.
 
 What to expect:
 
