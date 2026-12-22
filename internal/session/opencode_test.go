@@ -221,8 +221,8 @@ func TestReadOpenCodeFailures(t *testing.T) {
 }
 
 func TestSafeSessionsTitle(t *testing.T) {
-	got := SafeSessions([]Session{{ID: "ses_1", Title: "\x1b[2J👩‍💻 fix‮ parser"}})
-	if want := "[2J👩‍💻 fix parser"; len(got) != 1 || got[0].Title != want {
+	got := SafeSessions([]Session{{ID: "ses_1", Title: "\x1b[2J👩\u200d💻 fix\u202e parser"}})
+	if want := "[2J👩\u200d💻 fix parser"; len(got) != 1 || got[0].Title != want {
 		t.Fatalf("SafeSessions title = %q, want %q", got, want)
 	}
 }
