@@ -35,7 +35,7 @@ func TestNoDirectGoBuildInTests(t *testing.T) {
 	}
 
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) && path != root {
 			return nil
 		}
 		if err != nil {

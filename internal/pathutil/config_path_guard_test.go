@@ -22,7 +22,7 @@ func TestOnlyPathutilBuildsTheConfigFolderPath(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	for _, tree := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(repoRoot, tree), func(path string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, fs.ErrNotExist) && path != filepath.Join(repoRoot, tree) {
 				return nil
 			}
 			if err != nil {

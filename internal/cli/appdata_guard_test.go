@@ -378,7 +378,7 @@ func goPackageDirs(t *testing.T, roots ...string) []string {
 	var dirs []string
 	for _, root := range roots {
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
+			if errors.Is(err, fs.ErrNotExist) && p != root {
 				return nil
 			}
 			if err != nil {
