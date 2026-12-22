@@ -98,6 +98,7 @@ func putMktemp(t *testing.T, dir string) {
 // like a folder the sandbox does not grant.
 func TestPlainMktempInASession(t *testing.T) {
 	another, hidden, holdsFolder := filepath.Join(t.TempDir(), "with space"), t.TempDir(), t.TempDir()
+	notExecutable := t.TempDir()
 	for _, dir := range []string{another, filepath.Join(holdsFolder, "mktemp")} {
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -105,6 +106,9 @@ func TestPlainMktempInASession(t *testing.T) {
 	}
 	putMktemp(t, another)
 	putMktemp(t, hidden)
+	if err := os.WriteFile(filepath.Join(notExecutable, "mktemp"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = os.Chmod(hidden, 0o700) })
 	secondWrapper := filepath.Dir(installedMktempShim(t))
 
@@ -117,6 +121,7 @@ func TestPlainMktempInASession(t *testing.T) {
 		"another one behind the system's":      {"/usr/bin:/bin:" + another, false},
 		"another one the session cannot reach": {hidden + ":/usr/bin:/bin", false},
 		"a folder of that name first":          {holdsFolder + ":/usr/bin:/bin", false},
+		"a file that cannot run first":         {notExecutable + ":/usr/bin:/bin", false},
 		"a second wrapper":                     {secondWrapper + ":/usr/bin:/bin", false},
 		"none":                                 {"/bin", false},
 	} {
