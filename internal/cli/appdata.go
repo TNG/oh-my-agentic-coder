@@ -19,7 +19,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
 )
 
-const dataScopeUsage = "Where the agent keeps its application data: workdir (a data folder of its own per workdir) or global (the host's data, ~/.local/share by default). Overrides data.scope in the user config. Default: workdir under omac's sandbox, else global."
+const dataScopeUsage = "Where the agent keeps its application data: workdir (a data folder of its own per workdir, so chats and provider logins start empty there) or global (the host's data, ~/.local/share by default, with your older chats and logins). Overrides data.scope in the user config. Default: workdir under omac's sandbox, else global."
 
 // dataScopeFlag returns the --data-scope value, nil when fs did not get the
 // flag.

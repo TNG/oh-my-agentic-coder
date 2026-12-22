@@ -86,7 +86,7 @@ Under omac's built-in sandbox, each workdir gets a data home of its own. omac se
 ~/.local/share/omac/workdirs/<hash of the workdir path>/data
 ```
 
-omac grants the agent this folder read-write. It grants neither the host's OpenCode data nor the folder of another workdir, and it refuses to start when a sandbox profile grant would reach them. So an agent started in `~/work/a` cannot read or change the chats of `~/work/b`, and it cannot pick up a task that an OpenCode in `~/work/b` is still working on.
+omac grants the agent this folder read-write. It grants neither the host's OpenCode data nor the folder of another workdir, and it refuses to start when a sandbox profile grant would reach them. So each workdir has its own OpenCode database. An agent started in `~/work/a` gets no grant on the chats of `~/work/b`, and the OpenCode in `~/work/a` does not see the tasks that an OpenCode in `~/work/b` is still working on, so it cannot take them over. omac's end-to-end tests check this with real OpenCode services on Linux.
 
 What to expect:
 
@@ -115,11 +115,11 @@ omac takes the first of these that is set:
 
 A project config that sets `data.scope` is an error: a cloned repository must not be able to open the chats of your other projects.
 
-The `workdir` scope needs omac's built-in sandbox. Without it (`--no-sandbox`, a custom launcher, `--no-inner`, or `omac serve` without `--for-opencode-desktop`), the default is `global`. If you ask for `workdir` there, explicitly or in the user config, omac refuses to start instead of falling back.
+The `workdir` scope needs omac's built-in sandbox. Without it (`--no-sandbox`, a custom launcher, or `omac serve` without `--for-opencode-desktop`), the default is `global`. If you ask for `workdir` there, explicitly or in the user config, omac refuses to start instead of falling back. `omac serve --no-inner` starts no agent and refuses `--data-scope` altogether.
 
 ### OpenCode's database and `XDG_DATA_HOME`
 
-To move all application data, set `XDG_DATA_HOME` to an absolute folder before you start omac; the workdir folders then live below it. omac ignores a relative value, as the XDG specification asks. When the agent would still get the relative value, for example with `--no-sandbox`, omac refuses to start an OpenCode session, because OpenCode could keep its data somewhere omac does not look.
+To move all application data, set `XDG_DATA_HOME` to an absolute folder before you start omac; the workdir folders then live below it. With a relative value, every omac command except `omac version` and help stops with `XDG_DATA_HOME must be an absolute path`.
 
 `OPENCODE_DB` selects a different database file. In the `workdir` scope omac refuses any value other than the workdir's own `opencode.db`. To use a specific database, start with `--data-scope global` and an `OPENCODE_DB` that the sandbox profile already lets the agent read and write.
 
