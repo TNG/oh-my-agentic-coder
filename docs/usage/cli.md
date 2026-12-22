@@ -19,7 +19,19 @@ If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configurati
 
 ### omac start
 
-Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. After the session ends, prints a hint with a session ID you can use to resume with `omac continue -s <id>`.
+Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. When an OpenCode session ends, omac prints the command that leads back to it:
+
+```text
+To resume this session: omac --workdir '/home/me/project' continue -s 'ses_123'
+```
+
+If omac can't reliably identify the main OpenCode session on exit, it suggests `omac resume` so you can choose the session yourself:
+
+```text
+To resume a session of this folder: omac --workdir '/home/me/project' resume
+```
+
+Both commands work from any folder. They repeat `--data-scope`, `--sandbox` and `--no-sandbox` when you passed them, so they read the same [application data](../configuration.md#application-data) as the session that ended.
 
 Refuses to start if any skill in the workdir is unregistered, its source files have changed since registration (review and run `omac register` again to fix), or a required config field cannot be resolved.
 
@@ -32,6 +44,7 @@ omac start claude       # specific harness
 |---|---|---|
 | `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended) or `no-sandbox-debug` (removes all isolation, debug only). |
 | `--no-sandbox` | false | Run the harness without sandboxing. Removes all isolation — debug use only. |
+| `--data-scope <scope>` | workdir | Where the agent keeps its chats, logins and logs. `workdir` gives each workdir a data folder of its own, `global` uses the host's data, where chats from before omac separated them are. Overrides `data.scope` in the user config. Without omac's built-in sandbox the default is `global`. See [Application data](../configuration.md#application-data). |
 | `--ephemeral-cache` | false | Use a temporary cache deleted when the session ends. Use this for a clean build environment or when you do not want the agent's package downloads to persist. |
 | `--cache-scope <scope>` | workdir | Which cache to use for the agent's package downloads (npm, pip, cargo, etc.). `global` shares one cache across all your projects, `config` shares it across projects using the same config file, `workdir` gives each project its own isolated cache. See [Cache](../advanced/cache.md). |
 | `--open-port <port>` | — | Allow the sandboxed process to bind and connect on this local TCP port (repeatable) for this session only. Useful for a local dev server or an MCP server the harness talks to. To make it permanent, use `network.open_port` in the grants file — see [Opening a port](../configuration.md#opening-a-port). |
@@ -82,16 +95,19 @@ skills stored in that directory. Add `~/.agents` to the profile's
 
 ### omac continue
 
-Re-enters the most recent session for this workdir or a session with a certain ID (omac prints an `omac continue -s <id>` hint when a session ends).
+Re-enters the most recent session for this workdir or the session with the specified ID.
 
 ```bash
-omac continue              # most recent session
-omac continue -s <id>      # specific session by ID
+omac continue                        # most recent session
+omac continue -s <id>                # specific session by ID
+omac continue --data-scope global    # most recent session in the host's data
 ```
+
+`omac continue`, `omac resume` and `omac serve` take the same `--data-scope` flag as `omac start`. For OpenCode they consider only main sessions started in exactly this workdir, in the data the launch uses. If none matches and the workdir has its own data, the message names `--data-scope global` as the way to older chats.
 
 ### omac resume
 
-Use this when you want to choose from a list of past sessions rather. Shows a numbered picker of recent sessions for the active workdir.
+Use this when you want to choose from a list of past sessions rather than continue the most recent one. Shows a numbered picker of recent sessions for the active workdir. It reads your launcher config and sandbox profile before it lists sessions, so an error in either stops it before the list.
 
 ---
 

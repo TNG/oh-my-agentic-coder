@@ -374,7 +374,9 @@ can and cannot access.
 | Path, variable, or port grant | Access | Why |
 |---|---|---|
 | `<workdir>` | read + write | Your project files |
-| Harness config dirs (e.g. `~/.claude`, `~/.local/share/opencode`, `~/.local/share/opentui`) | read + write | The harness stores its state and credentials here; omac pre-creates declared first-use dirs (e.g. OpenCode's `opentui` tree-sitter grammar cache) before sandbox grant resolution |
+| Harness config dirs (e.g. `~/.claude`; with `--data-scope global` also `~/.local/share/opencode` and `~/.local/share/opentui`) | read + write | The harness stores its state and credentials here; omac pre-creates declared first-use dirs (e.g. OpenCode's `opentui` tree-sitter grammar cache) before sandbox grant resolution |
+| The workdir's data folder (`~/.local/share/omac/workdirs/<hash>/data`, below `$XDG_DATA_HOME` when set) | read + write | The agent's [application data](./configuration.md#application-data) in the default `workdir` scope: OpenCode's chats, logins, logs and snapshots. omac sets `XDG_DATA_HOME` to this folder |
+| Other workdirs' data folders, and the host's `opencode` and `opentui` data folders (`workdir` scope) | **not granted**; a profile grant that reaches them stops the launch | Keeps a session from reading, changing or taking over the chats and running tasks of another workdir. Use `--data-scope global` to work with the host's data |
 | omac-managed tool cache (isolated from `~/.cache`; see [Cache](./advanced/cache.md)) | read + write | Build artifacts and downloaded packages; isolated from your host caches |
 | Language toolchain binaries and managed runtimes (`~/.cargo/bin`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.rustup`, `~/.local/share/uv/python`) | read-only | So installed compilers, build tools, and uv-managed Python interpreters can run. A sandbox profile created before uv support lacks `~/.local/share/uv/python`; add it yourself (see [uv](./advanced/cache.md#uv)), omac doesn't update existing profiles |
 | pnpm home (`~/.local/share/pnpm`, `~/Library/pnpm`) | read-only | So the agent can run `pnpm` at all: the `pnpm` executables, pnpm-installed global tools, and the `pnpm` store live here. |
@@ -541,6 +543,7 @@ any ambient cloud tokens, before the agent starts.
 inside the sandbox.** This is unavoidable, since the harness needs them to
 function. For harnesses like claude-code, the key arrives as an environment
 variable (`ANTHROPIC_API_KEY`). For harnesses like opencode, credentials are
-stored in the harness config directory (`~/.local/share/opencode`), which is
-mounted inside the sandbox. Either way, a sufficiently capable agent could read
+stored in OpenCode's data folder (the workdir's own data folder by default,
+`~/.local/share/opencode` with `--data-scope global`), which is mounted inside
+the sandbox. Either way, a sufficiently capable agent could read
 them. Skill secrets are fully isolated; harness credentials are not.
