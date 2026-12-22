@@ -160,7 +160,7 @@ func checkLookupSource(env *Env, plan sandboxPlan, h config.Harness, noSandbox b
 }
 
 // policyGrantsReadWrite reports whether policy grants path read-write and
-// denies none of it.
+// neither the policy nor the platform baseline denies any of it.
 func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string) bool {
 	if policy == nil {
 		return false
@@ -172,8 +172,13 @@ func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string)
 		}
 		return p
 	}
-	for _, deny := range policy.Filesystem.Deny {
-		if strings.ContainsRune(deny, filepath.Separator) && pathutil.Under(expanded(deny), path) {
+	protected := sandboxprofile.EffectiveProtectedPaths(sandboxprofile.PlatformBaseline(), policy.Filesystem.OverrideDeny)
+	for _, deny := range append(protected, policy.Filesystem.Deny...) {
+		if sandboxprofile.IsBasenameGlob(deny) {
+			if matched, _ := filepath.Match(deny, filepath.Base(path)); matched {
+				return false
+			}
+		} else if pathutil.Under(expanded(deny), path) {
 			return false
 		}
 	}

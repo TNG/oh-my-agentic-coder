@@ -874,6 +874,8 @@ func TestCheckLookupSource(t *testing.T) {
 	oc, _ := config.LookupHarness("opencode")
 	base := filepath.Join(home, ".local", "share")
 	custom := filepath.Join(physicalPath(t, t.TempDir()), "dbs", "review.db")
+	inHome := filepath.Join(home, "dbs", "review.db")
+	inDataHomeOmac := filepath.Join(base, "omac", "dbs", "review.db")
 	global := func(db string) appdata.Source {
 		return appdata.Source{Dir: base, DBPath: db, ReaderRoot: filepath.Dir(db)}
 	}
@@ -893,6 +895,9 @@ func TestCheckLookupSource(t *testing.T) {
 		{name: "without the sandbox", src: global(custom), noSandbox: true},
 		{name: "not granted", src: global(custom), plan: native(sandboxprofile.Filesystem{}), refused: "does not let the agent"},
 		{name: "granted but denied", src: global(custom), plan: native(sandboxprofile.Filesystem{Allow: []string{filepath.Dir(custom)}, Deny: []string{custom}}), refused: "does not let the agent"},
+		{name: "granted but the home folder is denied", src: global(inHome), plan: native(sandboxprofile.Filesystem{Allow: []string{filepath.Dir(inHome)}, Deny: []string{"~"}}), refused: "does not let the agent"},
+		{name: "granted but its name is denied", src: global(custom), plan: native(sandboxprofile.Filesystem{Allow: []string{filepath.Dir(custom)}, Deny: []string{"*.db"}}), refused: "does not let the agent"},
+		{name: "granted but protected by the baseline", src: global(inDataHomeOmac), plan: native(sandboxprofile.Filesystem{Allow: []string{base}}), refused: "does not let the agent"},
 		{name: "external launcher", src: global(custom), plan: sandboxPlan{}, refused: "does not let the agent"},
 		{name: "database in the home folder", src: global(filepath.Join(home, "review.db")), noSandbox: true, refused: "home folder"},
 		{name: "database above the home folder", src: global(filepath.Join(filepath.Dir(home), "review.db")), noSandbox: true, refused: "home folder"},
