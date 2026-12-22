@@ -75,9 +75,16 @@ omac's own folders:
 | `~/.config/omac` | Your settings: globally registered skills, their configuration and approvals, sandbox profiles, preferences | on first use |
 | `~/.cache/omac` | Packages (npm, pip, cargo, ...) that tools downloaded inside the sandbox, kept apart from your normal caches. See [Tool cache](../advanced/cache.md). | on the first session |
 | `~/.local/state/omac` | The sandbox log, `sandbox.log` (on Linux also the audit log and session files, see [Linux](#linux)) | when omac first logs something |
+| `~/.local/share/omac` | What agents stored for each project, such as OpenCode's chats and provider logins. See [Application data](../configuration.md#application-data). | on the first session |
 
 ```bash
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
+```
+
+The next command permanently deletes the OpenCode chats in `~/.local/share/omac`. Skip it if you want to keep them:
+
+```bash
+rm -rf ~/.local/share/omac
 ```
 
 If you set one of these variables, omac uses a different folder. Delete it too:
@@ -87,6 +94,7 @@ If you set one of these variables, omac uses a different folder. Delete it too:
 | `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/omac` | `~/.config/omac` |
 | `XDG_CACHE_HOME` | `$XDG_CACHE_HOME/omac` | `~/.cache/omac` |
 | `XDG_STATE_HOME` | `$XDG_STATE_HOME/omac` | `~/.local/state/omac`, and on macOS `~/Library/Logs/omac` |
+| `XDG_DATA_HOME` | `$XDG_DATA_HOME/omac` | `~/.local/share/omac` |
 
 **Keychain:** secrets of skills, stored under names starting with `omac/`. See [step 1](#1-remove-your-skills-secrets).
 
