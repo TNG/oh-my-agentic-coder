@@ -8,8 +8,8 @@ import (
 )
 
 // runtimeDirBase returns the host-only directory under which omac creates
-// per-session runtime directories. A sandbox gets the facade socket inside
-// one, never the directory itself.
+// per-session runtime directories. The builtin launcher grants a session the
+// facade socket inside one, not the directory.
 //
 //   - Linux: $XDG_RUNTIME_DIR/omac when set, else $HOME/.local/state/omac/run
 //   - macOS: $TMPDIR/omac — launchd sets $TMPDIR to a per-user 0700 directory

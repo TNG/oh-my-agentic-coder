@@ -15,10 +15,7 @@ const NamePrefix = "omac-sandbox-tmp-"
 
 // SuffixEnv makes macOS append its value to the per-user temp and cache
 // directory it reports to a program. Set to a pair's name, the program ends
-// up in the pair. macOS ignores the variable in a program signed with the
-// hardened runtime that lacks the entitlement
-// com.apple.security.cs.allow-dyld-environment-variables, and on some
-// systems in the programs it ships itself.
+// up in the pair. Not every program follows it, see docs/security.md.
 const SuffixEnv = "DIRHELPER_USER_DIR_SUFFIX"
 
 const nameAttempts = 3

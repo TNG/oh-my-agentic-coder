@@ -350,15 +350,7 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	// The cache root sits inside the workdir, so the workdir itself must
-	// stay outside every baseline write tree: on macOS t.TempDir lives
-	// inside one, and the baseline grant would refuse this layout
-	// regardless of the profile.
-	workdir, err := os.MkdirTemp("/tmp", "omac-cli-read-workdir-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(workdir) })
+	workdir := t.TempDir()
 	// A read-only workdir leaves the agent no way to write a cache root
 	// inside it, so the gate must let this layout launch normally. Only
 	// the native sandbox can prove that: its resolved plan policy is what

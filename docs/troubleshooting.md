@@ -286,7 +286,7 @@ command does not find it first on `PATH`:
 
 - A script calls `/usr/bin/mktemp` by its full path, or `command -p mktemp`.
 - The command runs in a login shell (`zsh -l`, `bash -l`). A login shell
-  rebuilds `PATH` and puts `/usr/bin` first.
+  rebuilds `PATH` from `/etc/paths`, which moves the wrapper behind `/usr/bin`.
 - A script sets `PATH` itself.
 
 If another `mktemp` comes before `/usr/bin/mktemp` on the session's `PATH`, for
@@ -334,13 +334,10 @@ uses your per-user temp directory, which a session cannot write (see
 Fix: build with `swift build --build-system native`. Swift marks that build
 system as deprecated, so treat it as a temporary workaround.
 
-You can also give sessions your temp and cache directory again, which
-restores the access they had before omac closed these folders. Run
-`getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_CACHE_DIR` in a
-terminal outside omac and add both paths to `filesystem.allow` in your sandbox
-profile. This weakens the default: the session then reads and changes the temp
-files of every program you run. One of them is `xcrun_db`, which decides which
-programs `git`, `make` and `clang` start, also in a terminal outside omac.
+You can also give sessions your whole temp and cache directory again. This
+weakens the default. The end of
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)
+says how to do it and what a session can then change.
 
 ### A program cannot write to your temp or cache directory (macOS)
 
@@ -360,7 +357,8 @@ to the programs that ship with macOS (see
 Fix: if the tool accepts a path, give it one below `$TMPDIR`. If it needs one
 folder in your temp or cache directory, add that folder to `filesystem.allow`
 in your sandbox profile. As a last resort grant the whole temp directory, as
-described for [swift build](#swift-build-fails-in-the-sandbox-macos).
+described at the end of
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos).
 
 ### An MCP server or other harness-launched tool cannot reach its token or open its port
 

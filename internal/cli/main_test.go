@@ -37,8 +37,7 @@ import (
 // launch tests, because the facade socket path there must stay short.
 //
 // On macOS it creates the sessions' private temp and cache directories below
-// that per-run folder too: inside an omac session the user's own temp and
-// cache directory are closed.
+// that per-run folder too (docs/contributing/testing.md says why).
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
 // (see captureSandboxRun), and as a healthy sidecar (see

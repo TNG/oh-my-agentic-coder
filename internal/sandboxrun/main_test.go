@@ -17,8 +17,8 @@ func TestMain(m *testing.M) {
 }
 
 // runWithTestPrivateTempRoots lets Run create its private temp and cache
-// directory below a per-run folder on macOS: inside an omac session the
-// user's own temp and cache directory are closed.
+// directory below a per-run folder on macOS (docs/contributing/testing.md
+// says why).
 func runWithTestPrivateTempRoots(m *testing.M) int {
 	if runtime.GOOS != "darwin" {
 		return m.Run()

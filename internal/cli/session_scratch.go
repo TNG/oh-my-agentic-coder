@@ -2,8 +2,7 @@ package cli
 
 import "github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 
-// createPrivateTemp is replaced in tests: inside an omac session the user's
-// temp and cache directory are closed.
+// createPrivateTemp is replaced in tests.
 var createPrivateTemp = privatetmp.Create
 
 // newSessionScratch returns the scratch space of one launch. Under omac's
