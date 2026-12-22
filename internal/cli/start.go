@@ -1029,7 +1029,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		}, hintTimeout)
 	}
 
-	code, err := sandbox.ExecWithReadyPIDIn(argv, extra, env.Workdir, onReady)
+	code, err := sandbox.Exec(argv, extra, env.Workdir, onReady)
 	auditor.Emit(audit.SessionStop(code))
 	if ocPin != nil {
 		// Always report a failed save: otherwise the user silently re-picks

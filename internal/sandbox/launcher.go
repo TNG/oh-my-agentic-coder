@@ -248,8 +248,17 @@ func OmacEnvValueNS(namespace, mount, socket string) string {
 	return "http+unix://" + url.PathEscape(socket) + "/" + namespace + "/" + mount
 }
 
-// Exec runs the argv as a child process and waits for it, forwarding stdio
-// and signals.
+// Exec runs the argv as a child process in workdir, with PWD set to it, and
+// waits for it, forwarding stdio and signals. The child inherits omac's
+// environment with extraEnv on top.
+//
+// onReady, if non-nil, runs on a background goroutine with the child's pid
+// (also its process group id) right after the child has started and the
+// terminal has been handed over. This lets serve mode run its control plane
+// and activation loop concurrently with `opencode serve`
+// (docs/contributing/serve-spec.md). onReady must not block indefinitely;
+// it should spin up its goroutines and return. Any teardown it needs on
+// child exit belongs in the caller's own defers.
 //
 // Signal handling:
 //   - When omac runs attached to a terminal, the child is placed in its own
@@ -266,56 +275,23 @@ func OmacEnvValueNS(namespace, mount, socket string) string {
 //
 // Returns the child's exit code in 0..255. A signal-killed child maps to
 // 128+signum, matching shell convention.
-func Exec(argv []string, extraEnv map[string]string) (int, error) {
-	return ExecWithReady(argv, extraEnv, nil)
-}
-
-// ExecWithReady is like Exec but invokes onReady (if non-nil) on a
-// background goroutine immediately after the child has been started (and
-// the terminal handed over), then blocks waiting for the child exactly as
-// Exec does. This lets serve mode run its control plane / activation loop
-// concurrently with `opencode serve` while preserving the signal- and
-// terminal-handling contract of Exec (docs/contributing/serve-spec.md).
-//
-// onReady must not block indefinitely on its own; it should spin up its
-// goroutines and return. Any teardown it needs to do on child exit should
-// be wired via the caller's own defers (the caller still owns the facade
-// and supervisor).
-func ExecWithReady(argv []string, extraEnv map[string]string, onReady func()) (int, error) {
-	var hook func(int)
-	if onReady != nil {
-		hook = func(int) { onReady() }
-	}
-	return ExecWithReadyPID(argv, extraEnv, hook)
-}
-
-// ExecWithReadyPID is ExecWithReady with the child's pid (also its process
-// group id) passed to onReady.
-func ExecWithReadyPID(argv []string, extraEnv map[string]string, onReady func(pid int)) (int, error) {
-	return ExecWithReadyPIDIn(argv, extraEnv, "", onReady)
-}
-
-// ExecWithReadyPIDIn is ExecWithReadyPID with the child started in workdir
-// and PWD set to it; an empty workdir inherits the caller's cwd and PWD.
-func ExecWithReadyPIDIn(argv []string, extraEnv map[string]string, workdir string, onReady func(int)) (int, error) {
-	// Inherit host env, then overlay extras. Appending can leave a key twice
-	// (an inherited value and an extra); os/exec keeps only the last value of
-	// a duplicate key, so the extra wins and the child sees a single entry.
+func Exec(argv []string, extraEnv map[string]string, workdir string, onReady func(pid int)) (int, error) {
+	// Appending can leave a key twice (an inherited value and an extra);
+	// os/exec keeps only the last value of a duplicate key, so the extra wins
+	// and the child sees a single entry.
 	env := os.Environ()
 	for k, v := range extraEnv {
 		env = append(env, k+"="+v)
 	}
-	if workdir != "" {
-		env = append(env, "PWD="+workdir)
-	}
+	env = append(env, "PWD="+workdir)
 	return ExecWithEnv(argv, env, workdir, onReady)
 }
 
 // newChildCmd builds the child command with its stdio, environment and
 // working directory wired. workdir sets the child's cwd; when empty the
-// caller's cwd is inherited (ExecWithReady's behavior). On Linux bwrap
-// re-chdirs inside the namespace via --chdir, but Seatbelt has no such
-// flag, so this is the only place the macOS child's cwd is established —
+// caller's cwd is inherited. On Linux bwrap re-chdirs inside the namespace
+// via --chdir, but Seatbelt has no such flag, so this is the only place the
+// macOS child's cwd is established —
 // without it a relative command like ./gradlew from --workdir won't resolve.
 func newChildCmd(argv []string, env []string, workdir string) *exec.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -333,7 +309,7 @@ func newChildCmd(argv []string, env []string, workdir string) *exec.Cmd {
 	return cmd
 }
 
-// ExecWithEnv is like ExecWithReady but takes the child environment
+// ExecWithEnv is like Exec but takes the child environment
 // verbatim (no host-env inheritance), sets the child's working directory
 // to workdir (empty inherits the caller cwd), and passes the child pid to
 // the onReady hook (the learn-mode recorder samples the child's process

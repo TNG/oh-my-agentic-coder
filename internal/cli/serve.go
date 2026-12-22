@@ -757,7 +757,7 @@ func runServe(args []string, env *Env) int {
 	// the deferred Desktop removal and facade/supervisor/control teardown
 	// then run.
 	desktop.releasePort()
-	code, err := sandbox.ExecWithReadyPIDIn(argv, extra, env.Workdir, func(int) {
+	code, err := sandbox.Exec(argv, extra, env.Workdir, func(int) {
 		if verbose {
 			fmt.Fprintln(env.Stderr, "[verbose] inner command started; control plane live")
 		}

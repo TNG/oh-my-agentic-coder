@@ -204,9 +204,9 @@ func TestOmacTCPEnvValueNS(t *testing.T) {
 	}
 }
 
-// TestExecWithReadyPIDInSetsDirAndPWD runs real children without a shell,
-// which would repair a stale PWD itself, and reads what they print.
-func TestExecWithReadyPIDInSetsDirAndPWD(t *testing.T) {
+// TestExecSetsDirAndPWD runs real children without a shell, which would
+// repair a stale PWD itself, and reads what they print.
+func TestExecSetsDirAndPWD(t *testing.T) {
 	workdir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestExecWithReadyPIDInSetsDirAndPWD(t *testing.T) {
 	os.Stdout = printed
 	ready := make(chan int, 2)
 	for _, argv := range [][]string{{"/bin/pwd", "-P"}, {"/usr/bin/env"}} {
-		if code, err := ExecWithReadyPIDIn(argv, map[string]string{"OMAC_TEST_EXTRA": "kept"}, workdir, func(pid int) { ready <- pid }); code != 0 || err != nil {
+		if code, err := Exec(argv, map[string]string{"OMAC_TEST_EXTRA": "kept"}, workdir, func(pid int) { ready <- pid }); code != 0 || err != nil {
 			os.Stdout = stdout
 			t.Fatalf("%v: code %d, err %v", argv, code, err)
 		}
