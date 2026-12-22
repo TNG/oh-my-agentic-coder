@@ -129,7 +129,7 @@ To move all application data, set `XDG_DATA_HOME` to an absolute folder before y
 
 `OPENCODE_DB` selects a different database file. In the `workdir` scope omac refuses any value other than the workdir's own `opencode.db`. To use a specific database, start with `--data-scope global` and an `OPENCODE_DB` that the sandbox profile already lets the agent read and write.
 
-omac looks up OpenCode sessions in `opencode.db`, the file of OpenCode releases. It refuses a launch whose `inner_cmd` pins another build, such as `bunx opencode-ai@0.0.0-dev-202601011200`, in every data scope, because such a build may use another file name. Pin a release instead, such as `bunx opencode-ai@latest`. A self-built OpenCode that is simply called `opencode` is not detected; for such a build, `omac continue` and `omac resume` may find no sessions.
+omac looks up OpenCode sessions in `opencode.db`, the file of OpenCode releases. It refuses a launch whose `inner_cmd` pins a pre-release, such as `bunx opencode-ai@0.0.0-dev-202601011200`, or a dist-tag other than `latest` and `beta`, such as `@dev`, in every data scope, because such a build may use another file name. Pin a release or a range of releases instead, such as `bunx opencode-ai@latest` or `bunx opencode-ai@^2.5`. A self-built OpenCode that is simply called `opencode` is not detected; for such a build, `omac continue` and `omac resume` may find no sessions.
 
 ## Harness config home
 

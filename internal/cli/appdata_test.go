@@ -738,9 +738,17 @@ func TestOpenCodeDefaultDB(t *testing.T) {
 		{[]string{"bunx", "opencode-ai@beta"}, "opencode.db"},
 		{[]string{"npx", "-y", "opencode-ai@2.5.1"}, "opencode.db"},
 		{[]string{"env", "A=1", "bunx", "@opencode/cli@v2"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@^2.5"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@~2.5"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@2.x"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@2.1.4+build.7"}, "opencode.db"},
+		{[]string{"bunx", "opencode-ai@2.1.4+build-7"}, "opencode.db"},
+		{[]string{"npx", "--package=opencode-ai@>=2.5", "opencode"}, "opencode.db"},
 		{[]string{"bunx", "opencode-ai@0.0.0-dev-202601011200"}, ""},
 		{[]string{"bunx", "opencode-ai@2.1.0-rc.1"}, ""},
+		{[]string{"bunx", "opencode-ai@2.1-rc"}, ""},
 		{[]string{"pnpm", "dlx", "opencode@dev"}, ""},
+		{[]string{"bunx", "@opencode/cli@next"}, ""},
 	} {
 		if got := openCodeDefaultDB(tc.inner); got != tc.want {
 			t.Errorf("openCodeDefaultDB(%v) = %q, want %q", tc.inner, got, tc.want)

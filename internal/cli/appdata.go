@@ -8,9 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
@@ -102,10 +102,6 @@ func childOpenCodeDB(h config.Harness, plan sandboxPlan, filtered bool) *string 
 	return &value
 }
 
-var openCodePackageTag = regexp.MustCompile(`^(?:--package=)?(?:@opencode/cli|opencode(?:-ai)?)@(.+)$`)
-
-var openCodeReleaseTag = regexp.MustCompile(`^(?:latest|beta|v?\d+(?:\.\d+){0,2})$`)
-
 // openCodeDefaultDB is the file name OpenCode gives its database when no
 // OPENCODE_DB reaches it: opencode.db for release builds. It is "" when inner
 // visibly runs another build, such as bunx opencode-ai@0.0.0-dev-202601011200,
@@ -114,12 +110,30 @@ func openCodeDefaultDB(inner []string) string {
 	cmd := openCodeInnerCommand(inner)
 	if len(cmd) > 0 && openCodeWrappers[filepath.Base(cmd[0])] {
 		for _, arg := range cmd[1:] {
-			if m := openCodePackageTag.FindStringSubmatch(arg); m != nil && !openCodeReleaseTag.MatchString(m[1]) {
+			if m := openCodePackageRe.FindStringSubmatch(arg); m != nil && !openCodeReleaseSpec(m[1]) {
 				return ""
 			}
 		}
 	}
 	return "opencode.db"
+}
+
+// openCodeReleaseSpec reports whether spec, the part of a package argument
+// after the @, selects a release: the dist-tags latest and beta, a version
+// without a pre-release part (2.1.4, 2.1.4+build.7) or a range (^2.5, 2.x).
+// npm reads any other spec that starts with a letter as a dist-tag; x stands
+// for any version.
+func openCodeReleaseSpec(spec string) bool {
+	switch {
+	case spec == "latest" || spec == "beta":
+		return true
+	case openCodeSpecRe.MatchString(spec):
+		version, _, _ := strings.Cut(spec, "+")
+		return !strings.Contains(version, "-")
+	default:
+		first := rune(spec[0])
+		return !unicode.IsLetter(first) || first == 'x' || first == 'X'
+	}
 }
 
 // checkLookupSource refuses to search a database outside the folders this
