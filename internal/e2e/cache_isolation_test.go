@@ -1281,16 +1281,8 @@ func TestE2ECacheTools(t *testing.T) {
 			t.Errorf("CARGO_HOME write/read probe failed: %s", out)
 		}
 		for name, marker := range markers {
-			if strings.Contains(out, "CARGO_HOST_"+name+"_DENIED") {
-				continue // denied as expected
-			}
-			// On Linux, t.TempDir() is under /tmp which the baseline
-			// grants writable, so ~/.cargo is readable. The isolation
-			// guarantee is that the files are NOT copied into the
-			// isolated CARGO_HOME (checked below), not that the host
-			// files are denied when home is under a writable temp.
-			if !strings.Contains(out, "CARGO_HOST_"+name+"_READABLE") {
-				t.Errorf("SECURITY: ~/.cargo/%s denial/readable status not reported: %s", name, out)
+			if !strings.Contains(out, "CARGO_HOST_"+name+"_DENIED") {
+				t.Errorf("SECURITY: ~/.cargo/%s is not denied in the session: %s", name, out)
 			}
 			if strings.Contains(out, marker) {
 				t.Errorf("SECURITY: host Cargo marker for %s leaked: %s", name, out)
