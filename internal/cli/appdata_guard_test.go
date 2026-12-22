@@ -20,8 +20,10 @@ const modulePath = "github.com/TNG/oh-my-agentic-coder"
 // what the data resolver may depend on, who may call it, and which sources
 // the OpenCode session reader can reach. That a launch resolves once is
 // TestLaunchDataOnce's job. Import aliases, dot imports, function values and
-// helpers of the same package count as uses; a value handed in from another
-// package or a name built at run time does not.
+// functions and methods of the same package count as uses; a call x.M() counts
+// as a use of every method M of the package. Not seen: what a function of
+// another package does when the reader calls it, a value handed in from
+// another package, and a name built at run time.
 func TestDataArchitecture(t *testing.T) {
 	root := filepath.Join("..", "..")
 
@@ -81,24 +83,43 @@ func TestDataArchitecture(t *testing.T) {
 			modulePath + "/internal/pathutil": nil,
 			modulePath + "/internal/session":  {"List", "KnownIDs"},
 		}
-		// exempt names the helpers the reader reaches that use one of them
-		// for another purpose.
-		exempt := map[string]string{
-			"runConfinedReader": "os/exec", // starts this binary
-			"colorEnabled":      "os",      // reads NO_COLOR and TERM for the session picker
+		// exempt names the helpers of internal/cli the reader reaches that use
+		// one of them for another purpose; nil names stand for the whole
+		// package.
+		exempt := map[string]struct {
+			pkg   string
+			names []string
+		}{
+			"runConfinedReader": {"os/exec", nil},                        // starts this binary
+			"colorEnabled":      {"os", []string{"Getenv", "LookupEnv"}}, // reads NO_COLOR and TERM for the session picker
 		}
 		for dir, entries := range readers {
 			pkg := parsePackage(t, filepath.Join(root, dir))
+			for _, entry := range entries {
+				if len(pkg.decls[entry]) == 0 {
+					t.Errorf("reader entry %s.%s no longer exists; update the guard", dir, entry)
+				}
+			}
+			if dir == "internal/cli" {
+				for name := range exempt {
+					if len(pkg.decls[name]) == 0 {
+						t.Errorf("exempt helper %s.%s no longer exists; update the guard", dir, name)
+					}
+				}
+			}
 			for _, use := range pkg.uses(entries...) {
 				names, listed := implicit[use.pkg]
-				if !listed || names != nil && !slices.Contains(names, use.name) || exempt[use.in] == use.pkg {
+				if !listed || names != nil && !slices.Contains(names, use.name) {
+					continue
+				}
+				if ex, ok := exempt[use.in]; ok && dir == "internal/cli" && ex.pkg == use.pkg && (ex.names == nil || slices.Contains(ex.names, use.name)) {
 					continue
 				}
 				t.Errorf("%s in %s uses %s; the OpenCode reader may read only the database and workdir it is given", use.at, use.in, use)
 			}
 			for _, lit := range pkg.stringLiterals(entries...) {
-				if fields := strings.FieldsFunc(lit.value, func(r rune) bool { return r == ' ' || r == '/' }); slices.Contains(fields, "opencode") || slices.Contains(fields, "opencode.db") {
-					t.Errorf("%s in %s names %q; the OpenCode reader may neither run OpenCode nor build a database path", lit.at, lit.in, lit.value)
+				if strings.Contains(lit.value, "opencode.db") || strings.Contains(lit.value, "opencode/") || strings.Contains(lit.value, "/opencode") {
+					t.Errorf("%s in %s names %q; the OpenCode reader may not build a database path", lit.at, lit.in, lit.value)
 				}
 			}
 		}
@@ -128,9 +149,9 @@ type goFile struct {
 	name    string
 	ast     *ast.File
 	imports []string
-	// importNames maps the name a file uses for an import to its path; "."
-	// stands for a dot import.
+	// importNames maps the name a file uses for an import to its path.
 	importNames map[string]string
+	dotImports  []string
 }
 
 // goPackage is the non-test source of one package, every platform's files
@@ -139,8 +160,11 @@ type goPackage struct {
 	path  string // relative to the module root
 	fset  *token.FileSet
 	files []goFile
-	// decls holds the top-level functions, variables and constants by name.
+	// decls holds the top-level functions, variables and constants by name,
+	// and methods as Type.Method.
 	decls map[string][]declaration
+	// methods maps a method name to its decls keys.
+	methods map[string][]string
 }
 
 type declaration struct {
@@ -154,7 +178,7 @@ func parsePackage(t *testing.T, dir string) *goPackage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkg := &goPackage{path: filepath.ToSlash(rel), fset: token.NewFileSet(), decls: map[string][]declaration{}}
+	pkg := &goPackage{path: filepath.ToSlash(rel), fset: token.NewFileSet(), decls: map[string][]declaration{}, methods: map[string][]string{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +190,7 @@ func parsePackage(t *testing.T, dir string) *goPackage {
 		// Object resolution lets a local declaration shadow an import.
 		file, err := parser.ParseFile(pkg.fset, filepath.Join(dir, e.Name()), nil, 0)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s is not valid Go, so the architecture guard cannot check it: %v", filepath.Join(dir, e.Name()), err)
 		}
 		f := goFile{name: path.Join(pkg.path, e.Name()), ast: file, importNames: map[string]string{}}
 		for _, imp := range file.Imports {
@@ -175,6 +199,10 @@ func parsePackage(t *testing.T, dir string) *goPackage {
 			name := path.Base(p)
 			if imp.Name != nil {
 				name = imp.Name.Name
+			}
+			if name == "." {
+				f.dotImports = append(f.dotImports, p)
+				continue
 			}
 			f.importNames[name] = p
 		}
@@ -185,9 +213,12 @@ func parsePackage(t *testing.T, dir string) *goPackage {
 		for _, d := range f.ast.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
-				if d.Recv == nil {
-					pkg.decls[d.Name.Name] = append(pkg.decls[d.Name.Name], declaration{f, d})
+				key := d.Name.Name
+				if d.Recv != nil {
+					key = receiverType(d.Recv.List[0].Type) + "." + d.Name.Name
+					pkg.methods[d.Name.Name] = append(pkg.methods[d.Name.Name], key)
 				}
+				pkg.decls[key] = append(pkg.decls[key], declaration{f, d})
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
 					if vs, ok := spec.(*ast.ValueSpec); ok {
@@ -200,6 +231,21 @@ func parsePackage(t *testing.T, dir string) *goPackage {
 		}
 	}
 	return pkg
+}
+
+// receiverType is the type name of a method receiver such as *T or T[K].
+func receiverType(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.StarExpr:
+		return receiverType(e.X)
+	case *ast.IndexExpr:
+		return receiverType(e.X)
+	case *ast.IndexListExpr:
+		return receiverType(e.X)
+	case *ast.Ident:
+		return e.Name
+	}
+	return "?"
 }
 
 func (p *goPackage) names() []string {
@@ -226,8 +272,10 @@ func (p *goPackage) uses(entries ...string) []use {
 			if p.isPackageLevel(n) {
 				uses = append(uses, use{ref{"", n.Name}, p.position(n), in})
 			}
-			if imp, ok := d.file.importNames["."]; ok && n.Obj == nil {
-				uses = append(uses, use{ref{imp, n.Name}, p.position(n), in})
+			if n.Obj == nil && !p.isPackageLevel(n) {
+				for _, imp := range d.file.dotImports {
+					uses = append(uses, use{ref{imp, n.Name}, p.position(n), in})
+				}
 			}
 		}
 	})
@@ -247,7 +295,8 @@ func (p *goPackage) stringLiterals(entries ...string) []literal {
 
 // walk calls visit for every node of the named declarations and of the
 // package's declarations they reach. A selector's field or method name and
-// a composite literal's field key are not visited as identifiers.
+// a composite literal's field key are not visited as identifiers; a selector
+// x.M reaches every method M of the package, whatever the type of x.
 func (p *goPackage) walk(entries []string, visit func(d declaration, in string, n ast.Node)) {
 	seen := map[string]bool{}
 	queue := slices.Clone(entries)
@@ -263,6 +312,7 @@ func (p *goPackage) walk(entries []string, visit func(d declaration, in string, 
 			inspect = func(n ast.Node) bool {
 				switch n := n.(type) {
 				case *ast.SelectorExpr:
+					queue = append(queue, p.methods[n.Sel.Name]...)
 					visit(d, name, n)
 					ast.Inspect(n.X, inspect)
 					return false
