@@ -67,6 +67,13 @@ __pycache__/
 *~
 .omo
 
+# Folders that tests create in their package directory and remove again.
+.launch-home-*/
+.data-test-*/
+
+# Local review notes.
+/.review/
+
 # Docusaurus documentation site (website/)
 /website/node_modules/
 /website/build/
