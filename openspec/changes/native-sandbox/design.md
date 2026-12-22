@@ -35,9 +35,9 @@ The launcher template mechanism stays. The default launcher profile changes from
 {{self}} sandbox run --profile default --allow-file {{socket}} --open-port {{tcp_port}} -- {{inner_cmd}} {{inner_args}}
 ```
 
-The launch adds the session's private temp directory with `--private-tmp` and, on macOS, its private cache directory with `--private-cache`.
-
 where `{{self}}` is the running omac executable path. This keeps `internal/sandbox/launcher.go` (template expansion + exec) almost untouched and preserves user-configurable external sandboxes. `omac sandbox run` is also usable standalone for debugging.
+
+The launch adds the session's private temp directory with `--private-tmp` and, on macOS, its private cache directory with `--private-cache`.
 
 *Alternative considered*: in-process launch (no re-exec). Rejected: the supervisor/child split needs a process boundary anyway (proxy must outlive sandbox application; Seatbelt/Landlock are irreversible per process), and the template indirection already exists.
 

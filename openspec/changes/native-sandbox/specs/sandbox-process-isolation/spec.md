@@ -12,7 +12,7 @@ A platform baseline SHALL be granted implicitly:
 - writable device paths (macOS: `/dev`).
 
 The baseline SHALL NOT grant a shared temp or cache folder (`/tmp`, `/var/tmp`, macOS `/var/folders`): host programs, skill sidecars and other sessions keep files there. Each session SHALL instead get temp space of its own, granted read+write at launch and removed when the session ends:
-- macOS: a temp and a cache directory with one random name, below the user's per-user temp and cache directory. `TMPDIR` SHALL name the temp directory. `DIRHELPER_USER_DIR_SUFFIX` SHALL hold the common name, so that a program that asks macOS for the two directories gets the session's. From the rest of the per-user temp directory the session SHALL reach only the file `xcrun_db` and the folder of the `mktemp` wrapper, both read-only, and the facade socket.
+- macOS: a temp and a cache directory with one random name, below the user's per-user temp and cache directory. `TMPDIR` SHALL name the temp directory. `DIRHELPER_USER_DIR_SUFFIX` SHALL hold the common name, so that a program that asks macOS for the two directories gets the session's. From the rest of the per-user temp directory the session SHALL reach only the file `xcrun_db`, the folder of the `mktemp` wrapper and, for a direct `omac sandbox run` with `filesystem.registry_config`, the copy of the registry settings, all read-only, and the facade socket.
 - Linux: a directory in the default temp directory, named by `TMPDIR`. A private per-sandbox tmpfs SHALL be mounted over `/tmp`, so writes there are isolated.
 
 #### Scenario: Own temp space writable by default

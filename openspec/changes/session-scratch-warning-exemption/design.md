@@ -46,9 +46,9 @@ not have prevented a read. `docs/security.md` states this gap.
 The audit trail does not lose anything, because the emission happens
 before the skip. `GET /sandbox/denied` stays honest for the same reason.
 
-`omac serve` creates one directory for the whole serve process and shares
-it across the inner sessions it starts, so the exemption covers all of
-them.
+`omac serve` creates the scratch directories once for the whole serve
+process and shares them across the inner sessions it starts, so the
+exemption covers all of them.
 
 ## Rejected alternatives
 
@@ -69,20 +69,20 @@ them.
 
 ## Matching rule
 
-A path is exempt when both the file and the folder that holds it are below
-`scratchRoot`, which is resolved once when the watch starts:
-`pathutil.UnderCanonical(scratchRoot, pathutil.Canonical(path))` and the same
+A path is exempt when the file and the folder that holds it are both below
+the same one of `scratchRoots`, which are resolved once when the watch
+starts: `pathutil.UnderCanonical(root, pathutil.Canonical(path))` and the same
 for `filepath.Dir(path)`. The separator boundary keeps a sibling whose name
 only shares a prefix (`omac-sandbox-tmp-1` versus `omac-sandbox-tmp-10`) out.
-Checking both sides closes the two link directions: a link inside the
+Checking both sides closes the two link directions: a link inside a scratch
 directory that points outside it still warns, and so does a `.env` link in
-the project that points into it. Otherwise an agent could place a `.env` in
+the project that points into one. Otherwise an agent could place a `.env` in
 the project without a warning, and anything later written into that file
 would land in a folder the agent can read.
 
-Re-resolving the root on every tick would let a process with write access
-to the parent replace the directory with a symlink to a broader tree and
-silence warnings there, so the root is pinned at launch.
+Re-resolving the roots on every tick would let a process with write access
+to a parent replace a directory with a symlink to a broader tree and silence
+warnings there, so the roots are pinned at launch.
 
 `startProtectedWatch` refuses a native launch without a scratch directory,
 so a call site cannot lose the exemption by dropping the argument.

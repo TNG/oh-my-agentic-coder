@@ -386,7 +386,7 @@ can and cannot access.
 | Shared skills dirs (`~/.config/agents/skills`, `~/.agents/skills`) | read-only | So the agent can read skill descriptions (`SKILL.md`) |
 | Git config (`~/.gitconfig`, `~/.gitignore_global`) | read-only | Read commit settings and global ignores; write access would affect all your repos |
 | System directories (`/usr`, `/bin`, `/lib`, `/etc`, …) | read-only | OS binaries and libraries needed to run any command (`bash`, `git`, `python`, …) |
-| `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS the agent cannot read or change what host programs, skill sidecars and other sessions keep in `/tmp` and in your per-user temp and cache directory: both are closed except for `xcrun_db`, `omac-shims-<n>`, the facade socket and `/tmp/omac-pty-<random>`, listed below. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
+| `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS the agent cannot read or change what host programs, skill sidecars and other sessions keep in `/tmp` and in your per-user temp and cache directory: both are closed except for `xcrun_db`, `omac-shims-<n>`, the facade socket and `/tmp/omac-pty-<random>`, listed below, and in one case a copy of your registry settings. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
 | `xcrun_db` in your per-user temp directory (macOS) | read-only | The file in which macOS remembers where developer tools are installed. `/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin` read it on every call and print two error lines when they cannot. Under the default profile the agent cannot write it: those commands run the paths listed in it, also outside the sandbox |
 | `omac-shims-<n>` in your per-user temp directory (macOS, one folder per session) | read-only | Holds the wrapper that makes a plain `mktemp` use `$TMPDIR`. omac puts the folder first on the session's `PATH` and deletes it when the session ends. Some calls bypass the wrapper, see [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos) |
 | Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. The builtin sandbox runtime grants only the socket, not the folder around it, which also holds the sidecars' logs. A custom runtime definition (`sandbox.profiles` in `config.yaml`) that still passes `--read {{socket_dir}}` keeps that folder readable: remove the flag. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
@@ -396,7 +396,7 @@ can and cannot access.
 | The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses its own private `service.json` in the per-launch temp dir instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of both dirs stays read + write. On Linux the file is masked when it exists at launch |
 | `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
 | OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
-| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants. Only `omac sandbox run` sets the CLI's diagnostic hint; `no-sandbox-debug` and custom launchers do not set it, so commands may report defaults if their configuration is hidden. The hint does not enforce filesystem access. |
+| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants. Only `omac sandbox run` sets the CLI's diagnostic hint. Without it, for example under `no-sandbox-debug` or a custom runtime definition that runs another program, commands may report defaults if their configuration is hidden. The hint does not enforce filesystem access. |
 | `~/.local/state/omac`, `$XDG_STATE_HOME/omac` when that variable is set, and on macOS `~/Library/Logs/omac` (sandbox log, audit trail) | **blocked** | The agent must not read or change the record of what sessions did; protected in the baseline even under broader grants |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
@@ -423,14 +423,18 @@ session therefore gets one folder of its own in each directory:
 
 From the rest of the two directories it reaches only `xcrun_db`, the
 `omac-shims-<n>` folder and the facade socket, see the
-[access table](#sandbox-access-reference).
+[access table](#sandbox-access-reference). A direct `omac sandbox run` with
+`filesystem.registry_config` can also read the copy of your registry settings
+that omac makes for it (see
+[Private package registries](./configuration.md#private-package-registries)).
 
 omac creates the two folders at launch and deletes them when the session
 ends, for every session in its own sandbox: `omac start`, `omac serve` and a
-direct `omac sandbox run`. Without that sandbox (`--no-sandbox`, a custom
-launcher, or `omac serve --no-inner`, which starts no harness) it creates one
-plain temp folder. There is then no cache folder, the variable described next
-is not set, and nothing is closed.
+direct `omac sandbox run`. Without that sandbox (`--no-sandbox`,
+`--sandbox no-sandbox-debug`, a custom runtime definition in `config.yaml`
+that does not run `omac sandbox run`, or `omac serve --no-inner`, which starts
+no harness) it creates one plain temp folder. There is then no cache folder,
+the variable described next is not set, and omac closes nothing.
 
 Some programs do not read `TMPDIR` but ask macOS for the temp or cache
 directory, for example code that uses Apple's Foundation library, and the
