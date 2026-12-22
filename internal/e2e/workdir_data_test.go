@@ -128,7 +128,7 @@ func TestE2EWorkdirData(t *testing.T) {
 			{name: "ephemeral cache", from: h.a, args: []string{"start", "opencode", "--ephemeral-cache"}},
 			{name: "after cache clear", from: h.a, args: start, before: func(t *testing.T) { h.omacOK(t, h.a, []string{"cache", "clear"}) }},
 			{name: "back from the global scope", from: h.a, args: start, before: func(t *testing.T) {
-				if got := field(h.launch(t, h.a, []string{"start", "opencode", "--data-scope", "global"}, historyScript("global")), "data"); got != h.share {
+				if got := field(h.launch(t, h.a, []string{"start", "opencode", "--data-scope", "global"}, `printf 'data=%s\n' "$XDG_DATA_HOME"`), "data"); got != h.share {
 					t.Fatalf("global scope gave the agent %q, want the host data %s", got, h.share)
 				}
 			}},
