@@ -1,18 +1,13 @@
 package sandboxprofile
 
 import (
-	"path"
+	"maps"
+	"reflect"
 	"slices"
-	"strings"
 	"testing"
-)
 
-// No platform baseline grants a temp tree. A session gets its temp space as
-// an explicit per-launch grant instead: on Linux the scratch directory from
-// {{tmpdir_flags}} plus a private tmpfs over /tmp, on macOS a private temp
-// and cache directory (see internal/privatetmp). A baseline grant would be
-// shared with every other program of the user: host tools, skill sidecars
-// and other sessions keep files in these trees.
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+)
 
 // TestSecurityBaselineDoesNotGrantHostTmp asserts that no platform baseline
 // grants write access to the shared host temp root.
@@ -36,62 +31,82 @@ func TestSecurityBaselineDoesNotGrantHostTmp(t *testing.T) {
 	}
 }
 
-// tempTrees are the folders programs keep temporary and cached files in.
-// The per-user temp and cache directory of macOS both lie in /var/folders,
-// which is /private/var/folders behind a symlink, as /tmp and /var/tmp are
-// /private/tmp and /private/var/tmp. $TMPDIR is the launching process's
-// temp directory: on macOS by default the whole per-user one, on Linux /tmp.
-var tempTrees = []string{
-	"$TMPDIR",
-	"/tmp", "/private/tmp",
-	"/var/tmp", "/private/var/tmp",
-	"/var/folders", "/private/var/folders",
+// notGrants are the list fields that open nothing. Any other list field, a
+// future one included, counts as a grant.
+var notGrants = []string{"ProtectedPaths", "WorkdirProtected", "Deny", "DenyLiteral", "OverrideDeny", "RegistryConfig"}
+
+func grantLists(source string, fields any) map[string][]string {
+	lists := map[string][]string{}
+	value := reflect.ValueOf(fields)
+	for i := range value.NumField() {
+		name := value.Type().Field(i).Name
+		if entries, ok := value.Field(i).Interface().([]string); ok && !slices.Contains(notGrants, name) {
+			lists[source+" "+name] = entries
+		}
+	}
+	return lists
 }
 
-// reachesTree reports whether a baseline entry opens a tree or part of it:
-// the entry is the tree, a folder above it, or a folder inside it.
-func reachesTree(entry, tree string) bool {
-	entry = path.Clean(entry)
-	return entry == tree || entry == "/" || strings.HasPrefix(tree, entry+"/") || strings.HasPrefix(entry, tree+"/")
+const launcherTmp = "/launcher/tmp"
+
+// opensTempTree reports whether a grant entry is a temp tree, a folder above
+// one or a folder inside one. It compares expanded paths, as a launch does:
+// $TMPDIR, ${TMPDIR} and $TMPDIR/.. are all valid entries.
+func opensTempTree(t *testing.T, entry string) bool {
+	t.Helper()
+	path, err := ExpandPath(entry)
+	if err != nil {
+		t.Fatalf("expand %q: %v", entry, err)
+	}
+	return slices.ContainsFunc(append(TempTrees(), launcherTmp), func(tree string) bool {
+		return pathutil.UnderCanonical(tree, path) || pathutil.UnderCanonical(path, tree)
+	})
 }
 
-func TestReachesTree(t *testing.T) {
-	for _, tc := range []struct {
-		entry, tree string
-		want        bool
-	}{
-		{"/tmp", "/tmp", true},
-		{"/tmp/", "/tmp", true},
-		{"/", "/tmp", true},
-		{"/var", "/var/folders", true},
-		{"/private/var/", "/private/var/folders", true},
-		{"/var/folders/ab/T", "/var/folders", true},
-		{"$TMPDIR/sub", "$TMPDIR", true},
-		{"/var/db", "/var/folders", false},
-		{"/tmpfiles", "/tmp", false},
-		{"/usr", "/tmp", false},
+func TestOpensTempTree(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	t.Setenv("TMPDIR", launcherTmp)
+	for entry, want := range map[string]bool{
+		"/tmp":              true,
+		"/tmp/":             true,
+		"/":                 true,
+		"/var":              true,
+		"/private/var/":     true,
+		"/var/folders/ab/T": true,
+		"$TMPDIR":           true,
+		"${TMPDIR}/sub":     true,
+		"$TMPDIR/..":        true,
+		"~/../../tmp":       true,
+		"/var/db":           false,
+		"/tmpfiles":         false,
+		"/usr":              false,
+		"~/.local/bin":      false,
 	} {
-		if got := reachesTree(tc.entry, tc.tree); got != tc.want {
-			t.Errorf("reachesTree(%q, %q) = %t, want %t", tc.entry, tc.tree, got, tc.want)
+		if got := opensTempTree(t, entry); got != want {
+			t.Errorf("opensTempTree(%q) = %t, want %t", entry, got, want)
 		}
 	}
 }
 
 // TestSecurityBaselineGrantsNoTempTree asserts that nothing every default
-// session gets reaches a temp or cache tree, neither for reading nor for
-// writing: not a platform baseline and not the default profile.
+// session gets opens a temp or cache tree: not a platform baseline and not
+// the default profile.
 func TestSecurityBaselineGrantsNoTempTree(t *testing.T) {
-	linux, darwin, profile := linuxBaseline(), darwinBaseline(), DefaultProfile().Filesystem
-	for list, entries := range map[string][]string{
-		"linux baseline Read": linux.Read, "linux baseline Write": linux.Write,
-		"darwin baseline Read": darwin.Read, "darwin baseline Write": darwin.Write,
-		"default profile read": profile.Read, "default profile write": profile.Write, "default profile allow": profile.Allow,
-	} {
+	t.Setenv("HOME", "/home/u")
+	t.Setenv("TMPDIR", launcherTmp)
+	lists := grantLists("linux baseline", linuxBaseline())
+	maps.Copy(lists, grantLists("darwin baseline", darwinBaseline()))
+	maps.Copy(lists, grantLists("default profile", DefaultProfile().Filesystem))
+	for _, checked := range []string{"linux baseline Read", "darwin baseline Write", "default profile AllowUnixDir"} {
+		if _, ok := lists[checked]; !ok {
+			t.Errorf("the guard does not look at %s", checked)
+		}
+	}
+
+	for list, entries := range lists {
 		for _, entry := range entries {
-			for _, tree := range tempTrees {
-				if reachesTree(entry, tree) {
-					t.Errorf("%s entry %q reaches the temp tree %s: every session would share it with host programs, skill sidecars and other sessions", list, entry, tree)
-				}
+			if opensTempTree(t, entry) {
+				t.Errorf("%s entry %q opens a temp tree: every session would share it with host programs, skill sidecars and other sessions", list, entry)
 			}
 		}
 	}
