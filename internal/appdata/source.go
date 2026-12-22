@@ -40,7 +40,7 @@ type Source struct {
 // workdir default, and the OpenCode database within it. It does not touch the
 // file system.
 func Resolve(in Input) (Source, error) {
-	if !isCleanAbs(in.Workdir) || !isCleanAbs(in.HostData) {
+	if !IsCleanAbs(in.Workdir) || !IsCleanAbs(in.HostData) {
 		return Source{}, fmt.Errorf("data scope needs clean absolute paths, got workdir %q and host data %q", in.Workdir, in.HostData)
 	}
 	scope, explicit := config.DataScopeWorkdir, false
@@ -131,8 +131,8 @@ func withOpenCodeDB(src Source, in Input) (Source, error) {
 	return src, nil
 }
 
-// isCleanAbs keeps one folder from getting two histories through spellings
-// such as /projects/A/ and /projects/A.
-func isCleanAbs(path string) bool {
+// IsCleanAbs reports whether path is absolute and has a single spelling, so
+// one folder cannot get two histories through /projects/A/ and /projects/A.
+func IsCleanAbs(path string) bool {
 	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }

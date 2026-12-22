@@ -14,7 +14,13 @@ import (
 
 // hostAppDataNames are the folders under the host data base that the
 // workdir data scope replaces with the launch's own data folder.
-var hostAppDataNames = []string{"opencode", "opentui"}
+func hostAppDataNames() []string {
+	var names []string
+	for _, h := range config.AllHarnesses() {
+		names = append(names, h.DataDirs...)
+	}
+	return names
+}
 
 const dataScopeWays = "to move all application data, set XDG_DATA_HOME before starting omac; " +
 	"to use a specific database, pass --data-scope global with an OPENCODE_DB the sandbox may already access"
@@ -27,7 +33,7 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 	if f.DataDir == "" && f.DataDB == "" && f.DataDefaultDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
 		return "", nil
 	}
-	if !isCleanAbs(f.DataDir) || !isCleanAbs(f.DataWorkdir) {
+	if !appdata.IsCleanAbs(f.DataDir) || !appdata.IsCleanAbs(f.DataWorkdir) {
 		return "", fmt.Errorf("data checks need clean absolute --data-dir and --data-workdir, got %q and %q", f.DataDir, f.DataWorkdir)
 	}
 	if actual, err := filepath.EvalSymlinks(workdir); err != nil || actual != f.DataWorkdir {
@@ -116,7 +122,7 @@ func (g *Grants) validateDataAccess() error {
 			if atOrBelow(shared, p) || atOrBelow(p, shared) {
 				return fmt.Errorf("the %s grant on %s reaches %s, where omac keeps the data of every workdir; narrow the grant or choose --data-scope global", grant.kind, p, shared)
 			}
-			for _, name := range hostAppDataNames {
+			for _, name := range hostAppDataNames() {
 				if dir := filepath.Join(host, name); atOrBelow(p, dir) {
 					return fmt.Errorf("the %s grant on %s exposes the host's shared %s data, which this workdir's data folder replaces; remove the grant or choose --data-scope global", grant.kind, p, dir)
 				}
@@ -206,9 +212,4 @@ func dataToolEnv(g *Grants, allowVars []string, getenv func(string) string) map[
 		return nil
 	}
 	return map[string]string{name: dir}
-}
-
-// isCleanAbs reports whether path is absolute and has a single spelling.
-func isCleanAbs(path string) bool {
-	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }
