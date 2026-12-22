@@ -32,11 +32,20 @@ type Dirs struct {
 	Cache string
 }
 
-// Create makes a fresh pair. On macOS the two directories lie in the
-// user's temp and cache directory; elsewhere there is one directory in the
-// default temp directory and no cache directory.
+// Create makes the scratch space of a sandboxed session: on macOS a pair in
+// the user's temp and cache directory, elsewhere a single directory.
 func Create() (Dirs, error) {
 	return create()
+}
+
+// CreateSingle makes one directory in the default temp directory and no
+// cache directory.
+func CreateSingle() (Dirs, error) {
+	dir, err := os.MkdirTemp("", NamePrefix)
+	if err != nil {
+		return Dirs{}, err
+	}
+	return Dirs{Temp: dir}, nil
 }
 
 // CreateIn makes a fresh pair with one random name below the given roots.

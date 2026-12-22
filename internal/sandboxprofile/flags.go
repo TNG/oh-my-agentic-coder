@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 )
 
 // Flags captures the `omac sandbox run` command-line overrides. All
@@ -45,17 +47,6 @@ type Flags struct {
 	// text.
 	PrivateTmp   string // --private-tmp <dir>
 	PrivateCache string // --private-cache <dir>
-}
-
-// privateDirs are granted read-write.
-func (f *Flags) privateDirs() []string {
-	var out []string
-	for _, dir := range []string{f.PrivateTmp, f.PrivateCache} {
-		if dir != "" {
-			out = append(out, dir)
-		}
-	}
-	return out
 }
 
 // validatePrivateDirFlags rejects a handover that cannot name one pair: the
@@ -336,7 +327,8 @@ func Merge(p *Profile, f *Flags) (*Profile, []string) {
 	out := *p // shallow copy; slices below are re-appended, never mutated in place
 	var warnings []string
 
-	out.Filesystem.Allow = appendCopy(p.Filesystem.Allow, slices.Concat(f.Allow, f.AllowFile, f.privateDirs())...)
+	private := privatetmp.Dirs{Temp: f.PrivateTmp, Cache: f.PrivateCache}
+	out.Filesystem.Allow = appendCopy(p.Filesystem.Allow, slices.Concat(f.Allow, f.AllowFile, private.Paths())...)
 	out.Filesystem.Read = appendCopy(p.Filesystem.Read, f.Read...)
 	out.Filesystem.Write = appendCopy(p.Filesystem.Write, f.Write...)
 	out.Filesystem.AllowUnixDir = appendCopy(p.Filesystem.AllowUnixDir, f.AllowUnixDir...)

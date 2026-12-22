@@ -1931,8 +1931,7 @@ func (s *serveServer) baseEnv() map[string]string {
 		"OMAC_FACADE_TOKEN":       s.facadeToken,
 		"OMAC_HARNESS":            s.harness.Name,
 		"OMAC_HARNESS_SKILLS_DIR": s.harness.WorkdirSkillsDir(),
-		// Sandbox-granted temp dir exported as TMPDIR (see start.go and
-		// the builtin profile's {{tmpdir_flags}} grant).
+		// Sandbox-granted temp dir exported as TMPDIR (see start.go).
 		"TMPDIR": s.sandboxTmp,
 	}
 	for k, v := range s.cacheEnv {

@@ -1,10 +1,6 @@
 package cli
 
-import (
-	"os"
-
-	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
-)
+import "github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 
 // createPrivateTemp is replaced in tests: inside an omac session the user's
 // temp and cache directory are closed.
@@ -18,20 +14,18 @@ func newSessionScratch(noSandbox bool, plan sandboxPlan) (privatetmp.Dirs, error
 	if !noSandbox && plan.Native {
 		return createPrivateTemp()
 	}
-	dir, err := os.MkdirTemp("", privatetmp.NamePrefix)
-	if err != nil {
-		return privatetmp.Dirs{}, err
-	}
-	return privatetmp.Dirs{Temp: dir}, nil
+	return privatetmp.CreateSingle()
 }
 
-// injectPrivateTemp hands the pair to `omac sandbox run`. A launch without
-// a cache directory needs no handover: its temp directory is granted by the
-// launcher template.
+// injectPrivateTemp hands the scratch space to `omac sandbox run`, which
+// grants it and points the session at it.
 func injectPrivateTemp(argv []string, scratch privatetmp.Dirs, plan sandboxPlan) []string {
-	if !plan.Native || scratch.Cache == "" {
+	if !plan.Native {
 		return argv
 	}
 	argv = injectSandboxFlag(argv, "--private-tmp", scratch.Temp)
+	if scratch.Cache == "" {
+		return argv
+	}
 	return injectSandboxFlag(argv, "--private-cache", scratch.Cache)
 }

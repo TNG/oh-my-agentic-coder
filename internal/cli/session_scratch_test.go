@@ -8,7 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
 // stubPrivateTemp makes the launch commands get a pair below test folders
@@ -93,8 +97,57 @@ func TestInjectPrivateTemp(t *testing.T) {
 	if got := injectPrivateTemp(argv, pair, sandboxPlan{}); !slices.Equal(got, argv) {
 		t.Errorf("custom launcher argv changed: %v", got)
 	}
-	if got := injectPrivateTemp(argv, privatetmp.Dirs{Temp: pair.Temp}, sandboxPlan{Native: true}); !slices.Equal(got, argv) {
-		t.Errorf("argv changed without a cache directory: %v", got)
+
+	got = injectPrivateTemp(argv, privatetmp.Dirs{Temp: pair.Temp}, sandboxPlan{Native: true})
+	if v, before := flagValue(got, "--private-tmp"); v != pair.Temp || !before {
+		t.Errorf("argv = %v, want --private-tmp %s before -- without a cache directory too", got, pair.Temp)
+	}
+	if slices.Contains(got, "--private-cache") {
+		t.Errorf("argv = %v, want no --private-cache without a cache directory", got)
+	}
+}
+
+// TestBuiltinLaunchGrantsEachPathOnce sends the command line of a builtin
+// launch through the code that turns it into grants. A path granted by two
+// flags has two owners, and changing one of them would go unnoticed.
+func TestBuiltinLaunchGrantsEachPathOnce(t *testing.T) {
+	pair, err := privatetmp.CreateIn(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workdir, runtimeDir := t.TempDir(), t.TempDir()
+	socket := filepath.Join(runtimeDir, "bridge.sock")
+	if err := os.WriteFile(socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	argv, err := sandbox.Expand(config.DefaultLauncherConfig().Sandbox.Profiles["builtin"], sandbox.Inputs{
+		Workdir: workdir, Socket: socket, TCPPort: 4000, InnerCmd: []string{"true"}, TmpDir: pair.Temp,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv = injectPrivateTemp(argv, pair, sandboxPlan{Native: true})
+	flags, err := sandboxprofile.ParseFlags(argv[3:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, _ := sandboxprofile.Merge(&sandboxprofile.Profile{}, flags)
+	grants, err := sandboxrun.ResolveGrants(merged, workdir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readWrite, want := slices.Sorted(slices.Values(grants.AllowPaths)), []string{socket, pair.Temp, pair.Cache}
+	slices.Sort(want)
+	if !slices.Equal(readWrite, want) {
+		t.Errorf("read-write grants = %v, want %v", readWrite, want)
+	}
+	oneWay := slices.Concat(grants.ReadPaths, grants.WritePaths)
+	for _, path := range []string{socket, runtimeDir, pair.Temp, pair.Cache} {
+		if slices.Contains(oneWay, path) {
+			t.Errorf("%s is among the read-only or write-only grants", path)
+		}
 	}
 }
 

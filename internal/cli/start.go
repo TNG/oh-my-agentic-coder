@@ -845,9 +845,8 @@ func runLaunch(env *Env, opts launchOpts) int {
 		"OMAC_VERSION":            env.Version,
 		"OMAC_HARNESS":            harness.Name,
 		"OMAC_HARNESS_SKILLS_DIR": harness.WorkdirSkillsDir(),
-		// Point the inner command at the sandbox-granted temp dir. The
-		// builtin profile grants RW on this path via {{tmpdir_flags}};
-		// exporting it as TMPDIR is what makes Bun-built harnesses
+		// Point the inner command at the sandbox-granted temp dir.
+		// Exporting it as TMPDIR is what makes Bun-built harnesses
 		// (opencode) extract their runtime into a writable, allowed
 		// location.
 		"TMPDIR": sandboxTmp,

@@ -29,8 +29,6 @@ func TestExpand_Builtin(t *testing.T) {
 		self, "sandbox", "run",
 		"--profile", "default",
 		"--allow-file", "/tmp/omac-abc/bridge.sock",
-		"--read", "/tmp/omac-sandbox-tmp-xyz",
-		"--write", "/tmp/omac-sandbox-tmp-xyz",
 		"--open-port", "41017",
 		"--",
 		"opencode", "--model", "opus",
@@ -40,39 +38,18 @@ func TestExpand_Builtin(t *testing.T) {
 	}
 }
 
-// TestExpand_Builtin_NoTmpDir asserts that when no TmpDir is configured, the
+// TestExpand_NoTmpDir asserts that when no TmpDir is configured, the
 // {{tmpdir_flags}} splat vanishes entirely (no `--read ""`/`--write ""`
 // with empty paths, which would hand the sandbox unusable arguments).
-func TestExpand_Builtin_NoTmpDir(t *testing.T) {
-	lc := config.DefaultLauncherConfig()
-	got, err := Expand(lc.Sandbox.Profiles["builtin"], Inputs{
-		Workdir:  "/work",
-		Socket:   "/tmp/omac-abc/bridge.sock",
-		TCPPort:  41017,
-		InnerCmd: []string{"opencode"},
-		// TmpDir intentionally empty.
-	})
+func TestExpand_NoTmpDir(t *testing.T) {
+	custom := config.SandboxProfile{Command: []string{"ext-sandbox", "{{tmpdir_flags}}", "--", "{{inner_cmd}}"}}
+
+	got, err := Expand(custom, Inputs{InnerCmd: []string{"opencode"}})
 	if err != nil {
 		t.Fatalf("Expand: %v", err)
 	}
-	for i, a := range got {
-		if a == "" {
-			t.Fatalf("argv[%d] is an empty string; tmpdir flags leaked: %#v", i, got)
-		}
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatalf("os.Executable: %v", err)
-	}
-	want := []string{
-		self, "sandbox", "run",
-		"--profile", "default",
-		"--allow-file", "/tmp/omac-abc/bridge.sock",
-		"--open-port", "41017",
-		"--",
-		"opencode",
-	}
-	if !reflect.DeepEqual(got, want) {
+
+	if want := []string{"ext-sandbox", "--", "opencode"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Expand mismatch\n got: %#v\nwant: %#v", got, want)
 	}
 }
