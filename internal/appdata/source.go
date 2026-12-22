@@ -97,8 +97,10 @@ func WorkdirDataDir(hostData, workdir string) string {
 
 // withOpenCodeDB resolves OPENCODE_DB against OpenCode's data folder, as
 // OpenCode does for relative names. A value is always a file name, never a URL.
+// The default file name matters only when no OPENCODE_DB reaches OpenCode or
+// when the workdir scope compares the value with its own database.
 func withOpenCodeDB(src Source, in Input) (Source, error) {
-	if name := in.DefaultDB; name != filepath.Base(name) || name == "." || name == ".." {
+	if name := in.DefaultDB; (in.OpenCodeDB == nil || src.Isolated) && (name != filepath.Base(name) || name == "." || name == "..") {
 		return Source{}, fmt.Errorf("%w: default database file name %q is not a plain file name", ErrUnknownDefaultDB, name)
 	}
 	openCodeDir := filepath.Join(src.Dir, "opencode")
