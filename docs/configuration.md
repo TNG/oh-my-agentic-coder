@@ -56,8 +56,8 @@ audit:
   strict: false                     # fail-closed: abort the run if a log write fails
 cache:
   scope: workdir                    # tool cache sharing: workdir (default), config, or global; see Cache
-data:
-  scope: workdir                    # the agent's chats, logins and logs: workdir (default) or global; see Application data
+# data:
+#   scope: global                   # the agent's chats, logins and logs: workdir (default) or global; see Application data
 ```
 
 **`cache.scope`** controls how widely omac's isolated tool cache is shared between projects. It can be overridden per session with `--cache-scope`. See [Cache](./advanced/cache.md) for details.
@@ -115,7 +115,13 @@ omac takes the first of these that is set:
 
 A project config that sets `data.scope` is an error: a cloned repository must not be able to open the chats of your other projects.
 
-The `workdir` scope needs omac's built-in sandbox. Without it (`--no-sandbox`, a custom launcher, or `omac serve` without `--for-opencode-desktop`), the default is `global`. If you ask for `workdir` there, explicitly or in the user config, omac refuses to start instead of falling back. `omac serve --no-inner` starts no agent and refuses `--data-scope` altogether.
+The `workdir` scope needs a launch that can give the agent a data folder of its own. `--no-sandbox`, a custom launcher, `omac serve` without `--for-opencode-desktop`, and `omac serve --for-opencode-desktop --learn` cannot, so there the default is `global`. If you ask for `workdir` there, explicitly or in the user config, omac refuses to start instead of falling back:
+
+```text
+omac serve: data scope: workdir is not possible here: this launch cannot give the agent a data folder of its own (classic serve, learn mode, --no-sandbox or an external launcher); choose --data-scope global or drop data.scope from the user config
+```
+
+`omac serve --no-inner` starts no agent and refuses `--data-scope` altogether.
 
 ### OpenCode's database and `XDG_DATA_HOME`
 

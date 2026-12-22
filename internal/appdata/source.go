@@ -23,7 +23,8 @@ type Input struct {
 	Flag, User, OpenCodeDB *string
 	// CanIsolate reports whether omac's built-in sandbox can confine the
 	// agent to a data folder of its own. It is false for external
-	// launchers, --no-inner, --no-sandbox and classic multi-folder serve.
+	// launchers, --no-inner, --no-sandbox, classic multi-folder serve and
+	// learn mode.
 	CanIsolate, OpenCode bool
 }
 
@@ -59,7 +60,7 @@ func Resolve(in Input) (Source, error) {
 	case in.CanIsolate:
 		src = Source{Dir: WorkdirDataDir(in.HostData, in.Workdir), Isolated: true}
 	case explicit:
-		return Source{}, fmt.Errorf("data scope workdir needs omac's built-in sandbox, which this launch does not use; choose --data-scope global or drop data.scope from the user config")
+		return Source{}, fmt.Errorf("workdir is not possible here: this launch cannot give the agent a data folder of its own (classic serve, learn mode, --no-sandbox or an external launcher); choose --data-scope global or drop data.scope from the user config")
 	default:
 		src = Source{Dir: in.HostData}
 	}

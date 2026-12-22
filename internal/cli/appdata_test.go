@@ -925,6 +925,7 @@ func TestDataScopeRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const noDataFolder = "cannot give the agent a data folder of its own (classic serve, learn mode, --no-sandbox or an external launcher); choose --data-scope global"
 	for _, tc := range []struct {
 		name    string
 		setup   func(t *testing.T, f *dataFixture)
@@ -932,13 +933,14 @@ func TestDataScopeRefusals(t *testing.T) {
 		message string
 		absent  string
 	}{
-		{name: "explicit workdir without omac's sandbox", args: []string{"continue", "--no-sandbox", "--data-scope", "workdir"}, message: "needs omac's built-in sandbox"},
-		{name: "user's workdir without omac's sandbox", args: []string{"resume", "--no-sandbox"}, message: "needs omac's built-in sandbox",
+		{name: "explicit workdir without omac's sandbox", args: []string{"continue", "--no-sandbox", "--data-scope", "workdir"}, message: noDataFolder},
+		{name: "explicit workdir for classic serve", args: []string{"serve", "opencode", "--data-scope", "workdir"}, message: noDataFolder},
+		{name: "user's workdir without omac's sandbox", args: []string{"resume", "--no-sandbox"}, message: noDataFolder,
 			setup: func(t *testing.T, f *dataFixture) { f.setUserScope(t, "workdir") }},
-		{name: "other agent's resume refused before its list", args: []string{"resume", "claude", "--no-sandbox"}, message: "needs omac's built-in sandbox",
+		{name: "other agent's resume refused before its list", args: []string{"resume", "claude", "--no-sandbox"}, message: noDataFolder,
 			setup: func(t *testing.T, f *dataFixture) { f.setUserScope(t, "workdir") }},
 		{name: "OpenCode build of an unknown channel", args: []string{"start"}, message: "Pin a release in inner_cmd", setup: pinDevBuild},
-		{name: "unknown channel behind another refusal", args: []string{"start", "--no-sandbox"}, message: "needs omac's built-in sandbox", absent: "Pin a release",
+		{name: "unknown channel behind another refusal", args: []string{"start", "--no-sandbox"}, message: noDataFolder, absent: "Pin a release",
 			setup: func(t *testing.T, f *dataFixture) {
 				pinDevBuild(t, f)
 				f.setUserScope(t, "workdir")
