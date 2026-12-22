@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -696,7 +697,7 @@ func TestHintFlags(t *testing.T) {
 // A hint for a workdir whose name a shell would split or expand still leads
 // back to that workdir's data.
 func TestOpenCodeHintUnusualWorkdir(t *testing.T) {
-	f := newDataFixtureIn(t, "omac data ?#%'-")
+	f := newDataFixtureIn(t, "omac data $HOME ?#%'-")
 	code, screen, stderr := f.launch(t, "", nil, "continue", "-s", "ses_a", "--inner", f.agent)
 	if code != ExitOK {
 		t.Fatalf("continue = %d\n%s\n%s", code, screen, stderr)
@@ -713,45 +714,18 @@ func TestOpenCodeHintUnusualWorkdir(t *testing.T) {
 	}
 }
 
-// hintArgs returns the arguments after "omac" in a printed hint, read as a
-// POSIX shell reads single quotes and backslashes.
+// hintArgs returns the arguments a shell passes to omac for a printed hint.
 func hintArgs(t *testing.T, hint string) []string {
 	t.Helper()
-	_, cmd, ok := strings.Cut(hint, ": omac ")
+	_, args, ok := strings.Cut(hint, ": omac ")
 	if !ok {
 		t.Fatalf("not a hint: %q", hint)
 	}
-	var (
-		args    []string
-		word    strings.Builder
-		quoted  bool
-		inWord  bool
-		escaped bool
-	)
-	for _, r := range cmd {
-		switch {
-		case escaped:
-			word.WriteRune(r)
-			escaped = false
-		case r == '\\' && !quoted:
-			escaped, inWord = true, true
-		case r == '\'':
-			quoted, inWord = !quoted, true
-		case r == ' ' && !quoted:
-			if inWord {
-				args = append(args, word.String())
-				word.Reset()
-				inWord = false
-			}
-		default:
-			word.WriteRune(r)
-			inWord = true
-		}
+	out, err := exec.Command("/bin/sh", "-c", `printf '%s\0' `+args).Output()
+	if err != nil {
+		t.Fatalf("a shell cannot read the hint %q: %v", hint, err)
 	}
-	if inWord {
-		args = append(args, word.String())
-	}
-	return args
+	return strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 }
 
 func TestOpenCodeDefaultDB(t *testing.T) {

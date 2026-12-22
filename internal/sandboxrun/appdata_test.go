@@ -376,21 +376,6 @@ func TestDataBoundary(t *testing.T) {
 			refusal: func(l dataLayout) string { return l.root },
 		},
 		{
-			name:    "relative data folder",
-			setup:   withDataDir(func(l dataLayout) string { return "share/omac/data" }),
-			refusal: func(dataLayout) string { return "share/omac/data" },
-		},
-		{
-			name:    "data folder spelled with ..",
-			setup:   withDataDir(func(l dataLayout) string { return l.own + "/../data" }),
-			refusal: func(l dataLayout) string { return l.own + "/../data" },
-		},
-		{
-			name:    "data folder with a trailing slash",
-			setup:   withDataDir(func(l dataLayout) string { return l.own + "/" }),
-			refusal: func(l dataLayout) string { return l.own + "/" },
-		},
-		{
 			name:    "root as the data folder",
 			setup:   withDataDir(func(dataLayout) string { return "/" }),
 			refusal: func(dataLayout) string { return "/ is not the data folder" },

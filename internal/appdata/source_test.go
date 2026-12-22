@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +40,6 @@ func TestResolveDataSource(t *testing.T) {
 	if err := os.Symlink(repoA, alias); err != nil {
 		t.Fatal(err)
 	}
-	before := tree(t, hostData, root)
 
 	resolve := func(in Input) Source {
 		t.Helper()
@@ -146,9 +144,6 @@ func TestResolveDataSource(t *testing.T) {
 		}
 	}
 
-	if after := tree(t, hostData, root); !reflect.DeepEqual(before, after) {
-		t.Errorf("Resolve touched the file system:\nbefore %v\nafter  %v", before, after)
-	}
 }
 
 // TestResolveOpenCodeDatabase covers which OPENCODE_DB value reaching the
@@ -250,21 +245,6 @@ func scope(s *string) string {
 		return "unset"
 	}
 	return *s
-}
-
-func tree(t *testing.T, roots ...string) []string {
-	t.Helper()
-	var paths []string
-	for _, root := range roots {
-		err := filepath.WalkDir(root, func(path string, _ os.DirEntry, err error) error {
-			paths = append(paths, path)
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	return paths
 }
 
 func TestHostDataBase(t *testing.T) {

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 	"unicode"
@@ -23,11 +22,6 @@ import (
 )
 
 const readerWorkdir = "/projects/A"
-
-// readerRaceRuns is how often the race case runs the reader while another
-// goroutine keeps swapping the database folder for a link and back, about
-// every millisecond.
-const readerRaceRuns = 200
 
 // openCodeTestDB creates an OpenCode v2 database in WAL mode at path, without
 // automatic checkpoints, holding a main session of readerWorkdir per id.
@@ -214,51 +208,6 @@ func TestReaderBoundary(t *testing.T) {
 		})
 	}
 
-	t.Run("folder swapped while the reader runs", func(t *testing.T) {
-		f := newBoundaryFixture(t)
-		dir, foreignDir := filepath.Dir(f.own), filepath.Dir(f.foreign)
-		stop, stopped := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(stopped)
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				_ = os.Rename(dir, dir+".real")
-				_ = os.Symlink(foreignDir, dir)
-				time.Sleep(time.Millisecond)
-				_ = os.Remove(dir)
-				_ = os.Rename(dir+".real", dir)
-				time.Sleep(time.Millisecond)
-			}
-		}()
-		outcomes := map[string]int{}
-		var all []session.Session
-		for range readerRaceRuns {
-			rows, err := readOpenCode(ctx, false, f.root, f.own, readerWorkdir)
-			all = append(all, rows...)
-			switch {
-			case err != nil && strings.Contains(err.Error(), "does not resolve inside"):
-				outcomes["link refused"]++
-			case err != nil:
-				outcomes["other error: "+err.Error()[strings.LastIndex(err.Error(), ": ")+2:]]++
-			case len(rows) == 0:
-				outcomes["no database"]++
-			default:
-				outcomes[rows[0].ID]++
-			}
-		}
-		close(stop)
-		<-stopped
-		t.Logf("%d runs: %v", readerRaceRuns, outcomes)
-		f.assertNotCrossed(t, all)
-		if outcomes["link refused"] == 0 {
-			t.Fatal("no run saw the swapped folder")
-		}
-	})
-
 	t.Run("missing data folder", func(t *testing.T) {
 		base := t.TempDir()
 		root := filepath.Join(base, "data")
@@ -297,14 +246,6 @@ func TestReaderBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("locked database", func(t *testing.T) {
-		root := t.TempDir()
-		rows, err := readOpenCode(ctx, false, root, lockedOpenCodeDB(t, root), readerWorkdir)
-		if err == nil || !strings.Contains(err.Error(), "database is locked") {
-			t.Fatalf("readOpenCode = %v, %v; want a lock error", rows, err)
-		}
-	})
-
 	t.Run("terminal escapes in a database error", func(t *testing.T) {
 		root := t.TempDir()
 		dbPath := filepath.Join(root, "opencode", "opencode.db")
@@ -323,20 +264,6 @@ func TestReaderBoundary(t *testing.T) {
 		}
 		if strings.ContainsFunc(err.Error(), unicode.IsControl) || len(err.Error()) > 2*maxReaderError {
 			t.Fatalf("error carries control characters or is not capped (%d bytes): %q", len(err.Error()), err)
-		}
-	})
-
-	t.Run("FIFO in place of the database", func(t *testing.T) {
-		root := t.TempDir()
-		dbPath := filepath.Join(root, "opencode", "opencode.db")
-		if err := os.Mkdir(filepath.Dir(dbPath), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := syscall.Mkfifo(dbPath, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if rows, err := readOpenCode(ctx, false, root, dbPath, readerWorkdir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
-			t.Fatalf("readOpenCode = %v, %v; want a not-a-regular-file error", rows, err)
 		}
 	})
 

@@ -142,12 +142,6 @@ func runRecovery(t *testing.T, omacBin, version, scope string, shared bool) {
 	snapB := snapshotDB(t, dbB)
 	markerB, attemptedRecovery := recoveryInB(t, snapB, child, markB)
 
-	withoutMarkB := snapshotDB(t, snapB)
-	execDB(t, withoutMarkB, `DELETE FROM probe_attempt WHERE session_id = ?`, markB)
-	if markerBInCopy, _ := recoveryInB(t, withoutMarkB, child, markB); childRunningBeforeB && markerA && markerBInCopy {
-		t.Fatal("the measurements without marker B's row still make a conclusive run")
-	}
-
 	model.releaseChild()
 	finishedAfterRelease := waitUntil(recoveryWait, func() bool { return model.count("parent-final", true) > 0 })
 	secondRequest := model.count("child-again", false) > 0

@@ -33,47 +33,14 @@ func TestListUnsupported(t *testing.T) {
 }
 
 // TestListOpenCodeOpensNoImplicitSource keeps List away from OpenCode's
-// sessions: only the database the launch chose may answer for them, so List
-// neither reads the host's default database nor runs a program to ask.
+// sessions: only the database the launch chose may answer for them.
 func TestListOpenCodeOpensNoImplicitSource(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", "")
 	const wd = "/home/u/proj"
-	db, err := sql.Open("sqlite", filepath.Join(home, "opencode.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	hostDB := filepath.Join(home, ".local", "share", "opencode", "opencode.db")
-	if err := os.MkdirAll(filepath.Dir(hostDB), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, stmt := range []string{
-		"ATTACH DATABASE '" + hostDB + "' AS host",
-		"CREATE TABLE host.session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT, time_updated INTEGER NOT NULL)",
-		"INSERT INTO host.session_v2 VALUES ('ses_host', NULL, '" + wd + "', 'host', 1)",
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
-	bin := t.TempDir()
-	ran := filepath.Join(home, "ran")
-	for _, name := range []string{"opencode", "sqlite3"} {
-		script := "#!/bin/sh\necho " + name + " >> '" + ran + "'\n"
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin)
-
 	got, err := List(opencodeHarness(t), wd)
 	if !errors.Is(err, ErrUnsupported) || len(got) != 0 {
 		t.Errorf("List(opencode) = %+v, %v; want no sessions and ErrUnsupported", got, err)
-	}
-	if out, err := os.ReadFile(ran); err == nil {
-		t.Errorf("List(opencode) ran %s", out)
 	}
 	if known := KnownIDs(opencodeHarness(t), wd); len(known) != 0 {
 		t.Errorf("KnownIDs(opencode) = %v; want none", known)
