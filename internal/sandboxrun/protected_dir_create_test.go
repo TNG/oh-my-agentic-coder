@@ -11,22 +11,42 @@ import (
 
 func TestCreateMissingProtectedDirs(t *testing.T) {
 	cases := []struct {
-		name        string
-		granted     bool
-		protected   bool
-		wantCreated bool
-		// below is a missing folder between the grant and the protected one.
-		below string
+		name          string
+		granted       bool
+		protected     bool
+		missingParent string
+		inTheWay      func(t *testing.T, parent, dir string)
+		wantCreated   bool
+		wantWarning   bool
 	}{
 		{name: "missing, protected and under a grant", granted: true, protected: true, wantCreated: true},
-		{name: "its parent is missing too", granted: true, protected: true, wantCreated: true, below: "share"},
+		{name: "its parent is missing too", granted: true, protected: true, wantCreated: true, missingParent: "share"},
 		{name: "no grant covers it", protected: true},
 		{name: "no longer protected (override_deny, learn mode)", granted: true},
+		{
+			name: "a file is at its path", granted: true, protected: true,
+			inTheWay: func(t *testing.T, _, dir string) {
+				if err := os.WriteFile(dir, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "its parent is a link to a missing folder", granted: true, protected: true, missingParent: "share", wantWarning: true,
+			inTheWay: func(t *testing.T, parent, _ string) {
+				if err := os.Symlink(filepath.Join(parent, "missing"), filepath.Join(parent, "share")); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()
-			dir := filepath.Join(parent, tc.below, "helper")
+			dir := filepath.Join(parent, tc.missingParent, "helper")
+			if tc.inTheWay != nil {
+				tc.inTheWay(t, parent, dir)
+			}
 			g := &Grants{}
 			if tc.granted {
 				g.AllowPaths = []string{parent}
@@ -35,12 +55,13 @@ func TestCreateMissingProtectedDirs(t *testing.T) {
 				g.ProtectedPaths = []string{dir}
 			}
 
-			if warnings := createMissingProtectedDirs(g, []sandboxprofile.HiddenDir{{Path: dir, Risk: "The agent can then do X."}}); len(warnings) != 0 {
-				t.Fatalf("unexpected warnings: %v", warnings)
+			warnings := createMissingProtectedDirs(g, []sandboxprofile.HiddenDir{{Path: dir, Risk: "The agent can then do X."}})
+			if warned := len(warnings) != 0; warned != tc.wantWarning {
+				t.Fatalf("warnings = %q, want a warning: %v", warnings, tc.wantWarning)
 			}
 
 			fi, err := os.Stat(dir)
-			if created := err == nil; created != tc.wantCreated {
+			if created := err == nil && fi.IsDir(); created != tc.wantCreated {
 				t.Fatalf("created = %v, want %v (stat error: %v)", created, tc.wantCreated, err)
 			}
 			if tc.wantCreated && fi.Mode().Perm() != 0o700 {
