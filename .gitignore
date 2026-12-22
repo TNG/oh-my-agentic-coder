@@ -71,9 +71,6 @@ __pycache__/
 /internal/cli/.launch-home-*/
 /internal/sandboxrun/.data-test-*/
 
-# Local review notes.
-/.review/
-
 # Docusaurus documentation site (website/)
 /website/node_modules/
 /website/build/
