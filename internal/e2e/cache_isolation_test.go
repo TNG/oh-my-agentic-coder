@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1642,6 +1643,14 @@ func needDataTool(t *testing.T, name string) {
 	}
 }
 
+// miseHostEnv keeps mise in the test home when the developer's own MISE_
+// settings point elsewhere.
+func miseHostEnv(home string) []string {
+	return slices.DeleteFunc(withHome(os.Environ(), home), func(entry string) bool {
+		return strings.HasPrefix(entry, "MISE_")
+	})
+}
+
 // TestDataToolDiscovery starts installed programs for real, before and
 // after the workdir data scope moves XDG_DATA_HOME: an installation the
 // profile already lets the agent read stays usable, and a control profile
@@ -1700,6 +1709,62 @@ func TestDataToolDiscovery(t *testing.T) {
 		}
 	})
 
+	t.Run("mise shim", func(t *testing.T) {
+		needDataTool(t, "mise")
+		d := newDataToolHome(t)
+		miseData := filepath.Join(d.share, "mise")
+		miseConfig := filepath.Join(d.home, ".config", "mise")
+		tool := filepath.Join(miseData, "installs", "node", "1.2.3", "bin", "node")
+		for path, content := range map[string]string{
+			tool:                                     "#!/bin/sh\necho mise-tool-ran\n",
+			filepath.Join(miseConfig, "config.toml"): "[tools]\nnode = \"1.2.3\"\n",
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reshim := exec.Command("mise", "reshim")
+		reshim.Env = miseHostEnv(d.home)
+		if out, err := reshim.CombinedOutput(); err != nil {
+			t.Fatalf("mise reshim: %v\n%s", err, out)
+		}
+		shim := filepath.Join(miseData, "shims", "node")
+		if _, err := os.Lstat(shim); err != nil {
+			t.Fatal(err)
+		}
+		program, err := exec.LookPath("mise")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if program, err = filepath.EvalSymlinks(program); err != nil {
+			t.Fatal(err)
+		}
+		readable := []string{miseConfig, filepath.Dir(program)}
+		script := `echo "mise-dir=$MISE_DATA_DIR"; MISE_OFFLINE=1 ` + shim + `; true`
+		for _, tc := range []struct {
+			name      string
+			read      []string
+			usable    bool
+			miseDirTo string
+		}{
+			{name: "granted", read: append([]string{miseData}, readable...), usable: true, miseDirTo: miseData},
+			{name: "control", read: readable},
+		} {
+			for _, isolated := range []bool{false, true} {
+				out := d.run(t, omacBin, tc.read, isolated, nil, "/bin/sh", "-c", script)
+				if got := strings.Contains(out, "mise-tool-ran"); got != tc.usable {
+					t.Errorf("%s profile, data moved %v: mise tool ran = %v, want %v\n%s", tc.name, isolated, got, tc.usable, out)
+				}
+				if isolated && !strings.Contains(out, "mise-dir="+tc.miseDirTo+"\n") {
+					t.Errorf("%s profile: MISE_DATA_DIR is not %q\n%s", tc.name, tc.miseDirTo, out)
+				}
+			}
+		}
+	})
+
 	t.Run("pnpm global program", func(t *testing.T) {
 		needDataTool(t, "pnpm")
 		d := newDataToolHome(t)
@@ -1753,7 +1818,7 @@ func TestDataToolDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		link := exec.Command("mise", "link", "node@omac-probe", filepath.Dir(filepath.Dir(node)))
-		link.Env = withHome(os.Environ(), d.home)
+		link.Env = miseHostEnv(d.home)
 		if out, err := link.CombinedOutput(); err != nil {
 			t.Fatalf("mise link: %v\n%s", err, out)
 		}
