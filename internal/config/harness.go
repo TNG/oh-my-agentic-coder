@@ -313,12 +313,13 @@ func harnessRegistry() []Harness {
 			// the host's copies.
 			SandboxDenyPaths: openCodeHostServiceFiles(),
 			// OpenCode authenticates primarily via auth.json in its data
-			// folder (the launch's data, granted read+write). It also supports several providers'
-			// env-var API keys, but omac does NOT auto-forward them: pushing
-			// every third-party key (Anthropic/OpenAI/OpenRouter/Gemini/Groq)
-			// into the sandbox regardless of which provider is configured is
-			// too broad. A user relying on env-based provider auth declares the
-			// specific key in the profile's environment.allow_vars.
+			// folder (the launch's data, granted read+write). It also
+			// supports several providers' env-var API keys, but omac does
+			// NOT auto-forward them: pushing every third-party key
+			// (Anthropic/OpenAI/OpenRouter/Gemini/Groq) into the sandbox
+			// regardless of which provider is configured is too broad. A
+			// user relying on env-based provider auth declares the specific
+			// key in the profile's environment.allow_vars.
 			NeedsPluginBootstrap: true,
 		},
 		{
