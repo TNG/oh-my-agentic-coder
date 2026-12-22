@@ -27,8 +27,9 @@ type Baseline struct {
 	// they are missing and a grant covers them. The Linux sandbox hides a
 	// protected folder by mounting over it, which needs the folder to exist.
 	// omac does not create paths just to block them; an entry here is the
-	// exception for a folder where another program later places something
-	// that gives code execution outside the sandbox.
+	// exception for a folder where another program may later place something
+	// that the session must never reach: a way to run code outside the
+	// sandbox, or the data of other workdirs.
 	CreatedToHide []HiddenDir
 }
 
@@ -46,6 +47,16 @@ func PlatformBaseline() Baseline {
 		return darwinBaseline()
 	}
 	return linuxBaseline()
+}
+
+// dataHomeOmacDir is the protected entry for <data home>/omac that names the
+// data home omac uses: $XDG_DATA_HOME when set, else ~/.local/share, as in
+// appdata.HostDataBase.
+func dataHomeOmacDir() string {
+	if os.Getenv("XDG_DATA_HOME") != "" {
+		return "$XDG_DATA_HOME/omac"
+	}
+	return "~/.local/share/omac"
 }
 
 // SharedOpenCodePTYDir is the folder where every OpenCode process of the
@@ -260,10 +271,15 @@ func linuxBaseline() Baseline {
 		),
 		WorkdirProtected: workdirProtectedCommon(),
 		// A helper of an OpenCode outside the sandbox appears here when that
-		// OpenCode starts, which can be after the session did.
+		// OpenCode starts, which can be after the session did. The data
+		// folder appears with the first launch in the workdir data scope,
+		// which can be another terminal's launch during this session.
 		CreatedToHide: []HiddenDir{{
 			Path: SharedOpenCodePTYDir(),
 			Risk: "An OpenCode outside the sandbox keeps its shell helper there; if one starts while this session runs, the agent can use it to run commands outside the sandbox.",
+		}, {
+			Path: dataHomeOmacDir(),
+			Risk: "omac keeps the data of every workdir there; if a launch in another workdir creates it while this session runs, the agent can read the chats and provider logins of the workdirs that keep their data apart.",
 		}},
 	}
 }
