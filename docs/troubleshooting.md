@@ -311,6 +311,26 @@ omac's [tool cache](./advanced/cache.md) (`~/.cache/omac`, or `$XDG_CACHE_HOME/o
 
 Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outside the ones the sandbox can write. `--ephemeral-cache` does not help.
 
+### A grant reaches the data of every workdir
+
+```
+omac sandbox: the read-write grant on /home/me reaches /home/me/.local/share/omac, where omac keeps the data of every workdir; narrow the grant or choose --data-scope global
+```
+
+By default each workdir gets its own [application data](./configuration.md#application-data) folder under `~/.local/share/omac`. Your sandbox profile grants a folder that contains all of these, here your home folder, so the agent could read the chats and logins of your other projects. omac does not start. The same happens for a read-only grant, and for a grant on `~/.local` or `~/.local/share`.
+
+A similar message says a grant "exposes the host's shared opencode data". It appears when a profile grants `~/.local/share/opencode` or `~/.local/share/opentui`, the folders that the workdir's own data folder replaces.
+
+Two ways out:
+
+- Narrow the grant in your profile to the folders the agent needs, for example `~/projects` instead of `~`.
+- Keep the profile and use the shared data folder: add `--data-scope global` to the command, or set it for every launch in `~/.config/omac/config.yaml`. The agent then sees the host's chats and logins again.
+
+  ```yaml
+  data:
+    scope: global
+  ```
+
 ### omac prints a `not scanning` notice at launch
 
 omac announces a granted folder when the `.env` scan skips it because its
