@@ -328,7 +328,7 @@ omac sandbox: the read grant on /home/me/.local/share/opencode exposes the host'
 Two ways out:
 
 - Narrow the grant in your profile to the folders the agent needs, for example `~/projects` instead of `~`.
-- Keep the profile and use the shared data folder: add `--data-scope global` to the command, or set it for every launch in `~/.config/omac/config.yaml`. The agent then sees the host's chats and logins again, but not the data folders of your workdirs: omac hides `~/.local/share/omac` in every scope.
+- For a read-only grant, or a grant on `~/.local` or `~/.local/share`: keep the profile and use the shared data folder. Add `--data-scope global` to the command, or set it for every launch in `~/.config/omac/config.yaml`. The agent then sees the host's chats and logins again, but not the data folders of your workdirs: omac hides `~/.local/share/omac` in every scope. A read-write grant on your home folder, as in the example above, still stops the launch, because it also contains omac's tool cache (see [the tool cache is inside a sandbox-writable folder](#omac-start-the-tool-cache-is-inside-a-sandbox-writable-folder)).
 
   ```yaml
   data:
