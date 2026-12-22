@@ -314,21 +314,21 @@ Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outsi
 ### A grant reaches the data of every workdir
 
 ```
-omac sandbox: the read-write grant on /home/me reaches /home/me/.local/share/omac, where omac keeps the data of every workdir; narrow the grant or choose --data-scope global
+omac sandbox: the read grant on /home/me reaches /home/me/.local/share/omac, where omac keeps the data of every workdir; narrow the grant in /home/me/.config/omac/sandbox-profiles/default.json or choose --data-scope global
 ```
 
-By default each workdir gets its own [application data](./configuration.md#application-data) folder under `~/.local/share/omac`. Your sandbox profile grants a folder that contains all of these, here your home folder, so the agent could read the chats and logins of your other projects. omac does not start. The same happens for a read-only grant, and for a grant on `~/.local` or `~/.local/share`.
+By default each workdir gets its own [application data](./configuration.md#application-data) folder under `~/.local/share/omac`. Your sandbox profile grants a folder that contains all of these, here your home folder, so the agent could read the chats and logins of your other projects. omac does not start. The same happens for a grant on `~/.local` or `~/.local/share`. A read-write grant on the home folder stops the launch earlier, with [the message about the tool cache](#omac-start-the-tool-cache-is-inside-a-sandbox-writable-folder), in every data scope.
 
 A similar message appears when a profile grants `~/.local/share/opencode` or `~/.local/share/opentui`, the folders that the workdir's own data folder replaces:
 
 ```
-omac sandbox: the read grant on /home/me/.local/share/opencode exposes the host's shared /home/me/.local/share/opencode data, which this workdir's data folder replaces; remove the grant or choose --data-scope global
+omac sandbox: the read grant on /home/me/.local/share/opencode exposes the host's shared /home/me/.local/share/opencode data, which this workdir's data folder replaces; remove the grant from /home/me/.config/omac/sandbox-profiles/default.json or choose --data-scope global
 ```
 
 Two ways out:
 
-- Narrow the grant in your profile to the folders the agent needs, for example `~/projects` instead of `~`.
-- For a read-only grant, or a grant on `~/.local` or `~/.local/share`: keep the profile and use the shared data folder. Add `--data-scope global` to the command, or set it for every launch in `~/.config/omac/config.yaml`. The agent then sees the host's chats and logins again, but not the data folders of your workdirs: omac hides `~/.local/share/omac` in every scope. A read-write grant on your home folder, as in the example above, still stops the launch, because it also contains omac's tool cache (see [the tool cache is inside a sandbox-writable folder](#omac-start-the-tool-cache-is-inside-a-sandbox-writable-folder)).
+- Narrow the grant in the profile the message names to the folders the agent needs, for example `~/projects` instead of `~`.
+- Keep the profile and use the shared data folder. Add `--data-scope global` to the command, or set it for every launch in `~/.config/omac/config.yaml`. The agent then sees the host's chats and logins again, but not the data folders of your workdirs: omac hides `~/.local/share/omac` in every scope.
 
   ```yaml
   data:

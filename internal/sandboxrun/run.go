@@ -140,6 +140,7 @@ func Run(opts Options) int {
 	}
 	if dataDir != "" {
 		grants.grantData(dataDir)
+		grants.profilePath = profilePath
 	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile

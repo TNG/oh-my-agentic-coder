@@ -119,7 +119,7 @@ func (g *Grants) validateDataAccess() error {
 	}
 	for _, p := range g.ProtectedPaths {
 		if atOrBelow(own, p) {
-			return fmt.Errorf("the deny on %s also hides this workdir's data folder %s; narrow the deny or choose --data-scope global", p, own)
+			return fmt.Errorf("the deny on %s also hides this workdir's data folder %s; narrow the deny in %s or choose --data-scope global", p, own, profileName(g.profilePath))
 		}
 	}
 	for _, grant := range []struct {
@@ -134,11 +134,11 @@ func (g *Grants) validateDataAccess() error {
 				return fmt.Errorf("the %s grant on %s lies inside this workdir's data folder %s, which the agent can already use in full; remove the grant", grant.kind, p, own)
 			}
 			if atOrBelow(shared, p) || atOrBelow(p, shared) {
-				return fmt.Errorf("the %s grant on %s reaches %s, where omac keeps the data of every workdir; narrow the grant or choose --data-scope global", grant.kind, p, shared)
+				return fmt.Errorf("the %s grant on %s reaches %s, where omac keeps the data of every workdir; narrow the grant in %s or choose --data-scope global", grant.kind, p, shared, profileName(g.profilePath))
 			}
 			for _, name := range hostAppDataNames() {
 				if dir := filepath.Join(host, name); atOrBelow(p, dir) {
-					return fmt.Errorf("the %s grant on %s exposes the host's shared %s data, which this workdir's data folder replaces; remove the grant or choose --data-scope global", grant.kind, p, dir)
+					return fmt.Errorf("the %s grant on %s exposes the host's shared %s data, which this workdir's data folder replaces; remove the grant from %s or choose --data-scope global", grant.kind, p, dir, profileName(g.profilePath))
 				}
 			}
 		}
@@ -207,23 +207,33 @@ func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 	return nil
 }
 
-// dataToolEnv keeps the host's uv interpreters findable after the agent's
-// XDG_DATA_HOME moves: uv looks for them under the data home. It points
-// uv at the host folder only when the grants already make it readable and
-// the user's own UV_PYTHON_INSTALL_DIR does not reach the child.
+// hostDataTools are programs that look for their installations under the data
+// home: env names the setting that points one at dir, a folder below the host
+// data base, instead.
+var hostDataTools = []struct{ env, dir string }{
+	{"UV_PYTHON_INSTALL_DIR", "uv/python"},
+	{"MISE_DATA_DIR", "mise"},
+}
+
+// dataToolEnv keeps the host's hostDataTools installations findable after the
+// agent's XDG_DATA_HOME moves. It points a tool at the host folder only when
+// the grants already make that folder readable and the user's own
+// setting does not reach the child.
 func dataToolEnv(g *Grants, allowVars []string, getenv func(string) string) map[string]string {
-	const name = "UV_PYTHON_INSTALL_DIR"
-	if getenv(name) != "" && sandboxprofile.EnvVarMatches(name, allowVars) {
-		return nil
+	env := map[string]string{}
+	for _, tool := range hostDataTools {
+		if getenv(tool.env) != "" && sandboxprofile.EnvVarMatches(tool.env, allowVars) {
+			continue
+		}
+		dir := filepath.Join(hostDataOf(g.DataDir), tool.dir)
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			continue
+		}
+		covers := func(p string) bool { return atOrBelow(dir, p) }
+		readable := slices.ContainsFunc(g.ReadPaths, covers) || slices.ContainsFunc(g.AllowPaths, covers)
+		if readable && !slices.ContainsFunc(g.ProtectedPaths, covers) {
+			env[tool.env] = dir
+		}
 	}
-	dir := filepath.Join(hostDataOf(g.DataDir), "uv", "python")
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return nil
-	}
-	readable := slices.ContainsFunc(append(slices.Clone(g.ReadPaths), g.AllowPaths...), func(p string) bool { return atOrBelow(dir, p) })
-	denied := slices.ContainsFunc(g.ProtectedPaths, func(p string) bool { return atOrBelow(dir, p) })
-	if !readable || denied {
-		return nil
-	}
-	return map[string]string{name: dir}
+	return env
 }

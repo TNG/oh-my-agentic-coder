@@ -223,7 +223,7 @@ func TestDataBoundary(t *testing.T) {
 			setup: func(t *testing.T, l dataLayout) fixture {
 				return fixture{filesystem: map[string]any{"read": []string{l.host}}, flags: l.flags()}
 			},
-			refusal: func(l dataLayout) string { return l.host },
+			refusal: func(l dataLayout) string { return "data.json or choose --data-scope global" },
 		},
 		{
 			name: "write grant on the shared workdirs folder",
@@ -637,59 +637,62 @@ func TestDataEnv(t *testing.T) {
 		}
 	})
 
-	t.Run("uv finds the readable host interpreters", func(t *testing.T) {
-		for _, tc := range []struct {
-			name     string
-			readPy   bool
-			userDir  string
-			allowUV  bool
-			denyUV   bool
-			wantPath func(l dataLayout) string
-		}{
-			{name: "granted", readPy: true, wantPath: func(l dataLayout) string { return filepath.Join(l.host, "uv", "python") }},
-			{name: "control profile without the grant"},
-			{name: "user setting wins", readPy: true, userDir: "/opt/pythons", allowUV: true, wantPath: func(dataLayout) string { return "/opt/pythons" }},
-			{name: "deny_vars wins", readPy: true, denyUV: true},
-			{name: "deny_vars removes the user's value and the fallback alike", readPy: true, userDir: "/opt/pythons", allowUV: true, denyUV: true},
+	t.Run("tools find their readable host installations", func(t *testing.T) {
+		for _, tool := range []struct{ env, dir, private string }{
+			{"UV_PYTHON_INSTALL_DIR", "uv/python", "uv/auth"},
+			{"MISE_DATA_DIR", "mise", "opencode"},
 		} {
-			t.Run(tc.name, func(t *testing.T) {
-				l := newDataLayout(t)
-				python := filepath.Join(l.host, "uv", "python")
-				auth := filepath.Join(l.host, "uv", "auth")
-				for _, dir := range []string{python, auth} {
-					if err := os.MkdirAll(dir, 0o700); err != nil {
-						t.Fatal(err)
+			for _, tc := range []struct {
+				name            string
+				readable        bool
+				userDir         string
+				allowed, denied bool
+				want            func(l dataLayout) string
+			}{
+				{name: "granted", readable: true, want: func(l dataLayout) string { return filepath.Join(l.host, tool.dir) }},
+				{name: "control profile without the grant"},
+				{name: "user setting wins", readable: true, userDir: "/opt/tools", allowed: true, want: func(dataLayout) string { return "/opt/tools" }},
+				{name: "deny_vars wins", readable: true, denied: true},
+				{name: "deny_vars removes the user's value and the fallback alike", readable: true, userDir: "/opt/tools", allowed: true, denied: true},
+			} {
+				t.Run(tool.env+"/"+tc.name, func(t *testing.T) {
+					l := newDataLayout(t)
+					installs := filepath.Join(l.host, tool.dir)
+					private := filepath.Join(l.host, tool.private)
+					for _, dir := range []string{installs, private} {
+						if err := os.MkdirAll(dir, 0o700); err != nil {
+							t.Fatal(err)
+						}
 					}
-				}
-				var filesystem map[string]any
-				if tc.readPy {
-					filesystem = map[string]any{"read": []string{python}}
-				}
-				allow := []string{"PATH", "HOME"}
-				if tc.allowUV {
-					allow = append(allow, "UV_PYTHON_INSTALL_DIR")
-				}
-				environment := map[string]any{"allow_vars": allow}
-				if tc.denyUV {
-					environment["deny_vars"] = []string{"UV_PYTHON_INSTALL_DIR"}
-				}
-				t.Setenv("UV_PYTHON_INSTALL_DIR", tc.userDir)
-				got := launchData(t, l.workdir, filesystem, environment, l.flags())
-				if got.err != nil || !got.childStarted {
-					t.Fatalf("launch refused: %v", got.err)
-				}
-				want := ""
-				if tc.wantPath != nil {
-					want = tc.wantPath(l)
-				}
-				if v := lookupEnv(got.env, "UV_PYTHON_INSTALL_DIR"); v != want {
-					t.Errorf("UV_PYTHON_INSTALL_DIR = %q, want %q", v, want)
-				}
-				read, _ := got.access()
-				if covered(auth, read) {
-					t.Errorf("uv credentials folder %s became readable", auth)
-				}
-			})
+					var filesystem map[string]any
+					if tc.readable {
+						filesystem = map[string]any{"read": []string{installs}}
+					}
+					allow := []string{"PATH", "HOME"}
+					if tc.allowed {
+						allow = append(allow, tool.env)
+					}
+					environment := map[string]any{"allow_vars": allow}
+					if tc.denied {
+						environment["deny_vars"] = []string{tool.env}
+					}
+					t.Setenv(tool.env, tc.userDir)
+					got := launchData(t, l.workdir, filesystem, environment, l.flags())
+					if got.err != nil || !got.childStarted {
+						t.Fatalf("launch refused: %v", got.err)
+					}
+					want := ""
+					if tc.want != nil {
+						want = tc.want(l)
+					}
+					if v := lookupEnv(got.env, tool.env); v != want {
+						t.Errorf("%s = %q, want %q", tool.env, v, want)
+					}
+					if read, _ := got.access(); covered(private, read) {
+						t.Errorf("%s became readable", private)
+					}
+				})
+			}
 		}
 	})
 }
