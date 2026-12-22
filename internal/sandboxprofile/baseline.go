@@ -50,8 +50,7 @@ func PlatformBaseline() Baseline {
 }
 
 // dataHomeOmacDir is the protected entry for <data home>/omac that names the
-// data home omac uses: $XDG_DATA_HOME when set, else ~/.local/share, as in
-// appdata.HostDataBase.
+// data home omac uses: $XDG_DATA_HOME when set, else ~/.local/share.
 func dataHomeOmacDir() string {
 	if os.Getenv("XDG_DATA_HOME") != "" {
 		return "$XDG_DATA_HOME/omac"
@@ -89,9 +88,8 @@ func protectedCommon() []string {
 		"~/.local/state/omac",
 		"$XDG_STATE_HOME/omac",
 		// omac data dir: holds the application data of every workdir
-		// (chats, logins). Both spellings cover every data base omac
-		// uses (appdata.HostDataBase). A workdir-scope launch reaches its
-		// own folder below it; see validateDataAccess in sandboxrun.
+		// (chats, logins). A launch in the workdir data scope lifts it
+		// to reach its own folder below it.
 		"~/.local/share/omac",
 		"$XDG_DATA_HOME/omac",
 		// credentials
@@ -270,10 +268,6 @@ func linuxBaseline() Baseline {
 			"~/.config/BraveSoftware",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
-		// A helper of an OpenCode outside the sandbox appears here when that
-		// OpenCode starts, which can be after the session did. The data
-		// folder appears with the first launch in the workdir data scope,
-		// which can be another terminal's launch during this session.
 		CreatedToHide: []HiddenDir{{
 			Path: SharedOpenCodePTYDir(),
 			Risk: "An OpenCode outside the sandbox keeps its shell helper there; if one starts while this session runs, the agent can use it to run commands outside the sandbox.",

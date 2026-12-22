@@ -55,19 +55,18 @@ func TestE2EWorkdirData(t *testing.T) {
 	t.Run("access from both sandboxes", func(t *testing.T) {
 		homes := map[string]string{"A": h.dataOf(h.a), "B": h.dataOf(h.b), "global": h.share}
 		for _, tc := range []struct {
-			name, from string
-			args       []string
-			writable   string
-			// grantShare adds a read-write grant on the whole data base.
-			grantShare bool
+			name, from    string
+			args          []string
+			writable      string
+			grantDataBase bool
 		}{
 			{name: "control: global scope reaches the host data", from: h.a, args: []string{"--data-scope", "global"}, writable: "global"},
-			{name: "global scope with a grant on the data base", from: h.a, args: []string{"--data-scope", "global"}, writable: "global", grantShare: true},
+			{name: "global scope with a grant on the data base", from: h.a, args: []string{"--data-scope", "global"}, writable: "global", grantDataBase: true},
 			{name: "A", from: h.a, writable: "A"},
 			{name: "B", from: h.b, writable: "B"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				if tc.grantShare {
+				if tc.grantDataBase {
 					writeDefaultProfile(t, h.share)
 					t.Cleanup(func() { writeDefaultProfile(t) })
 				}
