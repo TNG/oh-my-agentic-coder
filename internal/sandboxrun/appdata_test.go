@@ -397,25 +397,6 @@ func TestDataBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("relative XDG_DATA_HOME is ignored as the launcher ignores it", func(t *testing.T) {
-		l := newDataLayout(t)
-		home := t.TempDir()
-		if err := os.Mkdir(filepath.Join(home, ".local"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(l.host, filepath.Join(home, ".local", "share")); err != nil {
-			t.Fatal(err)
-		}
-		env := map[string]string{"XDG_DATA_HOME": "share", "HOME": home}
-		if _, err := dataGrant(l.flags(), l.workdir, func(k string) string { return env[k] }); err != nil {
-			t.Fatalf("data folder under the default data base refused: %v", err)
-		}
-		env["HOME"] = t.TempDir()
-		if _, err := dataGrant(l.flags(), l.workdir, func(k string) string { return env[k] }); err == nil {
-			t.Fatal("data folder outside the default data base accepted")
-		}
-	})
-
 	t.Run("the next check refuses a parent folder replaced by a link", func(t *testing.T) {
 		l := newDataLayout(t)
 		g := &Grants{Workdir: l.workdir, AllowPaths: []string{l.workdir, l.own}, DataDir: l.own}

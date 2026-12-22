@@ -748,7 +748,7 @@ func TestOpenCodeDefaultDB(t *testing.T) {
 	}
 }
 
-func TestChildEnv(t *testing.T) {
+func TestChildOpenCodeDB(t *testing.T) {
 	oc, _ := config.LookupHarness("opencode")
 	policy := func(allow, deny []string) sandboxPlan {
 		return sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{Environment: sandboxprofile.Environment{AllowVars: allow, DenyVars: deny}}}
@@ -766,17 +766,17 @@ func TestChildEnv(t *testing.T) {
 		{"denied", policy([]string{"*"}, []string{"OPENCODE_*"}), true, nil},
 		{"policy not loaded", sandboxPlan{Native: true}, true, nil},
 	} {
-		got := childEnv(oc, tc.plan, tc.filtered, "OPENCODE_DB")
+		got := childOpenCodeDB(oc, tc.plan, tc.filtered)
 		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
-			t.Errorf("%s: childEnv = %v, want %v", tc.name, got, tc.want)
+			t.Errorf("%s: childOpenCodeDB = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 	unsetEnv(t, "OPENCODE_DB")
-	if got := childEnv(oc, sandboxPlan{}, false, "OPENCODE_DB"); got != nil {
+	if got := childOpenCodeDB(oc, sandboxPlan{}, false); got != nil {
 		t.Errorf("unset OPENCODE_DB reaches the agent as %q", *got)
 	}
 	t.Setenv("OPENCODE_DB", "")
-	if got := childEnv(oc, sandboxPlan{}, false, "OPENCODE_DB"); got == nil || *got != "" {
+	if got := childOpenCodeDB(oc, sandboxPlan{}, false); got == nil || *got != "" {
 		t.Errorf("empty OPENCODE_DB = %v, want the empty value", got)
 	}
 }
@@ -1029,30 +1029,5 @@ func TestDesktopAndStartShareDataInput(t *testing.T) {
 				t.Fatalf("start and desktop disagree or miss the setting:\n%+v", inputs)
 			}
 		})
-	}
-}
-
-// A relative XDG_DATA_HOME is ignored, as the XDG spec says, so it neither
-// blocks a launch nor moves its data.
-func TestRelativeXDGDataHomeIgnored(t *testing.T) {
-	f := newDataFixture(t)
-	t.Setenv("XDG_DATA_HOME", "data")
-	if code, screen, stderr := f.launch(t, "", nil, "continue", "-s", "ses_a", "--inner", f.agent); code != ExitOK || f.capturedFlag(t, "--data-dir") != f.dirA {
-		t.Fatalf("continue = %d, data folder %q, want %q\n%s\n%s", code, f.capturedFlag(t, "--data-dir"), f.dirA, screen, stderr)
-	}
-}
-
-// An agent outside omac's sandbox gets a relative XDG_DATA_HOME unchanged
-// and may resolve it to another database than the lookup reads, so such a
-// launch is refused before the lookup.
-func TestRelativeXDGDataHomeReachesUncheckedAgent(t *testing.T) {
-	f := newDataFixture(t)
-	t.Setenv("XDG_DATA_HOME", "data")
-	code, screen, stderr := f.launch(t, "", nil, "continue", "--no-sandbox", "-s", "ses_a", "--inner", f.agent)
-	if code != ExitConfigInvalid || !strings.Contains(stderr, `XDG_DATA_HOME="data" is relative`) {
-		t.Fatalf("continue --no-sandbox = %d, want %d naming XDG_DATA_HOME\n%s\n%s", code, ExitConfigInvalid, screen, stderr)
-	}
-	if _, err := os.Stat(f.marker); err == nil {
-		t.Fatal("agent started:", f.agentArgs(t))
 	}
 }

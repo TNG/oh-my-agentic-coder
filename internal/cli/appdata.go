@@ -70,18 +70,10 @@ func dataInput(env *Env, lc config.LauncherConfig, h config.Harness, plan sandbo
 		CanIsolate: isolatable && plan.Native && !noSandbox,
 		OpenCode:   readsOpenCodeDB(h),
 	}
-	if !in.OpenCode {
-		return in, nil
+	if in.OpenCode {
+		in.DefaultDB = openCodeDefaultDB(inner)
+		in.OpenCodeDB = childOpenCodeDB(h, plan, plan.Native && !noSandbox)
 	}
-	filtered := plan.Native && !noSandbox
-	// Without a data folder of its own the agent gets the host's data home.
-	// It may resolve a relative one against its working folder, while
-	// HostDataBase ignores it and the lookup reads the default.
-	if dataHome := childEnv(h, plan, filtered, "XDG_DATA_HOME"); !in.CanIsolate && dataHome != nil && *dataHome != "" && !filepath.IsAbs(*dataHome) {
-		return appdata.Input{}, fmt.Errorf("XDG_DATA_HOME=%q is relative, so the agent might keep its data elsewhere than %s, where omac looks up sessions; set XDG_DATA_HOME to an absolute folder or unset it", *dataHome, in.HostData)
-	}
-	in.DefaultDB = openCodeDefaultDB(inner)
-	in.OpenCodeDB = childEnv(h, plan, filtered, "OPENCODE_DB")
 	return in, nil
 }
 
@@ -91,11 +83,10 @@ func readsOpenCodeDB(h config.Harness) bool {
 	return h.Session != nil && h.Session.ListKind == config.SessionListOpenCodeSQLite
 }
 
-// childEnv is the value of the host's variable name that reaches the agent,
-// nil when none does. filtered reports whether omac's sandbox filters the
-// environment.
-func childEnv(h config.Harness, plan sandboxPlan, filtered bool, name string) *string {
-	value, ok := os.LookupEnv(name)
+// childOpenCodeDB is the OPENCODE_DB value that reaches the agent, nil when
+// none does. filtered reports whether omac's sandbox filters the environment.
+func childOpenCodeDB(h config.Harness, plan sandboxPlan, filtered bool) *string {
+	value, ok := os.LookupEnv("OPENCODE_DB")
 	if !ok {
 		return nil
 	}
@@ -104,7 +95,7 @@ func childEnv(h config.Harness, plan sandboxPlan, filtered bool, name string) *s
 			return nil
 		}
 		allow := slices.Concat(sandboxprofile.EffectiveAllowVars(plan.Policy.Environment.AllowVars), harnessEnvAllowVars(h, plan))
-		if len(sandboxprofile.FilterEnv([]string{name + "=" + value}, allow, plan.Policy.Environment.DenyVars, nil)) == 0 {
+		if len(sandboxprofile.FilterEnv([]string{"OPENCODE_DB=" + value}, allow, plan.Policy.Environment.DenyVars, nil)) == 0 {
 			return nil
 		}
 	}

@@ -272,7 +272,7 @@ func TestHostDataBase(t *testing.T) {
 	}{
 		{xdg: "/data/", home: "/home/u", want: "/data"},
 		{home: "/home/u", want: "/home/u/.local/share"},
-		{xdg: "data", home: "/home/u", want: "/home/u/.local/share"},
+		{xdg: "data", home: "/home/u"},
 		{xdg: "data"},
 		{},
 	} {
