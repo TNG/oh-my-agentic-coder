@@ -36,9 +36,13 @@ func Create() (Dirs, error) {
 }
 
 // CreateSingle makes one directory in the default temp directory and no
-// cache directory.
+// cache directory. Its path is absolute even when TMPDIR is relative.
 func CreateSingle() (Dirs, error) {
-	dir, err := os.MkdirTemp("", NamePrefix)
+	root, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return Dirs{}, err
+	}
+	dir, err := os.MkdirTemp(root, NamePrefix)
 	if err != nil {
 		return Dirs{}, err
 	}

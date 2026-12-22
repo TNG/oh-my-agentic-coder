@@ -126,6 +126,24 @@ func TestCreateInTwiceGivesDistinctPairs(t *testing.T) {
 	assertPrivateDir(t, second.Cache)
 }
 
+// omac hands the directory to `omac sandbox run` with --private-tmp, which
+// takes only absolute paths.
+func TestCreateSingleIsAbsoluteWithARelativeTMPDIR(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("TMPDIR", ".")
+
+	d, err := CreateSingle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Remove)
+
+	if !filepath.IsAbs(d.Temp) {
+		t.Errorf("Temp = %q, want an absolute path", d.Temp)
+	}
+	assertPrivateDir(t, d.Temp)
+}
+
 func TestSuffixEmptyWithoutCache(t *testing.T) {
 	if got := (Dirs{Temp: "/x/omac-sandbox-tmp-1"}).Suffix(); got != "" {
 		t.Errorf("Suffix() = %q, want empty without a cache directory", got)
