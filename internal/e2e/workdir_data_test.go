@@ -189,6 +189,39 @@ func TestE2EWorkdirData(t *testing.T) {
 		}
 	})
 
+	t.Run("agents start in the workdir scope", func(t *testing.T) {
+		for _, agent := range []harnessConfig{opencodeConfig(), claudeCodeConfig()} {
+			t.Run(agent.Name, func(t *testing.T) {
+				d := newDataToolHome(t)
+				installHarness(t, agent, d.home)
+				version := strings.SplitN(strings.TrimSpace(harnessVersion(t, agent, d.home)), "\n", 2)[0]
+				agentHome := workdirDataHome{omac: h.omac, home: d.home, share: d.share}
+				launch := []string{"start", agent.Name, "--", "--version"}
+				writeProfile := func(extraReads ...string) {
+					profile := sandboxprofile.DefaultProfile()
+					profile.Filesystem.Read = append(append(profile.Filesystem.Read, agent.Sandbox.ExtraReadPaths...), extraReads...)
+					data, err := sandboxprofile.MarshalPretty(profile)
+					if err != nil {
+						t.Fatal(err)
+					}
+					writeFile(t, filepath.Join(d.home, ".config", "omac", "sandbox-profiles", "default.json"), data)
+				}
+
+				writeProfile()
+				if out := agentHome.omacOK(t, d.workdir, launch); !strings.Contains(out, version) {
+					t.Errorf("%s in the workdir scope did not print its version %q:\n%s", agent.Name, version, out)
+				}
+
+				writeProfile(d.home)
+				out, err := agentHome.run(d.workdir, launch)
+				if err == nil || !strings.Contains(out, "where omac keeps the data of every workdir") || strings.Contains(out, version) {
+					t.Errorf("a profile that grants the home folder still started %s (err %v):\n%s", agent.Name, err, out)
+				}
+				t.Logf("%s %s started in the workdir scope and was refused with a home grant", agent.Name, version)
+			})
+		}
+	})
+
 	t.Run("a continued OpenCode session reads and stores its messages", func(t *testing.T) {
 		testOpenCodeContinuation(t, h.omac)
 	})
@@ -226,6 +259,14 @@ func (h workdirDataHome) launch(t *testing.T, dir string, args []string, script 
 
 func (h workdirDataHome) omacOK(t *testing.T, dir string, args []string, env ...string) string {
 	t.Helper()
+	out, err := h.run(dir, args, env...)
+	if err != nil {
+		t.Errorf("omac %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
+	}
+	return out
+}
+
+func (h workdirDataHome) run(dir string, args []string, env ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cacheRunTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, h.omac, args...)
@@ -233,10 +274,7 @@ func (h workdirDataHome) omacOK(t *testing.T, dir string, args []string, env ...
 	cmd.Env = append(append(withHome(os.Environ(), h.home), env...), "PWD="+dir)
 	cmd.Stdin = strings.NewReader("")
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Errorf("omac %s in %s: %v\n%s", strings.Join(args, " "), dir, err, out)
-	}
-	return string(out)
+	return string(out), err
 }
 
 // historyScript prints the agent's data home and appends name to the
