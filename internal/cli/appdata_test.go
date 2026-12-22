@@ -299,12 +299,12 @@ func TestResumeDataHandoff(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name   string
-		deny   bool
-		starts bool
+		name    string
+		deny    bool
+		refusal string // empty: the agent starts
 	}{
-		{name: "unchanged policy starts the agent", starts: true},
-		{name: "policy tightened during selection", deny: true},
+		{name: "unchanged policy starts the agent"},
+		{name: "policy tightened during selection", deny: true, refusal: "also hides this workdir's data folder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDataFixture(t)
@@ -314,11 +314,10 @@ func TestResumeDataHandoff(t *testing.T) {
 					stageProfile(t, f.home, f.profile(f.dirA))
 				}
 			}
-			code, screen, stderr := f.launch(t, "1", onPrompt, "resume", "--inner", f.agent)
-			_, err := os.Stat(f.marker)
-			if started := err == nil; started != tc.starts || (code == ExitOK) != tc.starts {
-				t.Fatalf("agent started = %v, exit %d; want started %v\n%s\n%s", started, code, tc.starts, screen, stderr)
-			}
+			var code int
+			var screen, stderr string
+			sandbox := sandboxStderr(t, func() { code, screen, stderr = f.launch(t, "1", onPrompt, "resume", "--inner", f.agent) })
+			f.wantStart(t, tc.refusal, code, screen, stderr, sandbox)
 		})
 	}
 }
@@ -329,12 +328,12 @@ func TestResumeDataHandoff(t *testing.T) {
 // the sandbox refuses to start it.
 func TestChosenDatabaseFilteredOut(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		drop   bool
-		starts bool
+		name    string
+		drop    bool
+		refusal string // empty: the agent starts
 	}{
-		{name: "OPENCODE_DB still passed", starts: true},
-		{name: "OPENCODE_DB dropped during selection", drop: true},
+		{name: "OPENCODE_DB still passed"},
+		{name: "OPENCODE_DB dropped during selection", drop: true, refusal: "opencode/opencode.db\" (OPENCODE_DB unset), but this launch reads its sessions from"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDataFixture(t)
@@ -347,15 +346,49 @@ func TestChosenDatabaseFilteredOut(t *testing.T) {
 					stageProfile(t, f.home, f.profile(""))
 				}
 			}
-			code, screen, stderr := f.launch(t, "1", onPrompt, "resume", "--data-scope", "global", "--inner", f.agent)
+			var code int
+			var screen, stderr string
+			sandbox := sandboxStderr(t, func() {
+				code, screen, stderr = f.launch(t, "1", onPrompt, "resume", "--data-scope", "global", "--inner", f.agent)
+			})
 			if pickedTitle(screen, "1") != "R" {
 				t.Fatalf("picked %q, want R from %s\n%s", pickedTitle(screen, "1"), review, screen)
 			}
-			_, err := os.Stat(f.marker)
-			if started := err == nil; started != tc.starts || (code == ExitOK) != tc.starts {
-				t.Fatalf("agent started = %v, exit %d; want started %v\n%s\n%s", started, code, tc.starts, screen, stderr)
-			}
+			f.wantStart(t, tc.refusal, code, screen, stderr, sandbox)
 		})
+	}
+}
+
+// sandboxStderr runs launch and returns what omac's sandbox, a child that
+// writes to this process's stderr, printed meanwhile.
+func sandboxStderr(t *testing.T, launch func()) string {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "sandbox-stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	saved := os.Stderr
+	os.Stderr = file
+	defer func() { os.Stderr = saved }()
+	launch()
+	printed, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(printed)
+}
+
+// wantStart checks that the agent started when refusal is empty, and
+// otherwise that omac's sandbox refused it for that reason.
+func (f *dataFixture) wantStart(t *testing.T, refusal string, code int, screen, stderr, sandbox string) {
+	t.Helper()
+	_, err := os.Stat(f.marker)
+	if started := err == nil; started != (refusal == "") || (code == ExitOK) != (refusal == "") {
+		t.Fatalf("agent started = %v, exit %d; want started %v\n%s\n%s\n%s", started, code, refusal == "", screen, stderr, sandbox)
+	}
+	if !strings.Contains(sandbox, refusal) {
+		t.Fatalf("sandbox did not refuse for %q:\n%s", refusal, sandbox)
 	}
 }
 
