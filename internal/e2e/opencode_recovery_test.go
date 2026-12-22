@@ -117,8 +117,11 @@ func runRecovery(t *testing.T, omacBin, version, scope string, shared bool) {
 	})
 
 	addInterruptedSession(t, dbB, wb, markB, version)
+	if hasResumeAttempt(t, dbB, markB) {
+		t.Fatal("marker B got a resume attempt before B started, so it cannot show B's recovery")
+	}
 	waitTUIReady(t, launch(wb), "B")
-	markerB := waitUntil(recoveryWait, func() bool { return hasResumeAttempt(t, dbB, markB) })
+	waitUntil(recoveryWait, func() bool { return hasResumeAttempt(t, dbB, markB) })
 
 	services := openCodeServices(home)
 	var openA, openB []string
@@ -136,14 +139,12 @@ func runRecovery(t *testing.T, omacBin, version, scope string, shared bool) {
 	}
 	sameDatabase := openA[0] == openB[0]
 	snapB := snapshotDB(t, dbB)
-	childSeq, childTried := resumeAttempt(t, snapB, child)
-	markBSeq, _ := resumeAttempt(t, snapB, markB)
-	attemptedRecovery := childTried && childSeq < markBSeq
+	markerB, attemptedRecovery := recoveryInB(t, snapB, child, markB)
 
 	withoutMarkB := snapshotDB(t, snapB)
 	execDB(t, withoutMarkB, `DELETE FROM probe_attempt WHERE session_id = ?`, markB)
-	if _, found := resumeAttempt(t, withoutMarkB, markB); found {
-		t.Fatal("marker B still counts in a copy without its row, so a missing marker would not make the run inconclusive")
+	if markerBInCopy, _ := recoveryInB(t, withoutMarkB, child, markB); childRunningBeforeB && markerA && markerBInCopy {
+		t.Fatal("the measurements without marker B's row still make a conclusive run")
 	}
 
 	model.releaseChild()
@@ -169,6 +170,16 @@ func runRecovery(t *testing.T, omacBin, version, scope string, shared bool) {
 	if !shared && (secondRequest || earlyResult || !finishedAfterRelease) {
 		t.Fatal("unexpected child lifecycle")
 	}
+}
+
+// recoveryInB reads a copy of B's database: markerB tells whether B's
+// recovery ran there, attempted whether it tried to take over the child
+// before it reached marker B.
+func recoveryInB(t *testing.T, snapshot, child, markB string) (markerB, attempted bool) {
+	t.Helper()
+	markSeq, markerB := resumeAttempt(t, snapshot, markB)
+	childSeq, childTried := resumeAttempt(t, snapshot, child)
+	return markerB, markerB && childTried && childSeq < markSeq
 }
 
 func startOpenCodeTUI(t *testing.T, omacBin, home, workdir string, args ...string) *ptyTerminal {
