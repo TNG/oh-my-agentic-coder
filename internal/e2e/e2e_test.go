@@ -1536,6 +1536,13 @@ func writeSandboxProfile(t *testing.T, home string, h harnessConfig, spec *Allow
 	if err := os.WriteFile(filepath.Join(profDir, "default.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The home grant above reaches every workdir's data folder, which omac
+	// refuses in the workdir data scope, and the harness logins these tests
+	// set up live in the home's shared data folder.
+	launcherConfig := filepath.Join(home, ".config", "omac", "config.yaml")
+	if err := os.WriteFile(launcherConfig, []byte("data:\n  scope: global\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Logf("sandbox profile written (derived from DefaultProfile) with %d allow_domain entries, %d allow_vars, open_port %v",
 		len(allowDomains), len(profile.Environment.AllowVars), profile.Network.OpenPort)
 }

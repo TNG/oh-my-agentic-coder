@@ -117,6 +117,15 @@ The `shell` test is not part of the stage table. It makes three `echo hi` calls 
 go test -tags=e2e -run TestOpenCodeShellCallDoesNotStall -v ./internal/e2e/
 ```
 
+Two more tests check that every workdir keeps its own [application data](../configuration.md#application-data). They need no credentials: OpenCode talks to a model stand-in that the test runs on loopback.
+
+- `TestE2EWorkdirData` starts `omac start` and `omac serve` with a shell in place of the agent. It checks which data folders the agent can read and change, and that a workdir finds its data again after a restart, through a symlink, after a branch switch or `omac cache clear`. One part chats with a real OpenCode and continues the chat with `omac continue -s`; that part runs on Linux only.
+- `TestE2EOpenCodeRecovery` starts two OpenCode services in two workdirs while the first one is waiting for a task it delegated. With `--data-scope global` both use one database and the second service tries to take that task over; with the default `workdir` scope it must not. It installs OpenCode 2.4.5 and 2.5.1 as `@opencode/cli` and runs on Linux only.
+
+```bash
+go test -tags=e2e -run 'TestE2EWorkdirData|TestE2EOpenCodeRecovery' -v ./internal/e2e/
+```
+
 **For the `llm` stage:** credentials are read from environment variables at runtime — `internal/e2e/versions.go` declares which variable names, and `.github/workflows/e2e.yml` wires them from GitHub Actions encrypted secrets. When running tests locally, you supply credentials through your own shell environment.
 All harnesses except claude-code use a shared OpenAI-compatible model gateway, trustedtokens.eu (`https://api.trustedtokens.eu/v1`), with `deepseek-ai/DeepSeek-V4.1-Flash-1017` (codex: `zai-org/GLM-5.3`, because codex cannot use DeepSeek's replies on the `/responses` route), because it is cost-effective.
 They read the gateway URL from `SKAINET_INTERNAL` and its key from `SKAINET_TOKEN` (the names predate the switch; CI fills them from the `TRUSTEDTOKENS_TOKEN` secret).
