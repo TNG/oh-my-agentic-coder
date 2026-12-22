@@ -65,8 +65,9 @@ func sharedDataOf(dataDir string) string {
 }
 
 // validateDataAccess confirms that the final grants, program folders
-// included, let the agent write its own data folder and reach no other
-// workdir's data and none of the host data that folder replaces, and fixes
+// included, let the agent write its own data folder, grant nothing inside it
+// separately, and reach no other workdir's data and none of the host data
+// that folder replaces, and fixes
 // the data folder's spellings for the rules. The backends call it right
 // before they turn the grants into rules.
 func (g *Grants) validateDataAccess() error {
@@ -106,8 +107,11 @@ func (g *Grants) validateDataAccess() error {
 		paths []string
 	}{{"read", g.ReadPaths}, {"write", g.WritePaths}, {"read-write", g.AllowPaths}} {
 		for _, p := range grant.paths {
-			if allFormsWithin(p, own) {
+			if rootListed(p, []string{own}) {
 				continue
+			}
+			if insideFolder(p, own) {
+				return fmt.Errorf("the %s grant on %s lies inside this workdir's data folder %s, which the agent can already use in full; remove the grant", grant.kind, p, own)
 			}
 			if atOrBelow(shared, p) || atOrBelow(p, shared) {
 				return fmt.Errorf("the %s grant on %s reaches %s, where omac keeps the data of every workdir; narrow the grant or choose --data-scope global", grant.kind, p, shared)
@@ -126,17 +130,6 @@ func (g *Grants) validateDataAccess() error {
 // and symlink-resolved spellings of both.
 func atOrBelow(p, root string) bool {
 	return rootListed(p, []string{root}) || insideFolder(p, root)
-}
-
-// allFormsWithin reports whether every spelling of p, the one a backend
-// resolves included, lies at or below root.
-func allFormsWithin(p, root string) bool {
-	for _, form := range pathForms(p) {
-		if !atOrBelow(form, root) {
-			return false
-		}
-	}
-	return true
 }
 
 // validateDataEnv confirms that the program the sandbox starts, after any

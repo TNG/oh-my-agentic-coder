@@ -246,6 +246,23 @@ func TestDataBoundary(t *testing.T) {
 			refusal: func(l dataLayout) string { return filepath.Join(l.root, "alias") },
 		},
 		{
+			name: "grant on the own data folder itself",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"allow": []string{l.own}}, flags: l.flags()}
+			},
+		},
+		{
+			name: "grant inside the own data folder",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				inside := filepath.Join(l.own, "opencode")
+				if err := os.Mkdir(inside, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				return fixture{filesystem: map[string]any{"read": []string{inside}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return filepath.Join(l.own, "opencode") + " lies inside" },
+		},
+		{
 			name: "deny over the own data",
 			setup: func(t *testing.T, l dataLayout) fixture {
 				return fixture{filesystem: map[string]any{"deny": []string{filepath.Join(l.host, "omac")}}, flags: l.flags()}
