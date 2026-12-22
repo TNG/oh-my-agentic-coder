@@ -1077,3 +1077,15 @@ func TestDesktopAndStartShareDataInput(t *testing.T) {
 		})
 	}
 }
+
+func TestInjectDataChecksWithoutDefaultDB(t *testing.T) {
+	src := appdata.Source{Dir: "/data", DBPath: "/data/dev.db"}
+	argv := injectDataChecks([]string{"--", "opencode"}, "/work", src, "")
+	flags, err := sandboxprofile.ParseFlags(argv)
+	if err != nil {
+		t.Fatalf("ParseFlags(%q): %v", argv, err)
+	}
+	if !slices.Equal(flags.InnerArgv, []string{"opencode"}) || flags.DataDB != src.DBPath || flags.DataDefaultDB != "" {
+		t.Fatalf("ParseFlags(%q) = inner %q, db %q, default db %q", argv, flags.InnerArgv, flags.DataDB, flags.DataDefaultDB)
+	}
+}

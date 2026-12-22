@@ -307,7 +307,9 @@ func injectDataChecks(argv []string, workdir string, src appdata.Source, default
 	}
 	if src.DBPath != "" {
 		argv = injectSandboxFlag(argv, "--data-db", src.DBPath)
-		argv = injectSandboxFlag(argv, "--data-default-db", defaultDB)
+		if defaultDB != "" {
+			argv = injectSandboxFlag(argv, "--data-default-db", defaultDB)
+		}
 	}
 	return argv
 }
