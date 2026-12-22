@@ -201,7 +201,7 @@ func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath, elsewhere s
 		fmt.Fprintf(env.Stderr, "%s: %s after -- picks a session too; choose it with omac continue -s <id> instead\n", prefix, arg)
 		return false, ExitMisuse
 	}
-	sessions, err := readOpenCode(context.Background(), root, dbPath, env.Workdir)
+	sessions, err := readOpenCode(context.Background(), opts.noSandbox, root, dbPath, env.Workdir)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %v\n", prefix, err)
 		return false, ExitIOError
@@ -260,8 +260,8 @@ func hasSession(sessions []session.Session, id string) bool {
 // confirmOpenCodeSession re-reads the chosen database right before the
 // agent starts, so a session deleted or moved since the selection is not
 // resumed.
-func confirmOpenCodeSession(root, dbPath, workdir, id string) error {
-	sessions, err := readOpenCode(context.Background(), root, dbPath, workdir)
+func confirmOpenCodeSession(unconfined bool, root, dbPath, workdir, id string) error {
+	sessions, err := readOpenCode(context.Background(), unconfined, root, dbPath, workdir)
 	if err != nil {
 		return err
 	}
@@ -320,18 +320,23 @@ func hintFlags(opts launchOpts) []string {
 // printOpenCodeHint tells the user how to get back to this launch's session.
 // Only a main session of the workdir that this launch resumed or the agent
 // reported, and no other, gets `continue -s`; otherwise the hint is resume.
-func printOpenCodeHint(env *Env, src appdata.Source, flags []string, resumed string, reported []string, complete bool) {
+// When the lookup fails, it prints the error, since resume would fail too.
+func printOpenCodeHint(env *Env, src appdata.Source, unconfined bool, flags []string, resumed string, reported []string, complete bool) {
 	if src.DBPath == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hintTimeout)
 	defer cancel()
-	sessions, err := readOpenCode(ctx, src.ReaderRoot, src.DBPath, env.Workdir)
-	if err == nil && len(sessions) == 0 {
+	sessions, err := readOpenCode(ctx, unconfined, src.ReaderRoot, src.DBPath, env.Workdir)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "\nNo resume hint: %v\n", err)
+		return
+	}
+	if len(sessions) == 0 {
 		return
 	}
 	var id string
-	if err == nil && complete {
+	if complete {
 		id = launchSession(sessions, append(reported, resumed))
 	}
 	if id == "" {

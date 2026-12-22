@@ -31,7 +31,7 @@ If omac can't reliably identify the main OpenCode session on exit, it suggests `
 To resume a session of this folder: omac --workdir '/home/me/project' resume
 ```
 
-Both commands work from any folder. They repeat `--data-scope`, `--sandbox` and `--no-sandbox` when you passed them, so they read the same [application data](../configuration.md#application-data) as the session that ended.
+Both commands work from any folder. They repeat `--data-scope`, `--sandbox` and `--no-sandbox` when you passed them, so they read the same [application data](../configuration.md#application-data) as the session that ended. If omac cannot read the OpenCode sessions, it prints the reason after `No resume hint:` instead.
 
 Refuses to start if any skill in the workdir is unregistered, its source files have changed since registration (review and run `omac register` again to fix), or a required config field cannot be resolved.
 

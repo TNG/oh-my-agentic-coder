@@ -526,6 +526,7 @@ func TestOpenCodeHintRoundTrip(t *testing.T) {
 		flags         []string
 		src           *appdata.Source
 		want          string
+		lookupErr     string
 	}{
 		{name: "resumed session and a subagent's report", resumed: "ses_a", reported: []string{"ses_child"}, want: continueA},
 		{name: "reported new session", reported: []string{"ses_new"}, want: "To resume this session: " + openCodeHint(f.workdir, nil, "ses_new")},
@@ -534,8 +535,8 @@ func TestOpenCodeHintRoundTrip(t *testing.T) {
 		{name: "resumed and a new main session", resumed: "ses_a", reported: []string{"ses_new"}, want: resumeA},
 		{name: "report from another database", reported: []string{"ses_b"}, want: resumeA},
 		{name: "too many reports", reported: []string{"ses_new"}, incomplete: true, want: resumeA},
-		{name: "lookup fails", resumed: "ses_a", src: &unreadable, want: resumeA},
-		{name: "database locked by the agent", resumed: "ses_a", src: &locked, want: resumeA},
+		{name: "lookup fails", resumed: "ses_a", src: &unreadable, lookupErr: "not a regular file"},
+		{name: "database locked by another process", resumed: "ses_a", src: &locked, lookupErr: "database is locked"},
 		{name: "flags of the invocation", resumed: "ses_a", flags: []string{"--sandbox", "'my box'", "--data-scope", "workdir"},
 			want: "To resume this session: omac --workdir " + shellQuote(f.workdir) + " continue --sandbox 'my box' --data-scope workdir -s 'ses_a'"},
 	} {
@@ -546,8 +547,13 @@ func TestOpenCodeHintRoundTrip(t *testing.T) {
 			}
 			env, stderr := launchTestEnv(t, f.workdir)
 			start := time.Now()
-			printOpenCodeHint(env, src, tc.flags, tc.resumed, tc.reported, !tc.incomplete)
-			if got := strings.TrimSpace(stderr()); got != tc.want {
+			printOpenCodeHint(env, src, false, tc.flags, tc.resumed, tc.reported, !tc.incomplete)
+			got := strings.TrimSpace(stderr())
+			if tc.lookupErr != "" {
+				if !strings.HasPrefix(got, "No resume hint: OpenCode session lookup: ") || !strings.Contains(got, tc.lookupErr) || strings.Contains(got, "To resume") {
+					t.Fatalf("output = %q, want the lookup error naming %q and no hint", got, tc.lookupErr)
+				}
+			} else if got != tc.want {
 				t.Fatalf("hint = %q\nwant   %q", got, tc.want)
 			}
 			if elapsed := time.Since(start); elapsed > hintTimeout+time.Second {
@@ -772,6 +778,50 @@ func TestChildEnv(t *testing.T) {
 	t.Setenv("OPENCODE_DB", "")
 	if got := childEnv(oc, sandboxPlan{}, false, "OPENCODE_DB"); got == nil || *got != "" {
 		t.Errorf("empty OPENCODE_DB = %v, want the empty value", got)
+	}
+}
+
+// TestOpenCodeLookupWithoutSandbox: continue --no-sandbox and its exit hint
+// read the sessions on a host where omac's sandbox cannot start, while a
+// sandboxed launch there gets the error.
+func TestOpenCodeLookupWithoutSandbox(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "opencode", "opencode.db")
+	openCodeTestDB(t, dbPath, "ses_own").Close()
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", "")
+	oc, _ := config.LookupHarness("opencode")
+
+	for _, noSandbox := range []bool{true, false} {
+		env, stderr := launchTestEnv(t, readerWorkdir)
+		opts := launchOpts{label: "continue", harness: oc, noSandbox: noSandbox}
+		launch, code := selectOpenCodeSession(env, &opts, root, dbPath, "")
+		switch {
+		case noSandbox && (!launch || opts.sessionID != "ses_own" || !slices.Equal(opts.innerArgs, []string{"--session", "ses_own"})):
+			t.Errorf("continue --no-sandbox = %v, %d, session %q, args %q\n%s", launch, code, opts.sessionID, opts.innerArgs, stderr())
+		case !noSandbox && (launch || code != ExitIOError || !strings.Contains(stderr(), "OpenCode session lookup")):
+			t.Errorf("sandboxed continue without a sandbox backend = %v, %d\n%s", launch, code, stderr())
+		}
+	}
+
+	env, stderr := launchTestEnv(t, readerWorkdir)
+	printOpenCodeHint(env, appdata.Source{DBPath: dbPath, ReaderRoot: root}, true, []string{"--no-sandbox"}, "ses_own", nil, true)
+	if want := "To resume this session: " + openCodeHint(readerWorkdir, []string{"--no-sandbox"}, "ses_own"); strings.TrimSpace(stderr()) != want {
+		t.Errorf("hint = %q, want %q", stderr(), want)
+	}
+
+	fifoRoot := t.TempDir()
+	fifo := filepath.Join(fifoRoot, "opencode", "opencode.db")
+	if err := os.Mkdir(filepath.Dir(fifo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, stderr = launchTestEnv(t, readerWorkdir)
+	printOpenCodeHint(env, appdata.Source{DBPath: fifo, ReaderRoot: fifoRoot}, true, []string{"--no-sandbox"}, "ses_own", nil, true)
+	if got := strings.TrimSpace(stderr()); !strings.HasPrefix(got, "No resume hint: OpenCode session lookup: ") || !strings.Contains(got, "not a regular file") {
+		t.Errorf("output for an unreadable database = %q, want the lookup error and no hint", got)
 	}
 }
 

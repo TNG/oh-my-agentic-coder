@@ -36,6 +36,12 @@ func LandlockNetSupported() bool {
 	return LandlockABI() >= landlockNetABI
 }
 
+// NetworkRulesSupported reports whether the sandbox can block a child's
+// network on this host.
+func NetworkRulesSupported() bool {
+	return LandlockNetSupported()
+}
+
 // landlockNetPortAttr mirrors struct landlock_net_port_attr.
 type landlockNetPortAttr struct {
 	AllowedAccess uint64

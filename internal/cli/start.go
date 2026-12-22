@@ -978,7 +978,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	}
 
 	if resumesOpenCode {
-		if err := confirmOpenCodeSession(plan.Data.ReaderRoot, plan.Data.DBPath, env.Workdir, opts.sessionID); err != nil {
+		if err := confirmOpenCodeSession(noSandbox, plan.Data.ReaderRoot, plan.Data.DBPath, env.Workdir, opts.sessionID); err != nil {
 			fmt.Fprintln(env.Stderr, prefix+":", err)
 			return ExitConfigInvalid
 		}
@@ -1063,7 +1063,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 			resumed = opts.sessionID
 		}
 		reported, complete := reloader.reportedSessions()
-		printOpenCodeHint(env, plan.Data, hintFlags(opts), resumed, reported, complete)
+		printOpenCodeHint(env, plan.Data, noSandbox, hintFlags(opts), resumed, reported, complete)
 	}
 	return code
 }

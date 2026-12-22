@@ -32,12 +32,14 @@ const (
 	maxReaderError  = 1 << 10
 )
 
-// readOpenCode lists workdir's OpenCode sessions from dbPath in a short-lived
-// omac process that may access only root. The agent can replace files and
-// folders below root with links. SQLite follows a linked database or folder,
-// also when it opens the -wal and -shm files later, so only the sandbox keeps
-// the lookup out of other data folders.
-func readOpenCode(parent context.Context, root, dbPath, workdir string) ([]session.Session, error) {
+// readOpenCode lists workdir's OpenCode sessions from dbPath. For an agent
+// that omac's sandbox confines, it reads in a short-lived omac process that
+// may access only root. That agent can replace files and folders below root
+// with links. SQLite follows a linked database or folder, also when it opens
+// the -wal and -shm files later, so only the sandbox keeps the lookup out of
+// other data folders. An unconfined agent already has the user's access, so
+// the lookup reads in this process.
+func readOpenCode(parent context.Context, unconfined bool, root, dbPath, workdir string) ([]session.Session, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(root) == root {
 		return nil, fmt.Errorf("OpenCode session lookup: %q is not a data folder", root)
 	}
@@ -54,6 +56,13 @@ func readOpenCode(parent context.Context, root, dbPath, workdir string) ([]sessi
 	if !info.IsDir() {
 		return nil, fmt.Errorf("OpenCode session lookup: %s is not a directory", root)
 	}
+	if unconfined {
+		sessions, err := readOpenCodeIn(root, dbPath, workdir)
+		if err != nil {
+			return nil, fmt.Errorf("OpenCode session lookup: %s", session.Printable(err.Error()))
+		}
+		return sessions, nil
+	}
 	return runConfinedReader(parent, root, openCodeReaderArg, root, dbPath, workdir)
 }
 
@@ -68,13 +77,7 @@ func runConfinedReader(parent context.Context, root string, args ...string) ([]s
 	if err != nil {
 		return nil, fmt.Errorf("OpenCode session lookup: %w", err)
 	}
-	grants := &sandboxrun.Grants{
-		Workdir:     "/",
-		ReadPaths:   libraries,
-		AllowPaths:  []string{root},
-		NetworkMode: sandboxprofile.ModeBlocked,
-		Enforcement: sandboxprofile.EnforceKernel,
-	}
+	grants := readerGrants(root, libraries, sandboxrun.NetworkRulesSupported())
 	argv, err := sandboxrun.BuildChildArgv(grants, append([]string{self}, args...))
 	if err != nil {
 		return nil, fmt.Errorf("OpenCode session lookup: %w", err)
@@ -103,6 +106,23 @@ func runConfinedReader(parent context.Context, root string, args ...string) ([]s
 		return nil, fmt.Errorf("OpenCode session lookup: unreadable reader output: %w", err)
 	}
 	return session.SafeSessions(sessions), nil
+}
+
+// readerGrants confine the reader to root and the system libraries. The
+// reader opens no sockets, so where the sandbox cannot block the network it
+// runs without that rule instead of not at all.
+func readerGrants(root string, libraries []string, blockNetwork bool) *sandboxrun.Grants {
+	network := sandboxprofile.ModeOpen
+	if blockNetwork {
+		network = sandboxprofile.ModeBlocked
+	}
+	return &sandboxrun.Grants{
+		Workdir:     "/",
+		ReadPaths:   libraries,
+		AllowPaths:  []string{root},
+		NetworkMode: network,
+		Enforcement: sandboxprofile.EnforceKernel,
+	}
 }
 
 // cappedBuffer keeps the first limit bytes written to it and records whether
@@ -144,12 +164,7 @@ func runOpenCodeReader(args []string, env *Env) int {
 		fmt.Fprintln(env.Stderr, "omac: the OpenCode session reader needs a data folder, a database path and a workdir")
 		return ExitMisuse
 	}
-	root, dbPath, workdir := args[0], args[1], args[2]
-	present, err := openCodeDBPresent(root, dbPath)
-	var sessions []session.Session
-	if err == nil && present {
-		sessions, err = session.ReadOpenCode(dbPath, workdir)
-	}
+	sessions, err := readOpenCodeIn(args[0], args[1], args[2])
 	if err != nil {
 		fmt.Fprintln(env.Stderr, err)
 		return ExitIOError
@@ -159,6 +174,15 @@ func runOpenCodeReader(args []string, env *Env) int {
 		return ExitIOError
 	}
 	return ExitOK
+}
+
+// readOpenCodeIn lists workdir's sessions from dbPath in this process.
+func readOpenCodeIn(root, dbPath, workdir string) ([]session.Session, error) {
+	present, err := openCodeDBPresent(root, dbPath)
+	if err != nil || !present {
+		return nil, err
+	}
+	return session.ReadOpenCode(dbPath, workdir)
 }
 
 // openCodeDBPresent walks from root to dbPath. A missing part means there is
