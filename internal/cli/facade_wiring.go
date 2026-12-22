@@ -33,7 +33,11 @@ func wireFacadeSandbox(f *facade.Facade, noSandbox, learnMode bool, plan sandbox
 			// claiming the profile's static set is in force.
 			f.ProtectedPathChecker = sandboxrun.UnrestrictedProtectedPathSet()
 		case plan.Policy != nil:
-			f.ProtectedPathChecker = sandboxrun.NewProtectedPathSet(plan.Policy, workdir)
+			var dataDir string
+			if plan.Data.Isolated {
+				dataDir = plan.Data.Dir
+			}
+			f.ProtectedPathChecker = sandboxrun.NewProtectedPathSet(plan.Policy, workdir, dataDir)
 			if d := plan.Policy.Denial; d != nil && d.FacadeNote != "" {
 				f.DenialNote = d.FacadeNote
 			}

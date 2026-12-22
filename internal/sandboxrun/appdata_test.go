@@ -463,6 +463,20 @@ func TestDataBoundary(t *testing.T) {
 		}
 	})
 
+	t.Run("the data grant lifts only the protection of the shared data folder", func(t *testing.T) {
+		l := newDataLayout(t)
+		link := filepath.Join(t.TempDir(), "data-home")
+		if err := os.Symlink(l.host, link); err != nil {
+			t.Fatal(err)
+		}
+		other := filepath.Join(l.root, "secret")
+		g := &Grants{ProtectedPaths: []string{filepath.Join(link, "omac"), other}}
+		g.grantData(l.own)
+		if !slices.Equal(g.ProtectedPaths, []string{other}) {
+			t.Errorf("protected paths = %v, want only %s", g.ProtectedPaths, other)
+		}
+	})
+
 	t.Run("the next check refuses a parent folder replaced by a link", func(t *testing.T) {
 		l := newDataLayout(t)
 		g := &Grants{Workdir: l.workdir, AllowPaths: []string{l.workdir, l.own}, DataDir: l.own}

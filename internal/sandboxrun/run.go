@@ -139,8 +139,7 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	if dataDir != "" {
-		grants.DataDir = dataDir
-		grants.AllowPaths = append(grants.AllowPaths, dataDir)
+		grants.grantData(dataDir)
 	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile

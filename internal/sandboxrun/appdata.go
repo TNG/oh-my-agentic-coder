@@ -58,6 +58,21 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 	return f.DataDir, nil
 }
 
+// grantData grants the workdir data folder dir read-write. The protection of
+// <data home>/omac would hide dir too, so the grant lifts it; the data checks
+// keep every other grant out of that folder.
+func (g *Grants) grantData(dir string) {
+	g.DataDir = dir
+	g.AllowPaths = append(g.AllowPaths, dir)
+	g.ProtectedPaths = slices.DeleteFunc(g.ProtectedPaths, func(p string) bool { return liftedForData(p, dir) })
+}
+
+// liftedForData reports whether a launch whose workdir data folder is dataDir
+// ("" in the global scope) drops the protected path p.
+func liftedForData(p, dataDir string) bool {
+	return dataDir != "" && rootListed(p, []string{sharedDataOf(dataDir)})
+}
+
 // hostDataOf returns the host data base of a folder that dataGrant
 // accepted, the start of <host data>/omac/workdirs/<hash>/data.
 func hostDataOf(dataDir string) string {
@@ -73,9 +88,8 @@ func sharedDataOf(dataDir string) string {
 // validateDataAccess confirms that the final grants, program folders
 // included, let the agent write its own data folder, grant nothing inside it
 // separately, and reach no other workdir's data and none of the host data
-// that folder replaces. It fixes the data folder's spellings for the rules
-// and lifts the protection of the shared folder above it. The backends
-// call it right before they turn the grants into rules.
+// that folder replaces. It fixes the data folder's spellings for the rules.
+// The backends call it right before they turn the grants into rules.
 func (g *Grants) validateDataAccess() error {
 	own := g.DataDir
 	if own == "" {
@@ -103,15 +117,6 @@ func (g *Grants) validateDataAccess() error {
 	if pinned := filepath.Join(canonicalPath(host), rel); pinned != own {
 		g.dataForms = append(g.dataForms, pinned)
 	}
-	// The protection of the shared folder would hide the own folder too.
-	// The grant checks below keep every other grant out of it.
-	var protected []string
-	for _, p := range g.ProtectedPaths {
-		if !rootListed(p, []string{shared}) {
-			protected = append(protected, p)
-		}
-	}
-	g.ProtectedPaths = protected
 	for _, p := range g.ProtectedPaths {
 		if atOrBelow(own, p) {
 			return fmt.Errorf("the deny on %s also hides this workdir's data folder %s; narrow the deny or choose --data-scope global", p, own)
