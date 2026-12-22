@@ -68,8 +68,8 @@ __pycache__/
 .omo
 
 # Folders that tests create in their package directory and remove again.
-.launch-home-*/
-.data-test-*/
+/internal/cli/.launch-home-*/
+/internal/sandboxrun/.data-test-*/
 
 # Local review notes.
 /.review/
