@@ -117,7 +117,7 @@ The `shell` test is not part of the stage table. It makes three `echo hi` calls 
 go test -tags=e2e -run TestOpenCodeShellCallDoesNotStall -v ./internal/e2e/
 ```
 
-Two more tests check that every workdir keeps its own [application data](../configuration.md#application-data). They need no credentials: OpenCode talks to a model stand-in that the test runs on loopback. They do need network access and `bun`: each run installs OpenCode five times from the npm registry, and Claude Code once with `npm`.
+Two more tests check that every workdir keeps its own [application data](../configuration.md#application-data). They need no credentials: OpenCode talks to a model stand-in that the test runs on loopback. They do need network access and `bun`, because they install several OpenCode releases from the npm registry, and Claude Code with `npm`.
 
 - `TestE2EWorkdirData` starts `omac start` and `omac serve` with a shell in place of the agent. It checks which data folders the agent can read and change, and that a workdir finds its data again after a restart, through a symlink, after a branch switch or `omac cache clear`. One part chats with a real OpenCode and continues the chat with `omac continue -s`; that part runs on Linux only.
 - `TestE2EOpenCodeRecovery` starts two OpenCode services in two workdirs while the first one is waiting for a task it delegated. With `--data-scope global` both use one database and the second service tries to take that task over; with the default `workdir` scope it must not. It installs OpenCode 2.4.5 and 2.5.1 as `@opencode/cli` and runs on Linux only.

@@ -86,7 +86,7 @@ Under omac's built-in sandbox, each workdir gets a data home of its own. omac se
 ~/.local/share/omac/workdirs/<hash of the workdir path>/data
 ```
 
-omac grants the agent this folder read-write. It grants neither the host's OpenCode data nor the folder of another workdir, and it refuses to start when a sandbox profile grant would reach them. So each workdir has its own OpenCode database. An agent started in `~/work/a` gets no grant on the chats of `~/work/b`, and the OpenCode in `~/work/a` does not see the tasks that an OpenCode in `~/work/b` is still working on, so it cannot take them over. omac's end-to-end tests check this with real OpenCode services on Linux.
+omac grants the agent this folder read-write. It grants neither the host's OpenCode data nor the folder of another workdir, and it refuses to start when a sandbox profile grant would reach them. So each workdir has its own OpenCode database. An agent started in `~/work/a` gets no grant on the chats of `~/work/b`, and the OpenCode in `~/work/a` does not see the tasks that an OpenCode in `~/work/b` is still working on, so it cannot take them over. omac's end-to-end tests check this with real OpenCode services on Linux; they have not yet run on macOS.
 
 What to expect:
 
@@ -123,7 +123,7 @@ To move all application data, set `XDG_DATA_HOME` to an absolute folder before y
 
 `OPENCODE_DB` selects a different database file. In the `workdir` scope omac refuses any value other than the workdir's own `opencode.db`. To use a specific database, start with `--data-scope global` and an `OPENCODE_DB` that the sandbox profile already lets the agent read and write.
 
-omac looks up OpenCode sessions in `opencode.db`, the file of OpenCode releases. It refuses a launch whose `inner_cmd` pins another build, such as `bunx opencode-ai@0.0.0-dev-202601011200`, because such a build may use another file name. A self-built OpenCode that is simply called `opencode` is not detected; for such a build, `omac continue` and `omac resume` may find no sessions.
+omac looks up OpenCode sessions in `opencode.db`, the file of OpenCode releases. It refuses a launch whose `inner_cmd` pins another build, such as `bunx opencode-ai@0.0.0-dev-202601011200`, in every data scope, because such a build may use another file name. Pin a release instead, such as `bunx opencode-ai@latest`. A self-built OpenCode that is simply called `opencode` is not detected; for such a build, `omac continue` and `omac resume` may find no sessions.
 
 ## Harness config home
 

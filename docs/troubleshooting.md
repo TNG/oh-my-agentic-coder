@@ -319,7 +319,11 @@ omac sandbox: the read-write grant on /home/me reaches /home/me/.local/share/oma
 
 By default each workdir gets its own [application data](./configuration.md#application-data) folder under `~/.local/share/omac`. Your sandbox profile grants a folder that contains all of these, here your home folder, so the agent could read the chats and logins of your other projects. omac does not start. The same happens for a read-only grant, and for a grant on `~/.local` or `~/.local/share`.
 
-A similar message says a grant "exposes the host's shared opencode data". It appears when a profile grants `~/.local/share/opencode` or `~/.local/share/opentui`, the folders that the workdir's own data folder replaces.
+A similar message appears when a profile grants `~/.local/share/opencode` or `~/.local/share/opentui`, the folders that the workdir's own data folder replaces:
+
+```
+omac sandbox: the read grant on /home/me/.local/share/opencode exposes the host's shared /home/me/.local/share/opencode data, which this workdir's data folder replaces; remove the grant or choose --data-scope global
+```
 
 Two ways out:
 
