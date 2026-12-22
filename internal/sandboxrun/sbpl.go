@@ -108,12 +108,6 @@ func GenerateSBPL(g *Grants) string {
 			fmt.Fprintf(&b, "(allow file-write* (subpath %s))\n", sbplQuote(fp))
 		}
 	}
-	// The data folder's contents are the agent's, its entry is not: removed
-	// and replaced by a link, it would point another launch of this workdir
-	// at another workdir's data.
-	for _, fp := range g.dataForms {
-		fmt.Fprintf(&b, "(deny file-write-unlink file-write-create (literal %s))\n", sbplQuote(fp))
-	}
 	b.WriteString("\n")
 
 	// --- Devices every process needs ---
@@ -144,6 +138,12 @@ func GenerateSBPL(g *Grants) string {
 		for _, fp := range pathForms(p) {
 			sbplDenyAll(&b, "(subpath "+sbplQuote(fp)+")")
 		}
+	}
+	// The data folder's contents are the agent's, its entry is not: removed
+	// and replaced by a link, it would point another launch of this workdir
+	// at another workdir's data.
+	for _, fp := range g.dataForms {
+		fmt.Fprintf(&b, "(deny file-write-unlink file-write-create (literal %s))\n", sbplQuote(fp))
 	}
 	return b.String()
 }
