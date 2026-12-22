@@ -168,7 +168,7 @@ func TestReaderBoundary(t *testing.T) {
 		execSQL(t, writer, "PRAGMA wal_checkpoint(TRUNCATE)")
 		insertReaderSession(t, writer, "ses_committed", "")
 
-		rows, err := readOpenCode(ctx, false,root, dbPath, readerWorkdir)
+		rows, err := readOpenCode(ctx, false, root, dbPath, readerWorkdir)
 		if err != nil || len(rows) != 1 || rows[0].ID != "ses_committed" {
 			t.Fatal(rows, err)
 		}
@@ -203,7 +203,7 @@ func TestReaderBoundary(t *testing.T) {
 			if err := tc.swap(f.own, f.foreign); err != nil {
 				t.Fatal(err)
 			}
-			rows, err := readOpenCode(ctx, false,f.root, f.own, readerWorkdir)
+			rows, err := readOpenCode(ctx, false, f.root, f.own, readerWorkdir)
 			f.assertNotCrossed(t, rows)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("readOpenCode = %v, %v; want an error containing %q", rows, err, tc.wantErr)
@@ -237,7 +237,7 @@ func TestReaderBoundary(t *testing.T) {
 		outcomes := map[string]int{}
 		var all []session.Session
 		for range readerRaceRuns {
-			rows, err := readOpenCode(ctx, false,f.root, f.own, readerWorkdir)
+			rows, err := readOpenCode(ctx, false, f.root, f.own, readerWorkdir)
 			all = append(all, rows...)
 			switch {
 			case err != nil && strings.Contains(err.Error(), "does not resolve inside"):
@@ -262,7 +262,7 @@ func TestReaderBoundary(t *testing.T) {
 	t.Run("missing data folder", func(t *testing.T) {
 		base := t.TempDir()
 		root := filepath.Join(base, "data")
-		rows, err := readOpenCode(ctx, false,root, filepath.Join(root, "opencode", "opencode.db"), readerWorkdir)
+		rows, err := readOpenCode(ctx, false, root, filepath.Join(root, "opencode", "opencode.db"), readerWorkdir)
 		if err != nil || rows != nil {
 			t.Fatalf("readOpenCode = %v, %v; want empty list", rows, err)
 		}
@@ -273,7 +273,7 @@ func TestReaderBoundary(t *testing.T) {
 
 	t.Run("missing database", func(t *testing.T) {
 		root := t.TempDir()
-		rows, err := readOpenCode(ctx, false,root, filepath.Join(root, "opencode", "opencode.db"), readerWorkdir)
+		rows, err := readOpenCode(ctx, false, root, filepath.Join(root, "opencode", "opencode.db"), readerWorkdir)
 		if err != nil || rows != nil {
 			t.Fatalf("readOpenCode = %v, %v; want empty list", rows, err)
 		}
@@ -291,7 +291,7 @@ func TestReaderBoundary(t *testing.T) {
 			{root, filepath.Join(filepath.Dir(root), "opencode.db")},
 			{"data", "data/opencode.db"},
 		} {
-			if rows, err := readOpenCode(ctx, false,paths[0], paths[1], readerWorkdir); err == nil {
+			if rows, err := readOpenCode(ctx, false, paths[0], paths[1], readerWorkdir); err == nil {
 				t.Errorf("readOpenCode(%q, %q) = %v, want an error", paths[0], paths[1], rows)
 			}
 		}
@@ -299,7 +299,7 @@ func TestReaderBoundary(t *testing.T) {
 
 	t.Run("locked database", func(t *testing.T) {
 		root := t.TempDir()
-		rows, err := readOpenCode(ctx, false,root, lockedOpenCodeDB(t, root), readerWorkdir)
+		rows, err := readOpenCode(ctx, false, root, lockedOpenCodeDB(t, root), readerWorkdir)
 		if err == nil || !strings.Contains(err.Error(), "database is locked") {
 			t.Fatalf("readOpenCode = %v, %v; want a lock error", rows, err)
 		}
@@ -317,7 +317,7 @@ func TestReaderBoundary(t *testing.T) {
 		}
 		db.Close()
 
-		_, err := readOpenCode(ctx, false,root, dbPath, readerWorkdir)
+		_, err := readOpenCode(ctx, false, root, dbPath, readerWorkdir)
 		if err == nil || !strings.Contains(err.Error(), "malformed database schema") {
 			t.Fatalf("readOpenCode error = %v, want a malformed schema error", err)
 		}
@@ -335,7 +335,7 @@ func TestReaderBoundary(t *testing.T) {
 		if err := syscall.Mkfifo(dbPath, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if rows, err := readOpenCode(ctx, false,root, dbPath, readerWorkdir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		if rows, err := readOpenCode(ctx, false, root, dbPath, readerWorkdir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 			t.Fatalf("readOpenCode = %v, %v; want a not-a-regular-file error", rows, err)
 		}
 	})
@@ -347,7 +347,7 @@ func TestReaderBoundary(t *testing.T) {
 		root := t.TempDir()
 		dbPath := lockedOpenCodeDB(t, root)
 		start := time.Now()
-		_, err := readOpenCode(ctx, false,root, dbPath, readerWorkdir)
+		_, err := readOpenCode(ctx, false, root, dbPath, readerWorkdir)
 		if elapsed := time.Since(start); err == nil || !strings.Contains(err.Error(), "no result within") || elapsed > 900*time.Millisecond {
 			t.Fatalf("readOpenCode returned %v after %v; want its own deadline before the lock wait ends", err, elapsed)
 		}
@@ -364,7 +364,7 @@ func TestReaderBoundary(t *testing.T) {
 			}
 		}
 		db.Close()
-		if rows, err := readOpenCode(ctx, false,root, dbPath, readerWorkdir); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		if rows, err := readOpenCode(ctx, false, root, dbPath, readerWorkdir); err == nil || !strings.Contains(err.Error(), "exceeds") {
 			t.Fatalf("readOpenCode returned %d sessions, %v; want an output limit error", len(rows), err)
 		}
 	})
@@ -375,7 +375,7 @@ func TestReaderBoundary(t *testing.T) {
 		cancelCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
 		start := time.Now()
-		_, err := readOpenCode(cancelCtx, false,root, dbPath, readerWorkdir)
+		_, err := readOpenCode(cancelCtx, false, root, dbPath, readerWorkdir)
 		if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed > 800*time.Millisecond {
 			t.Fatalf("readOpenCode returned %v after %v; want the context error before the lock wait ends", err, elapsed)
 		}
@@ -386,7 +386,7 @@ func TestReaderBoundary(t *testing.T) {
 		openCodeTestDB(t, filepath.Join(root, "opencode", "opencode.db"), "ses_own").Close()
 		t.Setenv("PATH", t.TempDir())
 		t.Setenv("HOME", "")
-		if rows, err := readOpenCode(ctx, false,root, filepath.Join(root, "opencode", "opencode.db"), readerWorkdir); err == nil {
+		if rows, err := readOpenCode(ctx, false, root, filepath.Join(root, "opencode", "opencode.db"), readerWorkdir); err == nil {
 			t.Fatalf("readOpenCode = %v, want an error", rows)
 		}
 	})
