@@ -96,6 +96,7 @@ What to expect:
 - **Launches in the same workdir share its data**, also when they use different sandbox profiles. Two terminals, or a terminal and OpenCode Desktop through `omac serve --for-opencode-desktop`, see the same chats. People who share a user account and a folder share them too.
 - **Programs the agent starts use the new data home.** Programs that follow the XDG convention start with empty data there. Interpreters installed with `uv python install` stay usable (see [uv](./advanced/cache.md#uv)). [mise](https://mise.jdx.dev) shims do not find the tools mise installed, because mise looks for them under the data home; use `--data-scope global` for such projects.
 - **A profile that grants your whole home folder stops working.** A grant on `~`, `~/.local` or `~/.local/share`, even read-only, reaches the data of every workdir, so omac refuses to start. Grant the folders the agent needs instead, such as `~/projects`, or use `--data-scope global`. See [Troubleshooting](./troubleshooting.md#a-grant-reaches-the-data-of-every-workdir) for the message.
+- **Configuration and state stay shared.** OpenCode's `~/.config/opencode`, `~/.opencode` and `~/.local/state/opencode` are the same for every workdir, so an agent in one workdir can read and change what OpenCode keeps there.
 - **The [tool cache](./advanced/cache.md) is separate.** `--cache-scope`, `--ephemeral-cache` and `omac cache clear` do not touch application data.
 
 To find the folder of the current workdir, hash its path: `printf %s "$(pwd -P)" | shasum -a 256` (on Linux, `sha256sum` instead of `shasum -a 256`).
@@ -129,7 +130,7 @@ To move all application data, set `XDG_DATA_HOME` to an absolute folder before y
 
 `OPENCODE_DB` selects a different database file. In the `workdir` scope omac refuses any value other than the workdir's own `opencode.db`. To use a specific database, start with `--data-scope global` and an `OPENCODE_DB` that the sandbox profile already lets the agent read and write.
 
-omac looks up OpenCode sessions in `opencode.db`, the file of OpenCode releases. It refuses a launch whose `inner_cmd` pins a pre-release, such as `bunx opencode-ai@0.0.0-dev-202601011200`, or a dist-tag other than `latest` and `beta`, such as `@dev`, in every data scope, because such a build may use another file name. Pin a release or a range of releases instead, such as `bunx opencode-ai@latest` or `bunx opencode-ai@^2.5`. A self-built OpenCode that is simply called `opencode` is not detected; for such a build, `omac continue` and `omac resume` may find no sessions.
+omac looks up OpenCode sessions in `opencode.db`, the file of OpenCode releases. It refuses a launch whose `inner_cmd` pins a pre-release, such as `bunx opencode-ai@0.0.0-dev-202601011200`, or a dist-tag other than `latest` and `beta`, such as `@dev`, in every data scope, because such a build may use another file name. Pin a release or a range of releases instead, such as `bunx opencode-ai@latest` or `bunx opencode-ai@^2.5`. A self-built OpenCode that is simply called `opencode` is not detected. Its data stays separated by workdir like any other, but `omac continue`, `omac resume` and the hint at exit may miss its sessions.
 
 ## Harness config home
 

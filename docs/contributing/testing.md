@@ -122,6 +122,8 @@ Two more tests check that every workdir keeps its own [application data](../conf
 - `TestE2EWorkdirData` starts `omac start` and `omac serve` with a shell in place of the agent. It checks which data folders the agent can read and change, and that a workdir finds its data again after a restart, through a symlink, after a branch switch or `omac cache clear`. One part chats with a real OpenCode and continues the chat with `omac continue -s`; that part runs on Linux only.
 - `TestE2EOpenCodeRecovery` starts two OpenCode services in two workdirs while the first one is waiting for a task it delegated. With `--data-scope global` both use one database and the second service tries to take that task over; with the default `workdir` scope it must not. It installs OpenCode 2.4.5 and 2.5.1 as `@opencode/cli` and runs on Linux only.
 
+When `E2E_HARNESS` names a harness other than `opencode`, `TestE2EOpenCodeRecovery` and the OpenCode chat in `TestE2EWorkdirData` skip.
+
 ```bash
 go test -tags=e2e -run 'TestE2EWorkdirData|TestE2EOpenCodeRecovery' -v ./internal/e2e/
 ```
