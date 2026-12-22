@@ -44,17 +44,12 @@ func buildOmac(t *testing.T) string {
 // ($HOME/.cache/omac, see internal/cli/cache_root_refusal.go), and in any
 // grant the sandbox refuses the workdir data scope, whose shared folder
 // $HOME/.local/share/omac the agent could then reach. The darwin baseline
-// grants every temp tree, /tmp included, so there the base lies in the
-// user's home.
+// grants /tmp and the per-user temp tree, but not /private/var/tmp.
 func e2eShortBase(t *testing.T, pattern string) string {
 	t.Helper()
 	parent := "/tmp"
 	if runtime.GOOS == "darwin" {
-		hostHome, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatal(err)
-		}
-		parent, pattern = hostHome, "."+pattern
+		parent = "/private/var/tmp"
 	}
 	base, err := os.MkdirTemp(parent, pattern)
 	if err != nil {
