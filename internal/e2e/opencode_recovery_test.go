@@ -47,6 +47,7 @@ const recoveryWait = 2 * time.Minute
 // the service's recovery ran in that database, so a run without them decides
 // nothing. The files each service holds open tell whether they share one.
 func TestE2EOpenCodeRecovery(t *testing.T) {
+	skipUnlessOpenCodeSelected(t)
 	if nestedInOmacSandbox() {
 		t.Skip("nested runs use --no-sandbox, so no data scope would separate the services")
 	}
@@ -172,6 +173,13 @@ func runRecovery(t *testing.T, omacBin, version, scope string, shared bool) {
 	}
 }
 
+func skipUnlessOpenCodeSelected(t *testing.T) {
+	t.Helper()
+	if name := os.Getenv("E2E_HARNESS"); name != "" && name != "opencode" {
+		t.Skipf("E2E_HARNESS=%s: this check drives OpenCode only", name)
+	}
+}
+
 // recoveryInB reads a copy of B's database: markerB tells whether B's
 // recovery ran there, attempted whether it tried to take over the child
 // before it reached marker B.
@@ -195,6 +203,7 @@ func startOpenCodeTUI(t *testing.T, omacBin, home, workdir string, args ...strin
 // continues that session with `omac continue -s`: the model must get the
 // earlier message, and the new one must be stored in the workdir's database.
 func testOpenCodeContinuation(t *testing.T, omacBin string) {
+	skipUnlessOpenCodeSelected(t)
 	home := e2eShortBase(t, "omac-e2e-cont-")
 	workdir := filepath.Join(home, "w")
 	gitRepoWithOwnRoot(t, workdir)

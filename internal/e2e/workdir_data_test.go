@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -190,7 +191,14 @@ func TestE2EWorkdirData(t *testing.T) {
 	})
 
 	t.Run("agents start in the workdir scope", func(t *testing.T) {
-		for _, agent := range []harnessConfig{opencodeConfig(), claudeCodeConfig()} {
+		agents := []harnessConfig{opencodeConfig(), claudeCodeConfig()}
+		if name := os.Getenv("E2E_HARNESS"); name != "" {
+			agents = slices.DeleteFunc(agents, func(h harnessConfig) bool { return h.Name != name })
+			if len(agents) == 0 {
+				t.Skipf("E2E_HARNESS=%s: this check launches OpenCode and Claude Code only", name)
+			}
+		}
+		for _, agent := range agents {
 			t.Run(agent.Name, func(t *testing.T) {
 				d := newDataToolHome(t)
 				installHarness(t, agent, d.home)
