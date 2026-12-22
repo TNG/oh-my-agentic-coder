@@ -3,7 +3,7 @@ title: Uninstall
 description: Remove omac and everything it wrote to your machine.
 ---
 
-Removing the omac package only deletes the `omac` program. Your settings, logs, caches and stored secrets stay behind. This page shows how to remove them too.
+Removing the omac package only deletes the `omac` program. Your settings, logs, caches, chats and stored secrets stay behind. This page shows how to remove them too.
 
 Which files exist depends on your OS and on the harnesses you used. A harness is the coding agent omac runs, for example OpenCode or Claude Code. [Where omac writes files](#where-omac-writes-files) lists every location and when it is created, so you only need to clean up the parts that apply to you.
 
@@ -62,7 +62,7 @@ Go through the sections below and delete what applies to you:
 2. Your OS: [Linux](#linux) or [macOS](#macos)
 3. Every harness you used: [OpenCode](#opencode), [Claude Code](#claude-code), or [other harnesses](#other-harnesses)
 
-Deleting these files is safe once no omac session is running.
+Delete these files only when no omac session is running. If you want to keep your chats, keep `~/.local/share/omac`.
 
 ## Where omac writes files
 
@@ -81,13 +81,13 @@ omac's own folders:
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
 ```
 
-The next command permanently deletes the OpenCode chats in `~/.local/share/omac`. Skip it if you want to keep them:
+The next command permanently deletes what agents stored in `~/.local/share/omac`, including OpenCode's chats and provider logins. If you skip it to keep the chats, the logins stay on disk too:
 
 ```bash
 rm -rf ~/.local/share/omac
 ```
 
-If you set one of these variables, omac uses a different folder. Delete it too:
+If you set one of these variables, omac uses a different folder. Delete it too, but keep `$XDG_DATA_HOME/omac` if you want to keep your chats:
 
 | Variable | Folder | Replaces |
 |---|---|---|
