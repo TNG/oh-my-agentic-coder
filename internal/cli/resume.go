@@ -19,8 +19,7 @@ import (
 // runResume implements `omac resume [harness] [flags]`: list the recent
 // sessions for the current workdir, let the user pick one in an interactive
 // numbered picker, and launch it inside omac via the shared start pipeline
-// with the harness's "resume by id" inner flag. runLaunch lists and picks
-// after it has decided the launch's data.
+// with the harness's "resume by id" inner flag.
 func runResume(args []string, env *Env) int {
 	opts, code := buildResumeOpts(args, env)
 	if code != ExitOK {

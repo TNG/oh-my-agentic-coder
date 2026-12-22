@@ -62,8 +62,7 @@ type sandboxPlan struct {
 	// launch proceeds (the `omac sandbox run` child resolves the policy
 	// itself), but facade features derived from the policy are disabled.
 	PolicyErr error
-	// Data is where the launch keeps its application data; prepareData
-	// sets it once per launch.
+	// Data is where the launch keeps its application data.
 	Data appdata.Source
 }
 

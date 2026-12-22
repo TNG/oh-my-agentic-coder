@@ -35,7 +35,7 @@ func dataScopeFlag(fs *flag.FlagSet, value string) (*string, error) {
 	return &value, nil
 }
 
-// resolveData is appdata.Resolve; prepareData is its only caller.
+// resolveData is replaced in tests.
 var resolveData = appdata.Resolve
 
 // prepareData settles plan.Data, the one data source of a launch. Session

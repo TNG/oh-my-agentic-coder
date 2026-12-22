@@ -276,7 +276,6 @@ func runLaunch(env *Env, opts launchOpts) int {
 	prof := plan.Launcher
 
 	// 1a. The launch's one data source, decided before any session lookup.
-	//     Everything below uses plan.Data and never decides again.
 	inner := harness.ResolveInnerCmd(prof.InnerCmd, innerCmdOverride)
 	dataIn, err := dataInput(env, lc, harness, plan, inner, opts.dataScope, noSandbox, true)
 	if err == nil {

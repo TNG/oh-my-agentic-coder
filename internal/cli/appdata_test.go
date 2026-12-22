@@ -42,7 +42,6 @@ func newDataFixture(t *testing.T) *dataFixture {
 	return newDataFixtureIn(t, "omac-cli-data-")
 }
 
-// newDataFixtureIn is newDataFixture with a workdir named after pattern.
 func newDataFixtureIn(t *testing.T, pattern string) *dataFixture {
 	t.Helper()
 	t.Setenv("XDG_RUNTIME_DIR", shortTmpDir(t))
@@ -232,7 +231,6 @@ const endOfScreen = "[end of the test terminal]"
 
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
-// pickedTitle is the title the picker showed for entry n.
 func pickedTitle(screen, n string) string {
 	for _, line := range strings.Split(ansiEscape.ReplaceAllString(screen, ""), "\n") {
 		fields := strings.Fields(line)
@@ -243,7 +241,6 @@ func pickedTitle(screen, n string) string {
 	return ""
 }
 
-// capturedArgs is the argv the native launcher received.
 func (f *dataFixture) capturedArgs(t *testing.T) []string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(f.captured, "args"))
@@ -268,7 +265,6 @@ func (f *dataFixture) capturedFlag(t *testing.T, name string) string {
 	return ""
 }
 
-// capturedInnerArgs are the arguments the agent receives.
 func (f *dataFixture) capturedInnerArgs(t *testing.T) []string {
 	t.Helper()
 	args := f.capturedArgs(t)
@@ -281,7 +277,6 @@ func (f *dataFixture) capturedInnerArgs(t *testing.T) []string {
 	return nil
 }
 
-// launched reports whether the launch reached the native launcher.
 func (f *dataFixture) launched(t *testing.T) bool {
 	t.Helper()
 	_, err := os.Stat(filepath.Join(f.captured, "args"))
@@ -673,7 +668,6 @@ func TestOpenCodeHintRoundTrip(t *testing.T) {
 	})
 }
 
-// agentArgs returns the arguments the agent ran with.
 func (f *dataFixture) agentArgs(t *testing.T) []string {
 	t.Helper()
 	data, err := os.ReadFile(f.marker)

@@ -252,7 +252,6 @@ func scope(s *string) string {
 	return *s
 }
 
-// tree lists every path below the given roots.
 func tree(t *testing.T, roots ...string) []string {
 	t.Helper()
 	var paths []string

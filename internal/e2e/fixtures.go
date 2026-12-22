@@ -36,15 +36,11 @@ func buildOmac(t *testing.T) string {
 }
 
 // e2eShortBase creates a short-lived base directory for a test's
-// home/work/bin layout, outside every platform baseline's grants.
-// Short, because on Linux the facade socket lives under XDG_STATE_HOME and
-// a t.TempDir()-named path can exceed the unix-socket path limit. Outside
-// the grants, because a home inside one fails every launch: in a write
-// grant the cache-root gate refuses the default cache root
-// ($HOME/.cache/omac, see internal/cli/cache_root_refusal.go), and in any
-// grant the sandbox refuses the workdir data scope, whose shared folder
-// $HOME/.local/share/omac the agent could then reach. The darwin baseline
-// grants /tmp and the per-user temp tree, but not /private/var/tmp.
+// home/work/bin layout, outside every platform baseline's grants: omac
+// refuses to launch with a home inside one. The darwin baseline grants /tmp
+// and the per-user temp tree, but not /private/var/tmp. The path is short
+// because on Linux the facade socket lives under XDG_STATE_HOME and a
+// t.TempDir()-named path can exceed the unix-socket path limit.
 func e2eShortBase(t *testing.T, pattern string) string {
 	t.Helper()
 	parent := "/tmp"
