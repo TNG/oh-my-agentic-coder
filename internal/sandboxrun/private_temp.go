@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -11,8 +12,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
-// createPrivateTemp is replaced in tests: inside an omac session the user's
-// temp and cache directory are closed.
+// createPrivateTemp is replaced in tests.
 var createPrivateTemp = privatetmp.Create
 
 // ensurePrivateTemp gives a macOS launch that was handed no pair its own, so
@@ -32,12 +32,22 @@ func ensurePrivateTemp(goos string, f *sandboxprofile.Flags) (cleanup func(), er
 	return dirs.Remove, nil
 }
 
+// openPrivateTemp adds what a session needs to work with its private temp and
+// cache directory: the variables that point there, read access to the xcrun
+// cache and the mktemp wrapper.
+func openPrivateTemp(goos string, f *sandboxprofile.Flags, grants *Grants, env map[string]string, getenv func(string) string) (cleanup func(), err error) {
+	maps.Copy(env, privateTempEnv(f))
+	if file := xcrunCacheFile(goos, f); file != "" {
+		grants.ReadFiles = append(grants.ReadFiles, file)
+	}
+	return setupMktempShim(goos, f, grants, env, getenv)
+}
+
 // xcrunCacheFile is the one file of the user's temp directory a macOS
 // session may read. The /usr/bin developer shims (git, make, clang) look
 // their tool up there on every call and print two errors when they cannot.
 // The rule grants reading only: the file maps tool names to the paths that
-// the shims execute, also outside the sandbox. A profile that grants the
-// whole temp directory makes the file writable again.
+// the shims execute, also outside the sandbox.
 func xcrunCacheFile(goos string, f *sandboxprofile.Flags) string {
 	if goos != "darwin" || f.PrivateTmp == "" {
 		return ""

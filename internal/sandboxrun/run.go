@@ -143,9 +143,6 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
-	if file := xcrunCacheFile(runtime.GOOS, opts.Flags); file != "" {
-		grants.ReadFiles = append(grants.ReadFiles, file)
-	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile
 	grants.DenialDirName = den.MarkerDirName
@@ -165,7 +162,11 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	maps.Copy(cacheEnv, toolBinPathEnv(cacheEnv, os.Getenv))
-	maps.Copy(cacheEnv, privateTempEnv(opts.Flags))
+	removeMktempShim, err := openPrivateTemp(runtime.GOOS, opts.Flags, grants, cacheEnv, os.Getenv)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer removeMktempShim()
 	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), injectedFirst(cacheEnv, os.Getenv)))
 
 	// Learn mode: lift filesystem restrictions (network/env filtering
@@ -192,12 +193,6 @@ func Run(opts Options) int {
 	injected := maps.Clone(cacheEnv)
 	// Only this launcher sets the marker; other backends must guard config-reading commands themselves.
 	injected[pathutil.HiddenConfigDirsEnv] = pathutil.HiddenConfigDirsValue(grants.ProtectedPaths)
-
-	removeMktempShim, err := setupMktempShim(runtime.GOOS, opts.Flags, grants, injected, os.Getenv)
-	if err != nil {
-		return fail("%v", err)
-	}
-	defer removeMktempShim()
 
 	// Audit sink for network decisions. This subprocess is separate from
 	// the parent omac, so it opens its own append-only handle to the same

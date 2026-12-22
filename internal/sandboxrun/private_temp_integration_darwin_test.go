@@ -24,7 +24,7 @@ type testSession struct {
 	pair   privatetmp.Dirs
 }
 
-// newTestSession composes the same steps as Run does for a direct
+// newTestSession prepares a session like Run does for a direct
 // `omac sandbox run` with this profile.
 func newTestSession(t *testing.T, profile *sandboxprofile.Profile, workdir string) testSession {
 	t.Helper()
@@ -39,15 +39,14 @@ func newTestSession(t *testing.T, profile *sandboxprofile.Profile, workdir strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.ReadFiles = append(g.ReadFiles, xcrunCacheFile("darwin", flags))
-	injected := privateTempEnv(flags)
-	removeShim, err := setupMktempShim("darwin", flags, g, injected, os.Getenv)
+	env := map[string]string{}
+	removeShim, err := openPrivateTemp("darwin", flags, g, env, os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(removeShim)
 	s := testSession{grants: g, pair: pair}
-	for name, value := range injected {
+	for name, value := range env {
 		s.env = append(s.env, name+"="+value)
 	}
 	requireSandboxStarts(t, g)
@@ -284,8 +283,9 @@ func TestIntegrationXcrunCacheReadOnly(t *testing.T) {
 
 // TestIntegrationMktempThroughWrapper runs mktemp the way a script in a
 // session does. The shell is not a login shell on purpose: a login shell
-// rebuilds PATH with /usr/bin first and so bypasses the wrapper.
+// rebuilds PATH and moves the wrapper behind /usr/bin.
 func TestIntegrationMktempThroughWrapper(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
 	s := privateTempSession(t)
 
 	out, code := s.run(t, "/bin/sh", "-c", `f=$(mktemp) && echo hi > "$f" && /bin/cat "$f" && echo "$f"`)

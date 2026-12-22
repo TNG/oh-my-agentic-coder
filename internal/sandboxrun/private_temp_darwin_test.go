@@ -6,9 +6,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
@@ -74,12 +77,15 @@ func TestRunStopsWhenPairCannotBeCreated(t *testing.T) {
 	}
 }
 
-// TestRunProfileOpensOnlyThePairInTheTempTree reads the Seatbelt profile Run
-// hands to sandbox-exec: the tests that start a real sandbox compose their
-// session by hand and would not notice Run leaving a rule out.
+// allowRule matches a profile line that allows operations on one path.
+var allowRule = regexp.MustCompile(`(?m)^\(allow (.+) \((subpath|literal) "([^"]*)"\)\)$`)
+
+// TestRunProfileOpensOnlyThePairInTheTempTree reads the Seatbelt profile that
+// Run hands to sandbox-exec. The tests that start a real sandbox do not go
+// through Run.
 func TestRunProfileOpensOnlyThePairInTheTempTree(t *testing.T) {
 	writeScanProfile(t, 1000)
-	tempRoot, cacheRoot := t.TempDir(), t.TempDir()
+	tempRoot, cacheRoot, workdir := t.TempDir(), t.TempDir(), t.TempDir()
 	var pair privatetmp.Dirs
 	oldCreate := createPrivateTemp
 	createPrivateTemp = func() (privatetmp.Dirs, error) {
@@ -103,7 +109,7 @@ func TestRunProfileOpensOnlyThePairInTheTempTree(t *testing.T) {
 
 	code := Run(Options{
 		Flags:   &sandboxprofile.Flags{ProfileRef: "scan", InnerArgv: []string{"true"}},
-		Workdir: t.TempDir(),
+		Workdir: workdir,
 		Stderr:  os.Stderr,
 	})
 	if code != 0 || profile == "" {
@@ -128,17 +134,27 @@ func TestRunProfileOpensOnlyThePairInTheTempTree(t *testing.T) {
 			t.Errorf("profile lacks %s", want)
 		}
 	}
-	for _, mustNot := range []string{
-		rule("(allow file-write* (subpath PATH))", wrapper),
-		rule("(subpath PATH)", tempRoot),
-		rule("(subpath PATH)", cacheRoot),
-		`(subpath "/var/folders")`,
-		`(subpath "/private/var/folders")`,
-		`(subpath "/tmp")`,
-		`(subpath "/private/tmp")`,
-	} {
-		if strings.Contains(profile, mustNot) {
-			t.Errorf("profile contains %s", mustNot)
+	if mustNot := rule("(allow file-write* (subpath PATH))", wrapper); strings.Contains(profile, mustNot) {
+		t.Errorf("profile contains %s", mustNot)
+	}
+	// The profile names a path as granted and with its links resolved.
+	unlinked := func(path string) string { return strings.TrimPrefix(path, "/private") }
+	own := []string{pair.Temp, pair.Cache, wrapper, workdir, filepath.Join(tempRoot, "xcrun_db")}
+	for i, path := range own {
+		own[i] = unlinked(path)
+	}
+	for _, match := range allowRule.FindAllStringSubmatch(profile, -1) {
+		operations, kind, path := match[1], match[2], match[3]
+		if operations == "file-read-metadata" || slices.Contains(own, unlinked(path)) {
+			continue
+		}
+		for _, tree := range append(sandboxprofile.TempTrees(), tempRoot, cacheRoot) {
+			inside := pathutil.UnderCanonical(tree, path)
+			above := kind == "subpath" && pathutil.UnderCanonical(path, tree)
+			if inside || above {
+				t.Errorf("profile opens more of %s than the session's own folders: %s", tree, match[0])
+				break
+			}
 		}
 	}
 	for _, line := range strings.Split(profile, "\n") {
