@@ -9,11 +9,19 @@ The sandboxed child process SHALL only be able to access filesystem paths grante
 
 A platform baseline SHALL be granted implicitly:
 - read-only system paths required for process execution (macOS: `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/local/*`, `/usr/lib`, `/usr/share`, `/System`, `/Library`, `/dev`, dyld caches (`/private/var/db/dyld`), `/etc` (`/private/etc`), zoneinfo/terminfo, `/opt`, `/Applications`, Homebrew paths (`/opt/homebrew`, `/usr/local/Cellar`, `/usr/local/opt`); Linux: `/bin`, `/sbin`, `/usr`, `/lib*`, `/etc` essentials (resolv.conf, hosts, ssl, ld.so.*, locale, terminfo), `/usr/share`, `/dev` basics, `/proc/self`), plus user-local tool paths (`~/.local/bin`).
-- writable temp and device paths (macOS: `/var/folders` (`/private/var/folders`), `$TMPDIR`, `/dev`; Linux: a private per-sandbox tmpfs is mounted over `/tmp` so writes there are isolated; the per-launch scratch dir is granted read+write via `{{tmpdir_flags}}`).
+- writable device paths (macOS: `/dev`).
 
-#### Scenario: Temp dir writable by default
-- **WHEN** the child writes to `$TMPDIR` (macOS) or `/tmp` (Linux) without an explicit profile grant
-- **THEN** the write succeeds inside the sandbox's private namespace and is not visible on the host or to other sessions
+The baseline SHALL NOT grant a shared temp or cache folder (`/tmp`, `/var/tmp`, macOS `/var/folders`): host programs, skill sidecars and other sessions keep files there. Each session SHALL instead get temp space of its own, granted read+write at launch and removed when the session ends:
+- macOS: a temp and a cache directory with one random name, below the user's per-user temp and cache directory. `TMPDIR` SHALL name the temp directory. `DIRHELPER_USER_DIR_SUFFIX` SHALL hold the common name, so that a program that asks macOS for the two directories gets the session's. From the rest of the per-user temp directory the session SHALL reach only the file `xcrun_db` and the folder of the `mktemp` wrapper, both read-only, and the facade socket.
+- Linux: a directory in the default temp directory, named by `TMPDIR`. A private per-sandbox tmpfs SHALL be mounted over `/tmp`, so writes there are isolated.
+
+#### Scenario: Own temp space writable by default
+- **WHEN** the child writes to `$TMPDIR`, or on Linux to `/tmp`, without an explicit profile grant
+- **THEN** the write succeeds and no other session can read or change the file
+
+#### Scenario: Shared temp folders closed (macOS)
+- **WHEN** the child reads, changes or lists `/tmp`, or a file that another program keeps in the user's per-user temp or cache directory, without an explicit profile grant
+- **THEN** the access is denied
 
 #### Scenario: Host /tmp not shared with sandbox (Linux)
 - **WHEN** the sandboxed process writes a file to `/tmp` on Linux

@@ -8,14 +8,16 @@ Integration of the built-in sandbox with the omac launcher (`omac start` / `omac
 The launcher SHALL provide a compiled-in launch profile named `builtin` that runs the inner harness under the built-in sandbox by re-executing the current omac binary:
 
 ```
-{{self}} sandbox run --profile default --allow-file {{socket}} --read {{socket_dir}} {{tmpdir_flags}} --open-port {{tcp_port}} -- {{inner_cmd}} {{inner_args}}
+{{self}} sandbox run --profile default --allow-file {{socket}} --open-port {{tcp_port}} -- {{inner_cmd}} {{inner_args}}
 ```
+
+The launch SHALL add the session's temp directory with `--private-tmp` and, on macOS, its cache directory with `--private-cache`. The folder around the socket SHALL NOT be granted, because it also holds the sidecars' logs.
 
 `{{self}}` SHALL expand to the absolute path of the running omac executable. `builtin` SHALL be the default launch profile. The existing template mechanism and placeholders SHALL be preserved so users can configure external sandboxes (for example the `no-sandbox-debug` shell or a custom external launcher).
 
 #### Scenario: Default start uses built-in sandbox
 - **WHEN** `omac start opencode` is run with no launcher configuration
-- **THEN** the harness is launched via `omac sandbox run` with the bridge socket file, socket directory, tmpdir, and facade TCP port granted
+- **THEN** the harness is launched via `omac sandbox run` with the bridge socket file, the session's private temp directory (on macOS also its cache directory) and the facade TCP port granted, and without the folder around the socket
 
 #### Scenario: User overrides launcher
 - **WHEN** the omac config selects a custom external launcher profile

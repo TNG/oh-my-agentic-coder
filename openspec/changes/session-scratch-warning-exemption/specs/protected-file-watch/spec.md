@@ -9,15 +9,15 @@ while a session runs.
 
 ## Requirements
 
-### Requirement: The session scratch directory is scanned but not reported
+### Requirement: The session scratch directories are scanned but not reported
 
-The watch SHALL keep scanning the scratch directory that the launcher
-created for this session, SHALL keep each detection in the facade's
-protected set and in the audit log, and SHALL NOT report paths below it in
-a decision dialog, an informational dialog, a notification, or the
-session-end report.
+The scratch directories of a session are the temp directory and, on macOS,
+the cache directory that the launcher created for it. The watch SHALL keep
+scanning them, SHALL keep each detection in the facade's protected set and in
+the audit log, and SHALL NOT report paths below them in a decision dialog, an
+informational dialog, a notification, or the session-end report.
 
-The exemption SHALL apply only to paths below that exact directory, with
+The exemption SHALL apply only to paths below exactly these directories, with
 the separator boundary respected on both the directory and its canonical
 form.
 
@@ -29,6 +29,12 @@ form.
 - **AND** the session-end report does not list it
 - **AND** the audit log contains one `protected-file-watch` event for it
 - **AND** `GET /sandbox/denied` still reports it as protected
+
+#### Scenario: Agent writes a dotenv file in its cache directory (macOS)
+
+- **WHEN** a tool in the session creates a `.env` below the cache directory
+  this launch created
+- **THEN** it is treated like one below `$TMPDIR`: audited, not reported
 
 #### Scenario: A path outside the scratch directory still warns
 
@@ -65,7 +71,7 @@ form.
 #### Scenario: Another process of the same user writes there
 
 - **WHEN** a same-user process that knows the path writes a protected file
-  into the scratch directory (for example another sandbox on macOS)
+  into the scratch directory (for example a program outside a sandbox)
 - **THEN** the path is not reported, because the writer already had the
   content
 - **AND** the audit log still records it
