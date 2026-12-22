@@ -1,6 +1,7 @@
 package pathutil
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -21,6 +22,9 @@ func TestOnlyPathutilBuildsTheConfigFolderPath(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	for _, tree := range []string{"internal", "cmd"} {
 		err := filepath.WalkDir(filepath.Join(repoRoot, tree), func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
