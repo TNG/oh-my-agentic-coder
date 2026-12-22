@@ -3,11 +3,13 @@
 package sandboxrun
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
@@ -79,6 +81,82 @@ func TestMktempShimLeavesExplicitChoicesAlone(t *testing.T) {
 	tmpDir := t.TempDir()
 	if created := runMktempShim(t, shim, tmpDir, "--tmpdir"); filepath.Dir(created) != tmpDir {
 		t.Errorf("mktemp --tmpdir created %s, want it in TMPDIR %s", created, tmpDir)
+	}
+}
+
+// putMktemp places another mktemp in dir. It only says that it ran.
+func putMktemp(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "mktemp"), []byte("#!/bin/sh\necho \"another mktemp: $*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPlainMktempInASession runs `mktemp` the way a script in a session does
+// and checks which program answers. A folder in hidden loses its permissions
+// after omac prepared the session: omac reaches it and the session does not,
+// like a folder the sandbox does not grant.
+func TestPlainMktempInASession(t *testing.T) {
+	another, hidden, holdsFolder := filepath.Join(t.TempDir(), "with space"), t.TempDir(), t.TempDir()
+	for _, dir := range []string{another, filepath.Join(holdsFolder, "mktemp")} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	putMktemp(t, another)
+	putMktemp(t, hidden)
+	t.Cleanup(func() { _ = os.Chmod(hidden, 0o700) })
+	secondWrapper := filepath.Dir(installedMktempShim(t))
+
+	for name, tc := range map[string]struct {
+		path    string
+		another bool
+	}{
+		"the system's alone":                   {"/usr/bin:/bin", false},
+		"another one first":                    {another + ":/usr/bin:/bin", true},
+		"another one behind the system's":      {"/usr/bin:/bin:" + another, false},
+		"another one the session cannot reach": {hidden + ":/usr/bin:/bin", false},
+		"a folder of that name first":          {holdsFolder + ":/usr/bin:/bin", false},
+		"a second wrapper":                     {secondWrapper + ":/usr/bin:/bin", false},
+		"none":                                 {"/bin", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.Chmod(hidden, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			injected := map[string]string{"PATH": tc.path}
+			flags := &sandboxprofile.Flags{PrivateTmp: filepath.Join(t.TempDir(), "omac-sandbox-tmp-1")}
+			cleanup, err := setupMktempShim("darwin", flags, &Grants{}, injected, pathEnv(tc.path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cleanup()
+			if err := os.Chmod(hidden, 0); err != nil {
+				t.Fatal(err)
+			}
+			tmpDir := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "mktemp -d -t build")
+			cmd.Env = []string{"PATH=" + injected["PATH"], "TMPDIR=" + tmpDir}
+
+			out, err := cmd.CombinedOutput()
+
+			answer := strings.TrimSpace(string(out))
+			if err != nil {
+				t.Fatalf("mktemp: %v\n%s", err, answer)
+			}
+			if tc.another {
+				if want := "another mktemp: -d -t build"; answer != want {
+					t.Errorf("mktemp printed %q, want %q", answer, want)
+				}
+				return
+			}
+			if filepath.Dir(answer) != tmpDir {
+				t.Errorf("mktemp printed %q, want a folder in TMPDIR %s", answer, tmpDir)
+				_ = os.Remove(answer)
+			}
+		})
 	}
 }
 

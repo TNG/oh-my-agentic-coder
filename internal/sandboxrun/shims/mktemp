@@ -1,15 +1,28 @@
 #!/bin/sh
-# Put on PATH by omac inside a macOS sandbox session.
-#
-# macOS mktemp creates its file in the per-user temp directory and ignores
-# TMPDIR unless it gets -p. That directory is closed in a session, so a plain
-# `mktemp` fails on every system where mktemp does not follow
-# DIRHELPER_USER_DIR_SUFFIX either. This wrapper adds `-p ''` ("use TMPDIR")
-# whenever the caller chose neither a directory nor a template. A template
-# must stay untouched: with -p, mktemp would look for it below TMPDIR.
+# Put on PATH by omac inside a macOS sandbox session, because macOS mktemp
+# ignores TMPDIR unless it gets -p.
 
 real=/usr/bin/mktemp
 
+# Another mktemp that comes before the system's, such as GNU's, follows TMPDIR
+# by itself and has options the system's lacks. The search runs in here because
+# only the session knows which folders it can reach.
+past_self=no
+set -f
+IFS=:
+for dir in $PATH; do
+  if [ "$dir/mktemp" -ef "$0" ]; then
+    past_self=yes
+  elif [ "$past_self" = yes ] && [ -f "$dir/mktemp" ] && [ -x "$dir/mktemp" ]; then
+    [ "$dir/mktemp" -ef "$real" ] || exec "$dir/mktemp" "$@"
+    break
+  fi
+done
+unset IFS
+set +f
+
+# -p '' means "use TMPDIR". A caller who chose a directory or a template does
+# not get it: with -p, mktemp would look for the template below TMPDIR.
 remaining=$#
 prefix_follows=no
 for arg in "$@"; do
