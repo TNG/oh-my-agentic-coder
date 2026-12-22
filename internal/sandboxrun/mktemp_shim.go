@@ -12,6 +12,9 @@ import (
 //go:embed shims/mktemp
 var mktempShim []byte
 
+// MktempShimPrefix starts the name of a wrapper folder.
+const MktempShimPrefix = "omac-shims-"
+
 // setupMktempShim puts a wrapper for mktemp first on a macOS session's PATH
 // (see shims/mktemp). The wrapper gets a folder of its own beside the private
 // temp directory: inside it, the session could rewrite or delete the wrapper.
@@ -30,7 +33,7 @@ func setupMktempShim(goos string, f *sandboxprofile.Flags, grants *Grants, injec
 		return noop, nil
 	}
 
-	dir, err := os.MkdirTemp(filepath.Dir(f.PrivateTmp), "omac-shims-")
+	dir, err := os.MkdirTemp(filepath.Dir(f.PrivateTmp), MktempShimPrefix)
 	if err != nil {
 		return noop, fmt.Errorf("mktemp wrapper: %w", err)
 	}

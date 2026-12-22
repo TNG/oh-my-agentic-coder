@@ -169,6 +169,10 @@ files then sit at a path that nothing blocks. Example: with a grant for
 omac's logs out of the protection. Do not grant a folder above a protected
 path.
 
+On macOS a session cannot reach a file outside its grants under another name:
+the sandbox refuses a hard link to a file the session may not read and write,
+and a copy-on-write clone of a file it may not read.
+
 The `.env` / `.envrc` scan covers your working directory, even when its name
 is on the skip list below (unless the profile grants the workdir no access,
 `workdir.access: "none"`), and every directory you grant explicitly, but it
@@ -382,8 +386,9 @@ can and cannot access.
 | Shared skills dirs (`~/.config/agents/skills`, `~/.agents/skills`) | read-only | So the agent can read skill descriptions (`SKILL.md`) |
 | Git config (`~/.gitconfig`, `~/.gitignore_global`) | read-only | Read commit settings and global ignores; write access would affect all your repos |
 | System directories (`/usr`, `/bin`, `/lib`, `/etc`, …) | read-only | OS binaries and libraries needed to run any command (`bash`, `git`, `python`, …) |
-| `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. No other temp folder is reachable. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS `/tmp` and the rest of your per-user temp and cache directory are closed, so the agent cannot read or change what host programs, skill sidecars and other sessions keep there. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
+| `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS the agent cannot read or change what host programs, skill sidecars and other sessions keep in `/tmp` and in your per-user temp and cache directory: both are closed except for `xcrun_db`, `omac-shims-<n>`, the facade socket and `/tmp/omac-pty-<random>`, listed below. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
 | `xcrun_db` in your per-user temp directory (macOS) | read-only | The file in which macOS remembers where developer tools are installed. `/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin` read it on every call and print two error lines when they cannot. Under the default profile the agent cannot write it: those commands run the paths listed in it, also outside the sandbox |
+| `omac-shims-<n>` in your per-user temp directory (macOS, one folder per session) | read-only | Holds the wrapper that makes a plain `mktemp` use `$TMPDIR`. omac puts the folder first on the session's `PATH` and deletes it when the session ends. Some calls bypass the wrapper, see [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos) |
 | Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. The builtin sandbox runtime grants only the socket, not the folder around it, which also holds the sidecars' logs. A custom runtime definition (`sandbox.profiles` in `config.yaml`) that still passes `--read {{socket_dir}}` keeps that folder readable: remove the flag. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
 | `/tmp/omac-pty-<random>` (one folder per session) | read + write + connect (OpenCode harness) | OpenCode runs the agent's shell commands through a helper program that listens on a socket in this folder. omac creates the folder at launch, points OpenCode at it, and removes it when the session ends. If you set `OPENCODE_PTY_SOCKET_DIR` yourself, omac replaces it with this folder. If omac cannot create the folder, for example because `/tmp` is not writable for you, it warns and starts OpenCode without it; shell commands are then slow. A profile that opens all of `/tmp` for socket connections, or sets the network mode to open, lets other sandboxed sessions reach this folder too |
 | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, … | **blocked** | Sensitive credentials |
@@ -409,16 +414,23 @@ macOS gives every user one temp directory and one cache directory, both
 below `/var/folders`. `getconf DARWIN_USER_TEMP_DIR` and
 `getconf DARWIN_USER_CACHE_DIR` print them. Programs outside the sandbox
 keep files there: host tools, skill sidecars and other omac sessions. A
-session therefore gets one folder of its own in each directory and nothing
-else from them:
+session therefore gets one folder of its own in each directory:
 
 | What the session gets | Example |
 |---|---|
 | Its temp folder, also set as `TMPDIR` | `/var/folders/ab/…/T/omac-sandbox-tmp-123` |
 | Its cache folder, with the same name | `/var/folders/ab/…/C/omac-sandbox-tmp-123` |
 
-omac creates both folders at launch and deletes them when the session ends.
-This holds for `omac start`, `omac serve` and a direct `omac sandbox run`.
+From the rest of the two directories it reaches only `xcrun_db`, the
+`omac-shims-<n>` folder and the facade socket, see the
+[access table](#sandbox-access-reference).
+
+omac creates the two folders at launch and deletes them when the session
+ends, for every session in its own sandbox: `omac start`, `omac serve` and a
+direct `omac sandbox run`. Without that sandbox (`--no-sandbox`, a custom
+launcher, or `omac serve --no-inner`, which starts no harness) it creates one
+plain temp folder. There is then no cache folder, the variable described next
+is not set, and nothing is closed.
 
 Some programs do not read `TMPDIR` but ask macOS for the temp or cache
 directory, for example code that uses Apple's Foundation library, and the
@@ -447,10 +459,6 @@ Where the programs that ship with macOS ignore it, two effects are known:
 `swift build` is a case of its own: one of its steps runs without the two
 variables and needs an option. See
 [swift build fails in the sandbox](./troubleshooting.md#swift-build-fails-in-the-sandbox-macos).
-
-A session also cannot reach a file outside its grants under another name: the
-sandbox refuses a hard link to a file the session may not read and write, and
-a copy-on-write clone of a file it may not read.
 
 If a session needs one folder that a host program keeps in your temp
 directory, grant that folder alone: add its path to `filesystem.read` in your
