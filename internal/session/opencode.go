@@ -7,9 +7,9 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"strings"
 	"time"
-	"unicode"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/displaytext"
 )
 
 const (
@@ -95,25 +95,14 @@ func readOpenCodeSessions(db *sql.DB, workdir string) ([]Session, error) {
 }
 
 // SafeSessions keeps the sessions whose ID is safe to pass on a command line
-// and makes their titles Printable.
+// and strips their titles for display.
 func SafeSessions(sessions []Session) []Session {
 	var safe []Session
 	for _, s := range sessions {
 		if validSessionID(s.ID) {
-			s.Title = Printable(s.Title)
+			s.Title = displaytext.Strip(s.Title)
 			safe = append(safe, s)
 		}
 	}
 	return safe
-}
-
-// Printable removes control and format characters, which could move the
-// cursor, change the terminal or reorder the displayed text.
-func Printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s)
 }

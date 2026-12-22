@@ -59,7 +59,7 @@ func readOpenCode(parent context.Context, unconfined bool, root, dbPath, workdir
 	if unconfined {
 		sessions, err := readOpenCodeIn(root, dbPath, workdir)
 		if err != nil {
-			return nil, fmt.Errorf("OpenCode session lookup: %s", session.Printable(err.Error()))
+			return nil, fmt.Errorf("OpenCode session lookup: %s", stripControlChars(err.Error()))
 		}
 		return sessions, nil
 	}
@@ -97,7 +97,7 @@ func runConfinedReader(parent context.Context, root string, args ...string) ([]s
 	case ctx.Err() != nil:
 		return nil, fmt.Errorf("OpenCode session lookup: no result within %s", openCodeReaderTimeout)
 	case err != nil:
-		return nil, fmt.Errorf("OpenCode session lookup: %v: %s", err, strings.TrimSpace(session.Printable(stderr.buf.String())))
+		return nil, fmt.Errorf("OpenCode session lookup: %v: %s", err, strings.TrimSpace(stripControlChars(stderr.buf.String())))
 	case stdout.exceeded:
 		return nil, fmt.Errorf("OpenCode session lookup: the reader's output exceeds %d bytes", maxReaderOutput)
 	}
