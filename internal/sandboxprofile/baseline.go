@@ -49,6 +49,17 @@ func PlatformBaseline() Baseline {
 	return linuxBaseline()
 }
 
+// TempTrees returns the folders that all programs of the user, or of the
+// machine, keep temporary and cached files in. macOS reaches /tmp and /var
+// through links to /private, so both spellings are listed.
+func TempTrees() []string {
+	return []string{
+		"/tmp", "/private/tmp",
+		"/var/tmp", "/private/var/tmp",
+		"/var/folders", "/private/var/folders",
+	}
+}
+
 // SharedOpenCodePTYDir is the folder where every OpenCode process of the
 // current user puts the socket of its shell helper. Both baselines protect
 // it: those helpers run outside the sandbox and run commands for any client
