@@ -206,68 +206,50 @@ func TestRunGivesChildThePrivateTempNotTheInheritedOne(t *testing.T) {
 	}
 }
 
-func TestRunRejectsMissingPrivateTemp(t *testing.T) {
-	writeScanProfile(t, 1000)
-	children := stubChild(t, 0)
-	var stderr bytes.Buffer
-
-	code := Run(Options{
-		Flags: &sandboxprofile.Flags{
-			ProfileRef: "scan", InnerArgv: []string{"true"},
-			PrivateTmp: filepath.Join(t.TempDir(), "missing"),
-		},
-		Workdir: t.TempDir(),
-		Stderr:  &stderr,
-	})
-
-	if code != 1 || *children != 0 {
-		t.Fatalf("code = %d, child runs = %d; want a refusal before the child starts\n%s", code, *children, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "private temp directory") {
-		t.Errorf("stderr does not name the private temp directory:\n%s", stderr.String())
-	}
-}
-
-// The session's folders lie in a directory other programs write to. A
-// symlink in the place of one would make its target the session's folder.
-func TestRunRejectsSymlinkedPrivateDirs(t *testing.T) {
-	for _, which := range []string{"temp", "cache"} {
-		t.Run(which, func(t *testing.T) {
-			writeScanProfile(t, 1000)
-			children := stubChild(t, 0)
-			var stderr bytes.Buffer
-			tempRoot, cacheRoot, target := t.TempDir(), t.TempDir(), t.TempDir()
-			dirs := map[string]string{
-				"temp":  filepath.Join(tempRoot, "omac-sandbox-tmp-1"),
-				"cache": filepath.Join(cacheRoot, "omac-sandbox-tmp-1"),
-			}
-			for name, dir := range dirs {
-				var err error
-				if name == which {
-					err = os.Symlink(target, dir)
-				} else {
-					err = os.Mkdir(dir, 0o700)
+// The session's folders lie in a directory other programs write to, so Run
+// must not take whatever it finds in their place. A symlink, for example,
+// would make its target the session's folder.
+func TestRunRejectsUnusablePrivateDirs(t *testing.T) {
+	for problem, put := range map[string]func(path string) error{
+		"no such file or directory": func(string) error { return nil },
+		"is a symbolic link":        func(path string) error { return os.Symlink(t.TempDir(), path) },
+		"not a directory":           func(path string) error { return os.WriteFile(path, nil, 0o600) },
+	} {
+		for _, which := range []string{"temp", "cache"} {
+			t.Run(which+" "+problem, func(t *testing.T) {
+				writeScanProfile(t, 1000)
+				children := stubChild(t, 0)
+				var stderr bytes.Buffer
+				dirs := map[string]string{
+					"temp":  filepath.Join(t.TempDir(), "omac-sandbox-tmp-1"),
+					"cache": filepath.Join(t.TempDir(), "omac-sandbox-tmp-1"),
 				}
-				if err != nil {
-					t.Fatal(err)
+				for name, dir := range dirs {
+					create := func(path string) error { return os.Mkdir(path, 0o700) }
+					if name == which {
+						create = put
+					}
+					if err := create(dir); err != nil {
+						t.Fatal(err)
+					}
 				}
-			}
 
-			code := Run(Options{
-				Flags: &sandboxprofile.Flags{
-					ProfileRef: "scan", InnerArgv: []string{"true"},
-					PrivateTmp: dirs["temp"], PrivateCache: dirs["cache"],
-				},
-				Workdir: t.TempDir(),
-				Stderr:  &stderr,
+				code := Run(Options{
+					Flags: &sandboxprofile.Flags{
+						ProfileRef: "scan", InnerArgv: []string{"true"},
+						PrivateTmp: dirs["temp"], PrivateCache: dirs["cache"],
+					},
+					Workdir: t.TempDir(),
+					Stderr:  &stderr,
+				})
+
+				if code != 1 || *children != 0 {
+					t.Fatalf("code = %d, child runs = %d; want a refusal before the child starts\n%s", code, *children, stderr.String())
+				}
+				if want := "private " + which + " directory " + dirs[which] + ": " + problem; !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+				}
 			})
-
-			if code != 1 || *children != 0 {
-				t.Fatalf("code = %d, child runs = %d; want a refusal before the child starts\n%s", code, *children, stderr.String())
-			}
-			if !strings.Contains(stderr.String(), "symbolic link") {
-				t.Errorf("stderr does not say that the %s directory is a symbolic link:\n%s", which, stderr.String())
-			}
-		})
+		}
 	}
 }
