@@ -72,7 +72,7 @@ func (g *Grants) grantData(dir string) {
 func (g *Grants) noteProfile(p *sandboxprofile.Profile, file string) {
 	g.profilePath = file
 	fs := p.Filesystem
-	for _, entry := range slices.Concat(fs.Read, fs.Write, fs.Allow, fs.Deny) {
+	for _, entry := range slices.Concat(fs.Read, fs.Write, fs.Allow, fs.AllowUnixDir, fs.Deny) {
 		if path, err := sandboxprofile.ExpandPathAt(g.Workdir, entry); err == nil {
 			g.profileEntries = append(g.profileEntries, path)
 		}

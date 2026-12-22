@@ -226,6 +226,13 @@ func TestDataBoundary(t *testing.T) {
 			refusal: func(l dataLayout) string { return l.host },
 		},
 		{
+			name: "socket folder grant on the host data base",
+			setup: func(t *testing.T, l dataLayout) fixture {
+				return fixture{filesystem: map[string]any{"allow_unix_dir": []string{l.host}}, flags: l.flags()}
+			},
+			refusal: func(l dataLayout) string { return l.host },
+		},
+		{
 			name: "read grant from the command line",
 			setup: func(t *testing.T, l dataLayout) fixture {
 				f := l.flags()
