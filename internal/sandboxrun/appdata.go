@@ -25,8 +25,9 @@ func hostAppDataNames() []string {
 // dataGrant checks the data check values the launcher passed against the
 // launch they describe and returns the folder to grant read-write: the
 // handed data folder in the workdir scope, "" otherwise. getenv reads the
-// host environment this process was started with.
-func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) string) (string, error) {
+// host environment this process was started with; overrideDeny is the
+// profile's filesystem.override_deny.
+func dataGrant(f *sandboxprofile.Flags, workdir string, overrideDeny []string, getenv func(string) string) (string, error) {
 	if f.DataDir == "" && f.DataDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
 		return "", nil
 	}
@@ -40,7 +41,7 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 	if err != nil {
 		return "", err
 	}
-	if err := checkWorkdirOutsideData(f.DataWorkdir, base, f.DataIsolated); err != nil {
+	if err := CheckWorkdirOutsideData(f.DataWorkdir, base, f.DataIsolated, overrideDeny); err != nil {
 		return "", err
 	}
 	if !f.DataIsolated {
@@ -58,13 +59,19 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 	return f.DataDir, nil
 }
 
-// checkWorkdirOutsideData refuses a workdir inside a folder that the launch
+// CheckWorkdirOutsideData refuses a workdir inside a folder that the launch
 // hides from the agent or replaces, such as a Git worktree that OpenCode
 // created in its data folder.
-func checkWorkdirOutsideData(workdir, hostData string, isolated bool) error {
+func CheckWorkdirOutsideData(workdir, hostData string, isolated bool, overrideDeny []string) error {
 	const moveOut = "start omac in a folder outside it; `git worktree move` takes a Git worktree out"
-	if shared := filepath.Join(hostData, "omac"); atOrBelow(workdir, shared) {
-		return fmt.Errorf("cannot start in %s: it lies in %s, where omac keeps the data of every workdir, hidden from the agent; %s", workdir, shared, moveOut)
+	hidden := sandboxprofile.ProtectedDataDirs(overrideDeny)
+	if isolated {
+		hidden = append(hidden, filepath.Join(hostData, "omac"))
+	}
+	for _, shared := range hidden {
+		if atOrBelow(workdir, shared) {
+			return fmt.Errorf("cannot start in %s: it lies in %s, where omac keeps the data of every workdir, hidden from the agent; %s", workdir, shared, moveOut)
+		}
 	}
 	if !isolated {
 		return nil
@@ -238,7 +245,7 @@ func otherDataHomeFix(prefix []string) string {
 	for _, name := range []string{"XDG_DATA_HOME", "HOME"} {
 		for _, tok := range slices.Backward(prefix) {
 			if strings.HasPrefix(tok, name+"=") {
-				return fmt.Sprintf("remove %s from inner_cmd", tok)
+				return fmt.Sprintf("remove %s from inner_cmd or --inner", tok)
 			}
 		}
 	}

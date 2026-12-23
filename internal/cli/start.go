@@ -281,6 +281,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 	if err == nil {
 		err = prepareData(&plan, dataIn)
 	}
+	if err == nil && !noSandbox {
+		err = checkWorkdirOutsideData(plan, dataIn)
+	}
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+": data scope:", err)
 		return ExitConfigInvalid

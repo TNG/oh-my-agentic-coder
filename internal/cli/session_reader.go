@@ -37,8 +37,9 @@ const (
 // may access only root. That agent can replace files and folders below root
 // with links. SQLite follows a linked database or folder, also when it opens
 // the -wal and -shm files later, so only the sandbox keeps the lookup out of
-// other data folders. An unconfined agent already has the user's access, so
-// the lookup reads in this process.
+// other data folders. An unconfined lookup reads in this process instead (see
+// lookupUnconfined). Behind a custom launcher that confines its agent, such a
+// link can then lead it to a database the agent itself cannot read.
 func readOpenCode(parent context.Context, unconfined bool, root, dbPath, workdir string) ([]session.Session, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.Dir(root) == root {
 		return nil, fmt.Errorf("OpenCode session lookup: %q is not a data folder", root)
@@ -57,13 +58,32 @@ func readOpenCode(parent context.Context, unconfined bool, root, dbPath, workdir
 		return nil, fmt.Errorf("OpenCode session lookup: %s is not a directory", root)
 	}
 	if unconfined {
-		sessions, err := readOpenCodeIn(root, dbPath, workdir)
+		return readUnconfined(parent, root, dbPath, workdir)
+	}
+	return runConfinedReader(parent, root, openCodeReaderArg, root, dbPath, workdir)
+}
+
+// readUnconfined reads in this process. A read that blocks is abandoned after
+// openCodeReaderTimeout.
+func readUnconfined(parent context.Context, root, dbPath, workdir string) ([]session.Session, error) {
+	ctx, cancel := context.WithTimeout(parent, openCodeReaderTimeout)
+	defer cancel()
+	var sessions []session.Session
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		sessions, err = readOpenCodeIn(root, dbPath, workdir)
+		done <- err
+	}()
+	select {
+	case err := <-done:
 		if err != nil {
 			return nil, fmt.Errorf("OpenCode session lookup: %s", stripControlChars(err.Error()))
 		}
 		return sessions, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("OpenCode session lookup: %w", ctx.Err())
 	}
-	return runConfinedReader(parent, root, openCodeReaderArg, root, dbPath, workdir)
 }
 
 // runConfinedReader runs this binary with args in a sandbox that grants only

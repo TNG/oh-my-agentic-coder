@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -820,6 +821,17 @@ func TestOpenCodeLookupWithoutSandbox(t *testing.T) {
 		t.Errorf("hint = %q, want %q", stderr(), want)
 	}
 
+	t.Run("a lookup that waits is abandoned", func(t *testing.T) {
+		lockedRoot := t.TempDir()
+		lockedDB := lockedOpenCodeDB(t, lockedRoot)
+		limit := openCodeReaderTimeout
+		openCodeReaderTimeout = 100 * time.Millisecond
+		t.Cleanup(func() { openCodeReaderTimeout = limit })
+		if _, err := readOpenCode(t.Context(), true, lockedRoot, lockedDB, readerWorkdir); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("lookup in a locked database = %v, want the time limit", err)
+		}
+	})
+
 	fifoRoot := t.TempDir()
 	fifo := filepath.Join(fifoRoot, "opencode", "opencode.db")
 	if err := os.Mkdir(filepath.Dir(fifo), 0o700); err != nil {
@@ -1140,6 +1152,25 @@ func TestNewDataNotice(t *testing.T) {
 	}
 }
 
+// TestWorkdirInsideDataRefusedFirst: the refusal comes before the notice about
+// new data, whose advice does not help there, and leaves no data folder.
+func TestWorkdirInsideDataRefusedFirst(t *testing.T) {
+	for _, command := range [][]string{{"start"}, {"serve", "opencode", "--for-opencode-desktop"}} {
+		f := newDataFixture(t)
+		workdir := filepath.Join(f.dirA, "opencode", "worktree", "f")
+		if err := os.MkdirAll(workdir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		code, out := runOmacFrom(t, workdir, append(command, "--inner", "/bin/true")...)
+		if code != ExitConfigInvalid || !strings.Contains(out, "cannot start in "+workdir) || strings.Contains(out, "Nothing was deleted") {
+			t.Errorf("omac %v = %d, want only the refusal\n%s", command, code, out)
+		}
+		if _, err := os.Stat(appdata.WorkdirDataDir(f.hostData, workdir)); !os.IsNotExist(err) {
+			t.Errorf("omac %v left a data folder: %v", command, err)
+		}
+	}
+}
+
 // TestCustomLauncherWithoutSandboxBackend: a custom launcher's continue works
 // on a host where omac's own sandbox cannot run.
 func TestCustomLauncherWithoutSandboxBackend(t *testing.T) {
@@ -1192,8 +1223,15 @@ func TestWorkdirLetterCase(t *testing.T) {
 		got = in.Workdir
 		return appdata.Source{}, errors.New("stop here")
 	}
-	runOmacFrom(t, typed, "continue", "opencode")
-	if got != stored {
-		t.Fatalf("data chosen for workdir %q, want the spelling on disk %q", got, stored)
+	for _, args := range [][]string{
+		{"continue", "opencode"},
+		{"serve", "opencode", "--for-opencode-desktop", "--workdir", "."},
+		{"serve", "opencode", "--for-opencode-desktop", "--workdir", typed},
+	} {
+		got = ""
+		_, out := runOmacFrom(t, typed, args...)
+		if got != stored {
+			t.Errorf("omac %v chose data for workdir %q, want the spelling on disk %q\n%s", args, got, stored, out)
+		}
 	}
 }

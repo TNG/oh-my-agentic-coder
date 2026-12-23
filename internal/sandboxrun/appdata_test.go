@@ -498,6 +498,22 @@ func TestDataBoundary(t *testing.T) {
 		}
 	})
 
+	t.Run("a workdir inside the default data home while XDG_DATA_HOME points elsewhere", func(t *testing.T) {
+		home := canonicalPath(t.TempDir())
+		t.Setenv("HOME", home)
+		t.Setenv("XDG_DATA_HOME", "/data")
+		shared := filepath.Join(home, ".local", "share", "omac")
+		workdir := filepath.Join(appdata.WorkdirDataDir(filepath.Dir(shared), "/projects/a"), "opencode", "worktree", "f")
+		for _, isolated := range []bool{true, false} {
+			if err := CheckWorkdirOutsideData(workdir, "/data", isolated, nil); err == nil || !strings.Contains(err.Error(), shared) {
+				t.Errorf("isolated %v: %v, want a refusal naming %s", isolated, err, shared)
+			}
+			if err := CheckWorkdirOutsideData(workdir, "/data", isolated, []string{"~/.local/share/omac"}); err != nil {
+				t.Errorf("isolated %v: refused although the profile lifts the protection: %v", isolated, err)
+			}
+		}
+	})
+
 	t.Run("no data flags change nothing", func(t *testing.T) {
 		l := newDataLayout(t)
 		got := launchData(t, l.workdir, map[string]any{"read": []string{l.host}}, nil, &sandboxprofile.Flags{ProfileRef: "data", InnerArgv: []string{"true"}})

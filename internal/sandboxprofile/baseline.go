@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 )
 
 // Baseline is the implicit platform grant/deny set merged into every
@@ -49,6 +50,17 @@ func PlatformBaseline() Baseline {
 	return linuxBaseline()
 }
 
+// dataDirEntries are the folders that hold the application data of every
+// workdir (chats, logins). Both spellings are covered like the config pair. A
+// launch in the workdir data scope lifts them to reach its own folder below.
+var dataDirEntries = []string{"~/.local/share/omac", "$XDG_DATA_HOME/omac"}
+
+// ProtectedDataDirs returns the expanded dataDirEntries that overrideDeny does
+// not lift.
+func ProtectedDataDirs(overrideDeny []string) []string {
+	return EffectiveProtectedPaths(Baseline{ProtectedPaths: dataDirEntries}, overrideDeny)
+}
+
 // dataHomeOmacDir is the protected entry for <data home>/omac that names the
 // data home omac uses: $XDG_DATA_HOME when set, else ~/.local/share.
 func dataHomeOmacDir() string {
@@ -87,11 +99,6 @@ func protectedCommon() []string {
 		// ~/Library/Logs/omac, protected in the darwin list below.
 		"~/.local/state/omac",
 		"$XDG_STATE_HOME/omac",
-		// omac data dir: holds the application data of every workdir
-		// (chats, logins). A launch in the workdir data scope lifts it
-		// to reach its own folder below it.
-		"~/.local/share/omac",
-		"$XDG_DATA_HOME/omac",
 		// credentials
 		"~/.ssh",
 		"~/.gnupg",
@@ -130,7 +137,7 @@ func protectedCommon() []string {
 		"~/.config/fish",
 		"~/.env",
 		"~/.envrc",
-	}, openCodeDesktopDirs()...)
+	}, slices.Concat(dataDirEntries, openCodeDesktopDirs())...)
 }
 
 // openCodeDesktopDirs are OpenCode Desktop's data dirs, stable and beta, in

@@ -50,7 +50,7 @@ var resolveData = appdata.Resolve
 func prepareData(plan *sandboxPlan, in appdata.Input) error {
 	src, err := resolveData(in)
 	if errors.Is(err, appdata.ErrUnknownDefaultDB) {
-		return errors.New("inner_cmd pins an OpenCode pre-release, so omac cannot tell which database it uses. " +
+		return errors.New("inner_cmd or --inner pins an OpenCode pre-release, so omac cannot tell which database it uses. " +
 			"Pin a release, for example bunx opencode-ai@latest, or pass --data-scope global and name the database with OPENCODE_DB, " +
 			"which environment.allow_vars in your sandbox profile must list")
 	}
@@ -59,6 +59,19 @@ func prepareData(plan *sandboxPlan, in appdata.Input) error {
 	}
 	plan.Data = src
 	return nil
+}
+
+// checkWorkdirOutsideData makes the sandbox's check of the workdir before any
+// session lookup, notice or new data folder.
+func checkWorkdirOutsideData(plan sandboxPlan, in appdata.Input) error {
+	if !plan.Native {
+		return nil
+	}
+	var overrideDeny []string
+	if plan.Policy != nil {
+		overrideDeny = plan.Policy.Filesystem.OverrideDeny
+	}
+	return sandboxrun.CheckWorkdirOutsideData(in.Workdir, in.HostData, plan.Data.Isolated, overrideDeny)
 }
 
 // dataInput is what start, continue, resume and both kinds of serve tell

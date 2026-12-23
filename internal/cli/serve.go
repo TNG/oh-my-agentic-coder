@@ -27,6 +27,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/keychain"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -260,6 +261,9 @@ func runServe(args []string, env *Env) int {
 		dataIn, err := dataInput(env, lc, harness, plan, inner, parsed.dataScope, noSandbox, desktop != nil && !learn)
 		if err == nil {
 			err = prepareData(&plan, dataIn)
+		}
+		if err == nil && !noSandbox {
+			err = checkWorkdirOutsideData(plan, dataIn)
 		}
 		if err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve: data scope:", err)
@@ -1592,7 +1596,7 @@ func (s *serveServer) activateDir(absDir string) (*dirState, error) {
 	if err != nil {
 		return nil, err
 	}
-	workdirID := keychain.WorkdirID(absDir)
+	workdirID := keychain.WorkdirID(pathutil.OnDiskSpelling(absDir))
 
 	partial := false
 	for _, ent := range discovered {
@@ -1664,7 +1668,7 @@ func (s *serveServer) rediscover(d *dirState) {
 	if err != nil {
 		return
 	}
-	workdirID := keychain.WorkdirID(absDir)
+	workdirID := keychain.WorkdirID(pathutil.OnDiskSpelling(absDir))
 
 	for _, ent := range discovered {
 		if ent.Kind != "workdir" {
