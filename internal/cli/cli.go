@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // Exit codes are a stable contract for scripts and CI.
@@ -93,7 +94,7 @@ func Run(args []string, version string) int {
 		return ExitIOError
 	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+		abs = pathutil.OnDiskSpelling(resolved)
 	}
 	env.Workdir = abs
 
