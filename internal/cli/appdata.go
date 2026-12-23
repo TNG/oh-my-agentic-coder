@@ -22,10 +22,10 @@ import (
 )
 
 const (
-	dataScopeUsage = "Where the agent keeps its data below ~/.local/share, such as OpenCode's chats and logins, and OpenCode's prompt history: workdir (a folder of its own per workdir, which starts empty) or global (the shared folder, with your earlier OpenCode chats and logins). Claude Code, Codex and Copilot keep their chats elsewhere, shared by all workdirs. Overrides data.scope in the user config. "
+	dataScopeUsage = "Where the agent keeps its data below ~/.local/share, such as OpenCode's chats and logins, and OpenCode's prompt history: global (the default, one folder shared by all workdirs) or workdir (a folder of its own per workdir, which starts empty and needs its own OpenCode login). Claude Code, Codex and Copilot keep their chats elsewhere, shared by all workdirs. Overrides data.scope in the user config. "
 
-	launchDataScopeUsage = dataScopeUsage + "Default: workdir under omac's sandbox, else global."
-	serveDataScopeUsage  = dataScopeUsage + "Default: workdir with --for-opencode-desktop under omac's sandbox, else global. workdir is not possible without --for-opencode-desktop or with --learn."
+	launchDataScopeUsage = dataScopeUsage + "workdir needs omac's sandbox."
+	serveDataScopeUsage  = dataScopeUsage + "workdir needs omac's sandbox and --for-opencode-desktop, and is not possible with --learn."
 )
 
 // dataScopeFlag returns the --data-scope value, nil when fs did not get the
@@ -51,8 +51,8 @@ func prepareData(plan *sandboxPlan, in appdata.Input) error {
 	src, err := resolveData(in)
 	if errors.Is(err, appdata.ErrUnknownDefaultDB) {
 		return errors.New("inner_cmd or --inner pins an OpenCode pre-release, so omac cannot tell which database it uses. " +
-			"Pin a release, for example bunx opencode-ai@latest, or pass --data-scope global and name the database with OPENCODE_DB, " +
-			"which environment.allow_vars in your sandbox profile must list")
+			"Pin a release, for example bunx opencode-ai@latest, or name the database with OPENCODE_DB in the global data scope (the default); " +
+			"environment.allow_vars in your sandbox profile must list OPENCODE_DB")
 	}
 	if err != nil {
 		return err
@@ -226,9 +226,8 @@ func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string)
 	})
 }
 
-// olderChats tells a user of a workdir's own data where the chats from
-// before it are.
-const olderChats = "Chats from before omac kept them per folder are in the shared OpenCode data; add --data-scope global to see them."
+// olderChats tells a user of a workdir's own data where the other chats are.
+const olderChats = "Chats from launches without the workdir data scope are in the shared OpenCode data; add --data-scope global to see them."
 
 // printNewDataNotice tells a user whose OpenCode chats and logins are in the
 // shared folder why OpenCode starts without them in this workdir.
@@ -242,8 +241,8 @@ func printNewDataNotice(w io.Writer, prefix string, src appdata.Source) {
 	if _, err := os.Stat(filepath.Join(appdata.HostDataOf(src.Dir), "opencode", appdata.DefaultDBName)); err != nil {
 		return
 	}
-	fmt.Fprintf(w, "%s: OpenCode now keeps its chats and logins separately for each folder, so this one starts empty and you need to log in again. "+
-		"Nothing was deleted: add --data-scope global to use your earlier chats and logins.\n", prefix)
+	fmt.Fprintf(w, "%s: with the workdir data scope, OpenCode keeps its chats and logins separately for each folder, so this one starts empty and you need to log in again. "+
+		"Nothing was deleted: add --data-scope global to use your shared chats and logins.\n", prefix)
 }
 
 // lookupUnconfined reports whether session lookups read OpenCode's database

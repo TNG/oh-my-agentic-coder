@@ -9,8 +9,8 @@ import (
 )
 
 // TestDataScopeTrust asserts that only the user's own config chooses the data
-// scope: a cloned repository must not grant itself the host's chat history,
-// and must not pin the default either.
+// scope: a cloned repository must not undo the user's choice of the workdir
+// scope, and must not pin the default either.
 func TestDataScopeTrust(t *testing.T) {
 	const facadeOnly = "facade:\n  max_body_bytes: 4242\n"
 	cases := []struct {

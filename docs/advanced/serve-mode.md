@@ -43,9 +43,9 @@ OpenCode Desktop for you:
    `omac: my-project`, with the password and with `~/my-project` as its
    project. Reload the Desktop window (Cmd+R, or Ctrl+R on Linux) to see it,
    including the sessions stored in this folder's
-   [application data](../configuration.md#application-data). Chats from before
-   omac kept data per folder are not listed; start with `--data-scope global`
-   to see them.
+   [application data](../configuration.md#application-data). With
+   `--data-scope workdir`, that is a folder of its own, without your earlier
+   chats.
 4. When `omac serve` stops, omac removes the server and the folder from
    OpenCode Desktop again. Reload the Desktop window to see them disappear.
 

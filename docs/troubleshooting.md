@@ -206,7 +206,7 @@ Fix: check where the harness resolves, and reinstall it natively inside WSL if i
 
 The harness starts but every model call fails with an authentication or missing-API-key error.
 
-If OpenCode asks for a login although you logged in on the host or in another project: it keeps a separate login for each project under omac. Log in inside this session, or start with `--data-scope global` (see [Application data](./configuration.md#application-data)).
+If OpenCode asks for a login although you logged in on the host or in another project: with the `workdir` data scope, it keeps a separate login for each project. Log in inside this session, or start with `--data-scope global` (see [Application data](./configuration.md#application-data)).
 
 Otherwise, the usual cause is that the sandbox only receives environment variables on the `allow_vars` list. Two common misconfigurations:
 
@@ -319,17 +319,12 @@ Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outsi
 omac sandbox: the read grant on /home/me reaches /home/me/.local/share/omac, where omac keeps the data of every workdir; narrow the grant in /home/me/.config/omac/sandbox-profiles/default.json or choose --data-scope global
 ```
 
-Your sandbox profile grants a folder, here your home folder, that contains the [application data](./configuration.md#application-data) of all your workdirs. The agent could read the chats and logins of your other projects, so omac does not start. A grant on `~/.local/share/opencode` or `~/.local/share/opentui` stops the launch too, with a message that it `exposes the host's shared` data.
+You chose the `workdir` data scope, and your sandbox profile grants a folder, here your home folder, that contains the [application data](./configuration.md#application-data) of all your workdirs. The agent could read the chats and logins of your other projects, so omac does not start. A grant on `~/.local/share/opencode` or `~/.local/share/opentui` stops the launch too, with a message that it `exposes the host's shared` data.
 
 Two ways out:
 
 - Narrow the grant to the folders the agent needs, for example `~/projects` instead of `~`.
-- Keep the profile and use the shared data folder: add `--data-scope global` to the command, or set it for every launch in `~/.config/omac/config.yaml`. The agent then sees your older chats and logins, but not the data of your workdirs.
-
-  ```yaml
-  data:
-    scope: global
-  ```
+- Keep the profile and use the shared data folder: add `--data-scope global` to the command, or remove `data.scope: workdir` from `~/.config/omac/config.yaml`. The agent then sees your older chats and logins, but not the data of your workdirs.
 
 ### omac prints a `not scanning` notice at launch
 

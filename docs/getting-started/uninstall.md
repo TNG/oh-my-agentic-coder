@@ -62,7 +62,7 @@ Go through the sections below and delete what applies to you:
 2. Your OS: [Linux](#linux) or [macOS](#macos)
 3. Every harness you used: [OpenCode](#opencode), [Claude Code](#claude-code), or [other harnesses](#other-harnesses)
 
-Delete these files only when no omac session is running. If you want to keep your chats, keep `~/.local/share/omac`.
+Delete these files only when no omac session is running. If you used the `workdir` data scope and want to keep those chats, keep `~/.local/share/omac`.
 
 ## Where omac writes files
 
@@ -75,7 +75,7 @@ omac's own folders:
 | `~/.config/omac` | Your settings: globally registered skills, their configuration and approvals, sandbox profiles, preferences | on first use |
 | `~/.cache/omac` | Packages (npm, pip, cargo, ...) that tools downloaded inside the sandbox, kept apart from your normal caches. See [Tool cache](../advanced/cache.md). | on the first session |
 | `~/.local/state/omac` | The sandbox log, `sandbox.log` (on Linux also the audit log and session files, see [Linux](#linux)) | when omac first logs something |
-| `~/.local/share/omac` | What agents stored for each project, such as OpenCode's chats and provider logins. See [Application data](../configuration.md#application-data). | on the first session |
+| `~/.local/share/omac` | What agents stored for each project in the `workdir` data scope, such as OpenCode's chats and provider logins. In the default scope it stays empty. See [Application data](../configuration.md#application-data). | on the first session that uses that scope; on Linux also when your sandbox profile grants a folder above it |
 
 ```bash
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac

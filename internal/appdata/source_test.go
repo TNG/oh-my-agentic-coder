@@ -17,8 +17,10 @@ const defaultDB = "opencode.db"
 
 func ptr(s string) *string { return &s }
 
+// nativeOpenCode is a launch in omac's sandbox by a user who chose the workdir
+// scope in the config.
 func nativeOpenCode(workdir, hostData string) Input {
-	return Input{Workdir: workdir, HostData: hostData, DefaultDB: defaultDB, CanIsolate: true, OpenCode: true}
+	return Input{Workdir: workdir, HostData: hostData, DefaultDB: defaultDB, User: ptr("workdir"), CanIsolate: true, OpenCode: true}
 }
 
 func TestResolveDataSource(t *testing.T) {
@@ -88,9 +90,10 @@ func TestResolveDataSource(t *testing.T) {
 		flag, user *string
 		isolated   bool
 	}{
-		{name: "default", isolated: true},
+		{name: "default"},
 		{name: "user global", user: ptr("global")},
 		{name: "user workdir", user: ptr("workdir"), isolated: true},
+		{name: "flag workdir", flag: ptr("workdir"), isolated: true},
 		{name: "flag over user", flag: ptr("workdir"), user: ptr("global"), isolated: true},
 		{name: "flag global over user workdir", flag: ptr("global"), user: ptr("workdir")},
 	}
@@ -112,7 +115,7 @@ func TestResolveDataSource(t *testing.T) {
 	}
 
 	notNative := nativeOpenCode(repoA, hostData)
-	notNative.CanIsolate = false
+	notNative.CanIsolate, notNative.User = false, nil
 	if got := resolve(notNative); got != wantGlobal {
 		t.Errorf("non-native default = %+v, want %+v", got, wantGlobal)
 	}

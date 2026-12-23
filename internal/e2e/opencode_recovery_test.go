@@ -99,11 +99,7 @@ func runRecovery(t *testing.T, omacBin, version, scope string, shared bool) {
 	addInterruptedSession(t, dbA, wa, markA, version)
 
 	launch := func(workdir string) *ptyTerminal {
-		args := []string{"start", "opencode", "--open-port", strconv.Itoa(model.port)}
-		if scope == "global" {
-			args = append(args, "--data-scope", "global")
-		}
-		return startOpenCodeTUI(t, omacBin, home, workdir, args...)
+		return startOpenCodeTUI(t, omacBin, home, workdir, "start", "opencode", "--data-scope", scope, "--open-port", strconv.Itoa(model.port))
 	}
 
 	termA := launch(wa)
@@ -206,6 +202,7 @@ func testOpenCodeContinuation(t *testing.T, omacBin string) {
 	writeRecoveryConfig(t, home, model.port)
 	db := filepath.Join(appdata.WorkdirDataDir(filepath.Join(home, ".local", "share"), workdir), "opencode", "opencode.db")
 	port := strconv.Itoa(model.port)
+	setLauncherDataScope(t, home, "workdir")
 
 	first := startOpenCodeTUI(t, omacBin, home, workdir, "start", "opencode", "--open-port", port)
 	waitTUIReady(t, first, "first")

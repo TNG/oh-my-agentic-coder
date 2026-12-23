@@ -33,7 +33,7 @@ omac never reads `~/.config/omac` while the variable points elsewhere. If your s
 |---|---|---|
 | `XDG_STATE_HOME` | Sandbox log and [audit trail](#audit-trail) | `~/.local/state` (audit trail on macOS: `~/Library/Logs`) |
 | `XDG_CACHE_HOME` | [Tool cache](./advanced/cache.md) | `~/.cache` |
-| `XDG_DATA_HOME` | Each workdir's own [application data](#application-data) | `~/.local/share` |
+| `XDG_DATA_HOME` | The agent's [application data](#application-data), and the folder for each workdir's own data | `~/.local/share` |
 
 These values must be absolute paths too, as must `XDG_DATA_HOME` and, on Linux, `XDG_RUNTIME_DIR`.
 
@@ -57,7 +57,7 @@ audit:
 cache:
   scope: workdir                    # tool cache sharing: workdir (default), config, or global; see Cache
 # data:
-#   scope: global                   # the agent's chats, logins and logs: workdir (default) or global; see Application data
+#   scope: workdir                  # the agent's chats, logins and logs: global (default) or workdir; see Application data
 ```
 
 **`cache.scope`** controls how widely omac's isolated tool cache is shared between projects. It can be overridden per session with `--cache-scope`. See [Cache](./advanced/cache.md) for details.
@@ -78,11 +78,35 @@ The sandbox grants (filesystem paths, network hosts, open ports) come from the u
 
 ## Application data
 
-OpenCode stores its chats, logins and logs in `~/.local/share/opencode`, and the prompts you typed in `~/.local/state/opencode`. By default, omac gives each workdir a folder of its own for this data. OpenCode in one project can then neither read the chats and prompts of another project nor take over a task that is still running there. The folder applies to every agent, but others, such as Claude Code (`~/.claude`), keep their chats and logins elsewhere, in a folder that all workdirs share.
+OpenCode stores its chats, logins and logs in `~/.local/share/opencode`, and the prompts you typed in `~/.local/state/opencode`. By default, all workdirs share these folders, also with OpenCode outside omac. You log in once, but OpenCode in one project can read the chats and prompts of another, and two OpenCode servers can take over each other's running tasks. One exception: `omac start` gives OpenCode 2 a temporary state folder per launch, so the prompts you type there are gone when the session ends. Only [your model choice](./security.md#opencode-v2-model-state) is kept, for all workdirs.
+
+### Choosing the data scope
+
+| Scope | Where the agent keeps its data |
+|---|---|
+| `global` (default) | In the shared folder, such as `~/.local/share/opencode` |
+| `workdir` | In a folder of its own per workdir. OpenCode in one project can then neither read the chats and prompts of another project nor take over a task that is still running there |
+
+Choose with `--data-scope` for one launch, or with `data.scope` in `~/.config/omac/config.yaml` for all launches:
+
+```yaml
+data:
+  scope: workdir
+```
+
+A project config cannot set it, so a cloned repository cannot undo your choice of `workdir`.
+
+The `workdir` scope needs omac's built-in sandbox. With `--no-sandbox`, a custom launcher, `omac serve` without `--for-opencode-desktop`, or `omac serve --learn`, omac refuses to start when you ask for it.
+
+### A data folder per workdir
+
+With the `workdir` scope, the agent's data is here:
 
 ```text
 ~/.local/share/omac/workdirs/<hash of the workdir path>/data
 ```
+
+The folder applies to every agent, but others, such as Claude Code (`~/.claude`), keep their chats and logins elsewhere, in a folder that all workdirs share.
 
 What to expect:
 
@@ -91,8 +115,8 @@ What to expect:
 - **The folder belongs to the path.** A moved project or a second Git worktree starts empty, and so does a folder on a Windows drive in WSL2 when you type its path in another letter case. Deleting a project does not delete its data, so a new project at the same path finds the old chats.
 - **Launches in the same workdir share their data**, for example two terminals, or a terminal and OpenCode Desktop.
 - **Other tools that keep data in `~/.local/share` start empty too**, because omac points `XDG_DATA_HOME` at the new folder. Python versions installed with `uv python install` stay usable (see [uv](./advanced/cache.md#uv)). To use tools installed with [mise](https://mise.jdx.dev), add `~/.local/share/mise` and `~/.config/mise` to `filesystem.read` in your sandbox profile.
-- **A profile that grants `~`, `~/.local` or `~/.local/share` no longer starts**, not even with read access, because it would open the data of every workdir. See [Troubleshooting](./troubleshooting.md#a-grant-reaches-the-data-of-every-workdir).
-- **The prompt history starts empty too**, together with other state, such as your recently used models. omac points `XDG_STATE_HOME` at the folder `state` in the data folder and blocks `~/.local/state/opencode`, even if your profile grants it. Other tools that OpenCode runs and that use `XDG_STATE_HOME` start empty as well. `omac start` with OpenCode 2 instead uses a temporary state folder per launch, so the prompt history ends with the session; only [your model choice](./security.md#opencode-v2-model-state) is kept, for all workdirs.
+- **A profile that grants `~`, `~/.local` or `~/.local/share` does not start**, not even with read access, because it would open the data of every workdir. See [Troubleshooting](./troubleshooting.md#a-grant-reaches-the-data-of-every-workdir).
+- **The prompt history starts empty too**, together with other state, such as your recently used models. omac points `XDG_STATE_HOME` at the folder `state` in the data folder and blocks `~/.local/state/opencode`, even if your profile grants it. Other tools that OpenCode runs and that use `XDG_STATE_HOME` start empty as well. OpenCode 2 under `omac start` keeps its temporary state folder per launch.
 - **OpenCode's configuration stays shared.** An agent in one workdir can read and change `~/.config/opencode` and `~/.opencode`. They hold the plugins that OpenCode loads in all projects, so do not rely on this setting to keep a manipulated agent away from another project.
 - **omac does not start inside these data folders.** OpenCode 2 can create Git worktrees there. Move one out with `git worktree move` before you start omac in it. A worktree in the shared `~/.local/share/opencode` also works where it is, with `--data-scope global`.
 
@@ -102,20 +126,9 @@ To delete the data of a single workdir or of a project that no longer exists, fi
 grep . ~/.local/share/omac/workdirs/*/workdir
 ```
 
-### Choosing the data scope
-
-| Scope | Where the agent keeps its data |
-|---|---|
-| `workdir` (default) | In a folder of its own per workdir |
-| `global` | In the shared folder, such as `~/.local/share/opencode`, with your older chats and logins. Two OpenCode servers can then take over each other's running tasks |
-
-Choose with `--data-scope` for one launch, or with `data.scope` in `~/.config/omac/config.yaml` for all launches. A project config cannot set it: a cloned repository must not be able to open the chats of your other projects.
-
-Launches without omac's built-in sandbox (`--no-sandbox` or a custom launcher), `omac serve` without `--for-opencode-desktop`, and `omac serve --learn` always use `global`. They refuse to start when you ask for `workdir`.
-
 ### Choosing the OpenCode database
 
-`OPENCODE_DB` selects a different database file. It needs `--data-scope global` and a sandbox profile that lists `OPENCODE_DB` in `environment.allow_vars` and lets the agent read and write the file.
+`OPENCODE_DB` selects a different database file. It needs the `global` scope and a sandbox profile that lists `OPENCODE_DB` in `environment.allow_vars` and lets the agent read and write the file.
 
 omac refuses to start an OpenCode pre-release pinned in `inner_cmd`, such as `bunx opencode-ai@dev`, because it may name its database differently and omac would not find its sessions. Pin a release instead, such as `bunx opencode-ai@latest`, or name the database with `OPENCODE_DB` as above. With an OpenCode you built yourself, `omac continue` and `omac resume` may miss sessions.
 

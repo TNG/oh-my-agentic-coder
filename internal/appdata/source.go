@@ -37,17 +37,17 @@ type Source struct {
 }
 
 // Resolve picks the data scope from the flag, then the user config, then the
-// workdir default, and the OpenCode database within it. It does not touch the
+// global default, and the OpenCode database within it. It does not touch the
 // file system.
 func Resolve(in Input) (Source, error) {
 	if !IsCleanAbs(in.Workdir) || !IsCleanAbs(in.HostData) {
 		return Source{}, fmt.Errorf("data scope needs clean absolute paths, got workdir %q and host data %q", in.Workdir, in.HostData)
 	}
-	scope, explicit := config.DataScopeWorkdir, false
+	scope := config.DataScopeGlobal
 	if in.Flag != nil {
-		scope, explicit = *in.Flag, true
+		scope = *in.Flag
 	} else if in.User != nil {
-		scope, explicit = *in.User, true
+		scope = *in.User
 	}
 	if err := config.ValidateDataScope(scope); err != nil {
 		return Source{}, err
@@ -59,14 +59,12 @@ func Resolve(in Input) (Source, error) {
 		src = Source{Dir: in.HostData}
 	case in.CanIsolate:
 		src = Source{Dir: WorkdirDataDir(in.HostData, in.Workdir), Isolated: true}
-	case explicit:
+	default:
 		asked, wayOut := "--data-scope workdir", "use --data-scope global"
 		if in.Flag == nil {
 			asked, wayOut = "data.scope: workdir in your user config", "add --data-scope global to this command, or remove data.scope from the config"
 		}
 		return Source{}, fmt.Errorf("%s is not possible here: --no-sandbox, custom launchers, omac serve --learn and omac serve without --for-opencode-desktop cannot give the agent a data folder of its own; %s", asked, wayOut)
-	default:
-		src = Source{Dir: in.HostData}
 	}
 	if !in.OpenCode {
 		return src, nil
@@ -98,7 +96,7 @@ const DefaultDBName = "opencode.db"
 // OtherDataWays tells a user whose settings lead to other data than the
 // launch chose how to get there.
 const OtherDataWays = "to move all application data, set XDG_DATA_HOME before starting omac; " +
-	"to use a specific database, pass --data-scope global with an OPENCODE_DB the sandbox may already access"
+	"to use a specific database, name one the sandbox may already access with OPENCODE_DB in the global data scope (--data-scope global)"
 
 // WorkdirDataDir is the data folder of the workdir scope for one canonical
 // workdir under the host data base.

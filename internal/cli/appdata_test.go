@@ -41,6 +41,7 @@ type dataFixture struct {
 	resolutions                             int
 }
 
+// newDataFixture is the home of a user who chose the workdir data scope.
 func newDataFixture(t *testing.T) *dataFixture {
 	return newDataFixtureIn(t, "omac-cli-data-")
 }
@@ -66,6 +67,7 @@ func newDataFixtureIn(t *testing.T, pattern string) *dataFixture {
 
 	stageProfile(t, home, f.profile(""))
 	stageBuiltinLauncher(t, home)
+	f.setUserScope(t, "workdir")
 	outsideBaselineCacheHome(t)
 	f.captured = t.TempDir()
 	t.Setenv("OMAC_TEST_ARGS", filepath.Join(f.captured, "args"))
@@ -139,7 +141,7 @@ func (f *dataFixture) addSession(t *testing.T, db *sql.DB, id, parent, title str
 	}
 }
 
-// setUserScope makes data.scope the user's default from now on.
+// setUserScope sets data.scope in the user config from now on; "" removes it.
 func (f *dataFixture) setUserScope(t *testing.T, scope string) {
 	t.Helper()
 	path := filepath.Join(f.home, ".config", "omac", "config.yaml")
@@ -147,10 +149,16 @@ func (f *dataFixture) setUserScope(t *testing.T, scope string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(data, "data:\n  scope: "+scope+"\n"...), 0o600); err != nil {
+	text, _, _ := strings.Cut(string(data), "data:\n")
+	if scope != "" {
+		text += "data:\n  scope: " + scope + "\n"
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
+
+func withoutUserScope(t *testing.T, f *dataFixture) { f.setUserScope(t, "") }
 
 // launch runs `omac <args>` in workdir. When the session picker asks, it
 // calls onPrompt and answers with choice. It returns the exit code, what
@@ -628,6 +636,8 @@ func TestOpenCodeHintRoundTrip(t *testing.T) {
 	})
 
 	t.Run("no-sandbox hint from another folder", func(t *testing.T) {
+		f.setUserScope(t, "")
+		t.Cleanup(func() { f.setUserScope(t, "workdir") })
 		hint := hintOf(t, "continue", "--no-sandbox", "-s", "ses_b")
 		if want := "To resume this session: " + openCodeHint(f.workdir, []string{"--no-sandbox"}, "ses_b"); hint != want {
 			t.Fatalf("hint = %q, want %q", hint, want)
@@ -965,16 +975,11 @@ func TestDataScopeRefusals(t *testing.T) {
 	}{
 		{name: "explicit workdir without omac's sandbox", args: []string{"continue", "--no-sandbox", "--data-scope", "workdir"}, message: noDataFolder},
 		{name: "explicit workdir for classic serve", args: []string{"serve", "opencode", "--data-scope", "workdir"}, message: noDataFolder},
-		{name: "user's workdir without omac's sandbox", args: []string{"resume", "--no-sandbox"}, message: noDataFolder,
-			setup: func(t *testing.T, f *dataFixture) { f.setUserScope(t, "workdir") }},
-		{name: "other agent's resume refused before its list", args: []string{"resume", "claude", "--no-sandbox"}, message: noDataFolder,
-			setup: func(t *testing.T, f *dataFixture) { f.setUserScope(t, "workdir") }},
+		{name: "user's workdir in desktop learn mode", args: []string{"serve", "opencode", "--for-opencode-desktop", "--learn"}, message: noDataFolder},
+		{name: "user's workdir without omac's sandbox", args: []string{"resume", "--no-sandbox"}, message: noDataFolder},
+		{name: "other agent's resume refused before its list", args: []string{"resume", "claude", "--no-sandbox"}, message: noDataFolder},
 		{name: "OpenCode build of an unknown channel", args: []string{"start"}, message: "Pin a release, for example", setup: pinDevBuild},
-		{name: "unknown channel behind another refusal", args: []string{"start", "--no-sandbox"}, message: noDataFolder, absent: "Pin a release",
-			setup: func(t *testing.T, f *dataFixture) {
-				pinDevBuild(t, f)
-				f.setUserScope(t, "workdir")
-			}},
+		{name: "unknown channel behind another refusal", args: []string{"start", "--no-sandbox"}, message: noDataFolder, absent: "Pin a release", setup: pinDevBuild},
 		{name: "other database in the workdir scope", args: []string{"continue"}, message: "XDG_DATA_HOME",
 			setup: withOpenCodeDB("review.db")},
 	} {
@@ -1041,9 +1046,10 @@ func TestDesktopAndStartShareDataInput(t *testing.T) {
 		// handed are the arguments that give omac's sandbox the data.
 		handed func(f *dataFixture) []string
 	}{
-		{name: "defaults", check: func(in appdata.Input) bool { return in.CanIsolate && in.OpenCodeDB == nil }, handed: workdirData},
+		{name: "default", setup: withoutUserScope, check: func(in appdata.Input) bool { return in.CanIsolate && in.User == nil && in.Flag == nil }, handed: sharedData},
+		{name: "user's workdir scope", check: func(in appdata.Input) bool { return in.CanIsolate && in.OpenCodeDB == nil }, handed: workdirData},
 		{name: "global", flags: []string{"--data-scope", "global"}, check: func(in appdata.Input) bool { return in.Flag != nil && *in.Flag == "global" }, handed: sharedData},
-		{name: "desktop learn mode", flags: []string{"--learn"}, desktopOnly: true, check: func(in appdata.Input) bool { return !in.CanIsolate }, handed: sharedData},
+		{name: "desktop learn mode", setup: withoutUserScope, flags: []string{"--learn"}, desktopOnly: true, check: func(in appdata.Input) bool { return !in.CanIsolate }, handed: sharedData},
 		{name: "global with a chosen database", setup: withOpenCodeDB("review.db"), flags: []string{"--data-scope", "global"},
 			check: func(in appdata.Input) bool {
 				return in.Flag != nil && *in.Flag == "global" && in.OpenCodeDB != nil && *in.OpenCodeDB == "review.db"

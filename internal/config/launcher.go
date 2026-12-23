@@ -28,8 +28,7 @@ type LauncherConfig struct {
 }
 
 // DataConfig selects where the agent's persistent application data lives.
-// Scope stays nil when unset so the resolver can tell an explicit
-// "workdir" from the default.
+// Scope stays nil when unset, which means global.
 type DataConfig struct {
 	Scope *string `yaml:"scope" json:"scope"`
 }
@@ -315,8 +314,8 @@ const GlobalFileName = "config.yaml"
 // facade env passthrough) come exclusively from the global config or
 // compiled-in defaults — the workdir file may only contribute operational
 // settings (facade timeouts/body limit, cache scope). A data scope in the
-// workdir file is an error, so a repository cannot choose its own access
-// to the host's application data.
+// workdir file is an error, so a repository cannot undo the user's choice
+// of the workdir scope.
 //
 // The returned path is the workdir file when it exists (its operational
 // settings are applied), the global file when only that exists, or ""

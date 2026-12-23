@@ -41,7 +41,7 @@ The compiled-in `default` sandbox profile SHALL provide the equivalent of today'
 
 #### Scenario: Harness state persists
 - **WHEN** the inner harness writes session state under its data home
-- **THEN** the write succeeds and the data is visible on the host after exit, in the workdir's folder below `~/.local/share/omac/workdirs`, or in `~/.local/share` with `--data-scope global`
+- **THEN** the write succeeds and the data is visible on the host after exit, in `~/.local/share`, or in the workdir's folder below `~/.local/share/omac/workdirs` with `--data-scope workdir`
 
 #### Scenario: Host cache roots are denied
 - **WHEN** the inner harness tries to write under `~/.cache` or `~/Library/Caches`

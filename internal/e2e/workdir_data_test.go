@@ -55,6 +55,14 @@ func TestE2EWorkdirData(t *testing.T) {
 	}
 	writeDefaultProfile(t)
 
+	t.Run("without a chosen scope the agent uses the host data", func(t *testing.T) {
+		out := h.launch(t, h.a, []string{"start", "opencode"}, `printf 'data=%s\n' "$XDG_DATA_HOME"; echo default >> "$HOME/.local/share/opencode/default-scope" && echo write=ok`)
+		if data := field(out, "data"); data != "" && data != h.share || field(out, "write") != "ok" {
+			t.Errorf("the agent's data is %q (write %q), want the host data %s\n%s", data, field(out, "write"), h.share, out)
+		}
+	})
+	setLauncherDataScope(t, h.home, "workdir")
+
 	t.Run("access from both sandboxes", func(t *testing.T) {
 		homes := map[string]string{"A": h.dataOf(h.a), "B": h.dataOf(h.b), "global": h.share}
 		for _, tc := range []struct {
@@ -239,6 +247,7 @@ func TestE2EWorkdirData(t *testing.T) {
 				installHarness(t, agent, d.home)
 				version := strings.SplitN(strings.TrimSpace(harnessVersion(t, agent, d.home)), "\n", 2)[0]
 				agentHome := workdirDataHome{omac: h.omac, home: d.home, share: d.share}
+				setLauncherDataScope(t, d.home, "workdir")
 				launch := []string{"start", agent.Name, "--", "--version"}
 				writeProfile := func(extraReads ...string) {
 					profile := sandboxprofile.DefaultProfile()

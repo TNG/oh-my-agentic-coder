@@ -1538,8 +1538,6 @@ func writeSandboxProfile(t *testing.T, home string, h harnessConfig, spec *Allow
 	if err := os.WriteFile(filepath.Join(profDir, "default.json"), data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// The profile grants the whole test home, which the workdir data scope refuses.
-	setLauncherDataScope(t, home, "global")
 	t.Logf("sandbox profile written (derived from DefaultProfile) with %d allow_domain entries, %d allow_vars, open_port %v",
 		len(allowDomains), len(profile.Environment.AllowVars), profile.Network.OpenPort)
 }

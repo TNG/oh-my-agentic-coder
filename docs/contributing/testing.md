@@ -117,7 +117,7 @@ The `shell` test is not part of the stage table. It makes three `echo hi` calls 
 go test -tags=e2e -run TestOpenCodeShellCallDoesNotStall -v ./internal/e2e/
 ```
 
-Two more tests check that every workdir keeps its own [application data](../configuration.md#application-data). They need no credentials, but network access, `bun` and `npm` to install OpenCode and Claude Code.
+Two more tests check the `workdir` data scope, in which every workdir keeps its own [application data](../configuration.md#application-data). They need no credentials, but network access, `bun` and `npm` to install OpenCode and Claude Code.
 
 - `TestE2EWorkdirData` checks which data folders the agent can reach, and that a workdir finds its data again, for example after a restart. The part that chats with a real OpenCode runs on Linux only.
 - `TestE2EOpenCodeRecovery` checks that an OpenCode service in one workdir does not take over a running task of another. It runs on Linux only.
