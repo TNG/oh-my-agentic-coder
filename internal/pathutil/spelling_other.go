@@ -2,5 +2,6 @@
 
 package pathutil
 
-// OnDiskSpelling returns path: elsewhere a folder has one spelling.
+// OnDiskSpelling returns path unchanged. On a volume that ignores letter case,
+// such as a Windows drive in WSL2, each spelling of a folder stays distinct.
 func OnDiskSpelling(path string) string { return path }

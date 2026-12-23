@@ -1204,7 +1204,7 @@ func TestCustomLauncherWithoutSandboxBackend(t *testing.T) {
 	}
 }
 
-// TestWorkdirLetterCase: on a file system that ignores letter case, every
+// TestWorkdirLetterCase: on macOS, where volumes ignore letter case, every
 // spelling of a workdir leads to the same data.
 func TestWorkdirLetterCase(t *testing.T) {
 	isolateHome(t)
@@ -1213,8 +1213,8 @@ func TestWorkdirLetterCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	typed := filepath.Join(filepath.Dir(stored), "proj")
-	if _, err := os.Stat(typed); err != nil {
-		t.Skip("this file system tells letter case apart")
+	if _, err := os.Stat(typed); err != nil || runtime.GOOS != "darwin" {
+		t.Skip("needs macOS on a volume that ignores letter case")
 	}
 	var got string
 	resolve := resolveData

@@ -88,7 +88,7 @@ What to expect:
 
 - **The first start in a workdir has an empty history.** You also log in to your OpenCode providers once per workdir. Keys that reach the agent as environment variables, such as `ANTHROPIC_API_KEY`, keep working.
 - **Older chats stay where they were.** Reach them with `--data-scope global`, for example `omac resume --data-scope global`.
-- **The folder belongs to the path.** A moved project or a second Git worktree starts empty. Deleting a project does not delete its data, so a new project at the same path finds the old chats.
+- **The folder belongs to the path.** A moved project or a second Git worktree starts empty, and so does a folder on a Windows drive in WSL2 when you type its path in another letter case. Deleting a project does not delete its data, so a new project at the same path finds the old chats.
 - **Launches in the same workdir share their data**, for example two terminals, or a terminal and OpenCode Desktop.
 - **Other tools that keep data in `~/.local/share` start empty too**, because omac points `XDG_DATA_HOME` at the new folder. Python versions installed with `uv python install` stay usable (see [uv](./advanced/cache.md#uv)). To use tools installed with [mise](https://mise.jdx.dev), add `~/.local/share/mise` and `~/.config/mise` to `filesystem.read` in your sandbox profile.
 - **A profile that grants `~`, `~/.local` or `~/.local/share` no longer starts**, not even with read access, because it would open the data of every workdir. See [Troubleshooting](./troubleshooting.md#a-grant-reaches-the-data-of-every-workdir).

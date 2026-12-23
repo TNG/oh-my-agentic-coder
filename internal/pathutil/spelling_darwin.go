@@ -8,8 +8,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// OnDiskSpelling returns the path of an existing folder in the letter case
-// stored on disk, or path itself when the folder cannot be opened. The
+// OnDiskSpelling returns the absolute path of an existing folder, without
+// symlinks and in the letter case stored on disk, or path itself when the
+// folder cannot be opened. The
 // default macOS file system finds a folder under any letter case, and
 // filepath.EvalSymlinks keeps the case it was given.
 func OnDiskSpelling(path string) string {
