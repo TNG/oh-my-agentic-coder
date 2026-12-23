@@ -215,3 +215,20 @@ func TestUnresolvedInnerCommandWarning(t *testing.T) {
 		t.Error("env-wrapped unresolvable command did not warn")
 	}
 }
+
+func TestEnvPrefixMaySet(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want bool
+	}{
+		{argv: nil},
+		{argv: []string{"opencode", "HOME=/x"}},
+		{argv: []string{"env", "FOO=1", "opencode"}},
+		{argv: []string{"env", "FOO=1", "/usr/bin/env", "HOME=/x", "opencode"}, want: true},
+		{argv: []string{"env", "-u", "FOO", "opencode"}, want: true},
+	} {
+		if got := EnvPrefixMaySet(tc.argv, "HOME"); got != tc.want {
+			t.Errorf("EnvPrefixMaySet(%q) = %v, want %v", tc.argv, got, tc.want)
+		}
+	}
+}

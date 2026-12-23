@@ -130,7 +130,15 @@ grep . ~/.local/share/omac/workdirs/*/workdir
 
 `OPENCODE_DB` selects a different database file. It needs the `global` scope and a sandbox profile that lists `OPENCODE_DB` in `environment.allow_vars` and lets the agent read and write the file.
 
-omac refuses to start an OpenCode pre-release pinned in `inner_cmd`, such as `bunx opencode-ai@dev`, because it may name its database differently and omac would not find its sessions. Pin a release instead, such as `bunx opencode-ai@latest`, or name the database with `OPENCODE_DB` as above. With an OpenCode you built yourself, `omac continue` and `omac resume` may miss sessions.
+omac cannot tell which database OpenCode uses in these cases:
+
+- `inner_cmd` pins a pre-release, such as `bunx opencode-ai@dev`, and `OPENCODE_DB` does not name its database.
+- `inner_cmd` changes the data folder, the home folder or the database with `env`, such as `env XDG_DATA_HOME=/data/client-a opencode`.
+- You set `XDG_DATA_HOME`, but the sandbox profile blocks it with `deny_vars`.
+
+In the `global` scope OpenCode then starts as usual, but `omac continue` and `omac resume` refuse: run `omac start` and choose the session in OpenCode. The `workdir` scope refuses to start.
+
+With an OpenCode you built yourself, `omac continue` and `omac resume` may miss sessions.
 
 ## Harness config home
 

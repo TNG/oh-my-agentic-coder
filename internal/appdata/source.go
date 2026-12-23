@@ -26,14 +26,18 @@ type Input struct {
 	// launchers, --no-inner, --no-sandbox, classic multi-folder serve and
 	// learn mode.
 	CanIsolate, OpenCode bool
+	// OtherData reports whether the agent may use another data home or
+	// database than HostData and OpenCodeDB say.
+	OtherData bool
 }
 
 // Source is where one launch keeps its data. DBPath and ReaderRoot are empty
 // for agents other than OpenCode and when OpenCode keeps no persistent
-// history (OPENCODE_DB empty or ":memory:").
+// history (OPENCODE_DB empty or ":memory:"), and when DBUnknown says that
+// OpenCode may use a database omac cannot name.
 type Source struct {
 	Dir, DBPath, ReaderRoot string
-	Isolated                bool
+	Isolated, DBUnknown     bool
 }
 
 // Resolve picks the data scope from the flag, then the user config, then the
@@ -121,7 +125,13 @@ func HostDataOf(dataDir string) string {
 // The default file name matters only when no OPENCODE_DB reaches OpenCode or
 // when the workdir scope compares the value with its own database.
 func withOpenCodeDB(src Source, in Input) (Source, error) {
-	if name := in.DefaultDB; (in.OpenCodeDB == nil || src.Isolated) && (name != filepath.Base(name) || name == "." || name == "..") {
+	name := in.DefaultDB
+	unnamed := (in.OpenCodeDB == nil || src.Isolated) && (name != filepath.Base(name) || name == "." || name == "..")
+	if !src.Isolated && (unnamed || in.OtherData) {
+		src.DBUnknown = true
+		return src, nil
+	}
+	if unnamed {
 		return Source{}, fmt.Errorf("%w: default database file name %q is not a plain file name", ErrUnknownDefaultDB, name)
 	}
 	openCodeDir := filepath.Join(src.Dir, "opencode")

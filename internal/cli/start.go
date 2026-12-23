@@ -825,7 +825,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		argv = injectSandboxDirs(argv, slices.Concat(harness.ResolvedSandboxDirs(), dataDirs))
 		if plan.Native {
 			// The OpenCode v2 pin gives each launch a state base of its own.
-			argv = injectDataChecks(argv, env.Workdir, plan.Data, harness.StateDir != "" && ocPin == nil)
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, resumesOpenCode, harness.StateDir != "" && ocPin == nil)
 		}
 		argv = injectSandboxDenies(argv, harness.SandboxDenyPaths, prof)
 		argv = injectUntrustedSkillDenies(argv, env.Stderr, prefix, prof, env.Workdir)

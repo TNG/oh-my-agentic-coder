@@ -158,6 +158,20 @@ func (f *dataFixture) setUserScope(t *testing.T, scope string) {
 	}
 }
 
+// setInnerCmd sets inner_cmd in the user config, a YAML list without brackets.
+func (f *dataFixture) setInnerCmd(t *testing.T, inner string) {
+	t.Helper()
+	path := filepath.Join(f.home, ".config", "omac", "config.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(data), "command:", "inner_cmd: ["+inner+"]\n      command:", 1)
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func withoutUserScope(t *testing.T, f *dataFixture) { f.setUserScope(t, "") }
 
 // launch runs `omac <args>` in workdir. When the session picker asks, it
@@ -787,17 +801,17 @@ func TestChildOpenCodeDB(t *testing.T) {
 		{"denied", policy([]string{"*"}, []string{"OPENCODE_*"}), true, nil},
 		{"policy not loaded", sandboxPlan{Native: true}, true, nil},
 	} {
-		got := childOpenCodeDB(oc, tc.plan, tc.filtered)
+		got := childVar("OPENCODE_DB", oc, tc.plan, tc.filtered)
 		if (got == nil) != (tc.want == nil) || got != nil && *got != *tc.want {
-			t.Errorf("%s: childOpenCodeDB = %v, want %v", tc.name, got, tc.want)
+			t.Errorf("%s: childVar = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 	unsetEnv(t, "OPENCODE_DB")
-	if got := childOpenCodeDB(oc, sandboxPlan{}, false); got != nil {
+	if got := childVar("OPENCODE_DB", oc, sandboxPlan{}, false); got != nil {
 		t.Errorf("unset OPENCODE_DB reaches the agent as %q", *got)
 	}
 	t.Setenv("OPENCODE_DB", "")
-	if got := childOpenCodeDB(oc, sandboxPlan{}, false); got == nil || *got != "" {
+	if got := childVar("OPENCODE_DB", oc, sandboxPlan{}, false); got == nil || *got != "" {
 		t.Errorf("empty OPENCODE_DB = %v, want the empty value", got)
 	}
 }
@@ -954,17 +968,7 @@ func TestDataScopeFlag(t *testing.T) {
 // TestDataScopeRefusals: a launch that cannot keep the data it was asked to
 // keep stops before any session lookup and before any data folder exists.
 func TestDataScopeRefusals(t *testing.T) {
-	pinDevBuild := func(t *testing.T, f *dataFixture) {
-		path := filepath.Join(f.home, ".config", "omac", "config.yaml")
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pinned := strings.Replace(string(data), "command:", "inner_cmd: [bunx, opencode-ai@0.0.0-dev-202601011200]\n      command:", 1)
-		if err := os.WriteFile(path, []byte(pinned), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	pinDevBuild := func(t *testing.T, f *dataFixture) { f.setInnerCmd(t, "bunx, opencode-ai@0.0.0-dev-202601011200") }
 	const noDataFolder = "cannot give the agent a data folder of its own; "
 	for _, tc := range []struct {
 		name    string
@@ -1026,6 +1030,64 @@ func TestDataFolderOnlyForALaunch(t *testing.T) {
 	}
 }
 
+func isDataCheck(option string) bool { return strings.HasPrefix(option, "--data-") }
+
+// TestSharedDataStartsUnchecked: with shared data, omac starts an agent whose
+// data it cannot name, and only refuses to search that data for sessions.
+func TestSharedDataStartsUnchecked(t *testing.T) {
+	dataHome := physicalPath(t, t.TempDir())
+	for _, tc := range []struct {
+		name, inner       string
+		dataHome, profile string
+		known             bool
+	}{
+		{name: "release", inner: "opencode", known: true},
+		{name: "unrelated variable", inner: "env, FOO=1, opencode", known: true},
+		{name: "pinned pre-release", inner: "bunx, opencode-ai@dev"},
+		{name: "other data home", inner: "env, XDG_DATA_HOME=/elsewhere, opencode"},
+		{name: "other home", inner: "env, HOME=/elsewhere, opencode"},
+		{name: "other database", inner: "env, OPENCODE_DB=/elsewhere/review.db, opencode"},
+		{name: "data home blocked by the profile", inner: "opencode", dataHome: dataHome, profile: `{"environment": {"deny_vars": ["XDG_DATA_HOME"]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDataFixture(t)
+			f.setUserScope(t, "")
+			f.setInnerCmd(t, tc.inner)
+			t.Setenv("XDG_DATA_HOME", tc.dataHome)
+			if tc.profile != "" {
+				stageProfile(t, f.home, tc.profile)
+			}
+			bunx := filepath.Join(filepath.SplitList(os.Getenv("PATH"))[0], "bunx")
+			if err := os.WriteFile(bunx, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, command := range [][]string{{"start"}, {"serve", "opencode", "--for-opencode-desktop"}} {
+				f.resolutions = 0
+				code, out := runOmacFrom(t, f.workdir, command...)
+				if code != ExitOK || strings.Contains(out, "To resume ") != (tc.known && command[0] == "start") {
+					t.Fatalf("omac %v = %d, want a start and a resume hint only for a known database\n%s", command, code, out)
+				}
+				args := f.capturedArgs(t)
+				if shared := filepath.Join(f.hostData, "opencode"); !slices.Contains(args, shared) {
+					t.Errorf("omac %v did not grant %s: %q", command, shared, args)
+				}
+				if slices.ContainsFunc(args[:slices.Index(args, "--")], isDataCheck) {
+					t.Errorf("omac %v had the sandbox check data the launch does not depend on: %q", command, args)
+				}
+			}
+			f.resolutions = 0
+			code, out := runOmacFrom(t, f.workdir, "continue", "-s", "ses_a")
+			if tc.known {
+				if code != ExitOK || !slices.ContainsFunc(f.capturedArgs(t), isDataCheck) {
+					t.Fatalf("continue = %d, want a start with checked data\n%s", code, out)
+				}
+			} else if code != ExitConfigInvalid || !strings.Contains(out, "cannot tell which database") {
+				t.Fatalf("continue = %d, want a refusal to guess the database\n%s", code, out)
+			}
+		})
+	}
+}
+
 // TestDesktopAndStartShareDataInput: the desktop service and a terminal
 // launch in the same folder tell appdata the same, so they find the same
 // OpenCode chats.
@@ -1034,8 +1096,7 @@ func TestDesktopAndStartShareDataInput(t *testing.T) {
 		return []string{"--data-dir", f.dirA, "--data-workdir", f.workdir, "--data-db", f.dbA, "--data-isolated"}
 	}
 	sharedData := func(f *dataFixture) []string {
-		return []string{"--data-dir", f.hostData, "--data-workdir", f.workdir, "--data-db", f.dbB,
-			"--allow", filepath.Join(f.hostData, "opencode"), "--allow", filepath.Join(f.hostData, "opentui")}
+		return []string{"--allow", filepath.Join(f.hostData, "opencode"), "--allow", filepath.Join(f.hostData, "opentui")}
 	}
 	for _, tc := range []struct {
 		name        string
@@ -1084,8 +1145,8 @@ func TestDesktopAndStartShareDataInput(t *testing.T) {
 						t.Errorf("omac %v did not pass %q to the sandbox: %q", args, want, options)
 					}
 				}
-				if slices.Contains(options, "--data-isolated") != slices.Contains(tc.handed(f), "--data-isolated") {
-					t.Errorf("omac %v passed the wrong data scope: %q", args, options)
+				if slices.ContainsFunc(options, isDataCheck) != slices.ContainsFunc(tc.handed(f), isDataCheck) {
+					t.Errorf("omac %v passed the wrong data checks: %q", args, options)
 				}
 			}
 			if len(inputs) != len(commands) || !reflect.DeepEqual(inputs[0], inputs[len(inputs)-1]) || !tc.check(inputs[0]) {

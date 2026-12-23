@@ -51,8 +51,7 @@ func prepareData(plan *sandboxPlan, in appdata.Input) error {
 	src, err := resolveData(in)
 	if errors.Is(err, appdata.ErrUnknownDefaultDB) {
 		return errors.New("inner_cmd or --inner pins an OpenCode pre-release, so omac cannot tell which database it uses. " +
-			"Pin a release, for example bunx opencode-ai@latest, or name the database with OPENCODE_DB in the global data scope (the default); " +
-			"environment.allow_vars in your sandbox profile must list OPENCODE_DB")
+			"Pin a release, for example bunx opencode-ai@latest, or use --data-scope global")
 	}
 	if err != nil {
 		return err
@@ -93,7 +92,10 @@ func dataInput(env *Env, lc config.LauncherConfig, h config.Harness, plan sandbo
 	}
 	if in.OpenCode {
 		in.DefaultDB = openCodeDefaultDB(inner)
-		in.OpenCodeDB = childOpenCodeDB(h, plan, plan.Native && !noSandbox)
+		filtered := plan.Native && !noSandbox
+		in.OpenCodeDB = childVar("OPENCODE_DB", h, plan, filtered)
+		in.OtherData = sandboxrun.EnvPrefixMaySet(inner, "XDG_DATA_HOME", "HOME", "OPENCODE_DB") ||
+			os.Getenv("XDG_DATA_HOME") != "" && childVar("XDG_DATA_HOME", h, plan, filtered) == nil
 	}
 	return in, nil
 }
@@ -104,10 +106,10 @@ func readsOpenCodeDB(h config.Harness) bool {
 	return h.Session != nil && h.Session.ListKind == config.SessionListOpenCodeSQLite
 }
 
-// childOpenCodeDB is the OPENCODE_DB value that reaches the agent, nil when
-// none does. filtered reports whether omac's sandbox filters the environment.
-func childOpenCodeDB(h config.Harness, plan sandboxPlan, filtered bool) *string {
-	value, ok := os.LookupEnv("OPENCODE_DB")
+// childVar is the value of omac's variable name that reaches the agent, nil
+// when none does. filtered reports whether omac's sandbox filters the environment.
+func childVar(name string, h config.Harness, plan sandboxPlan, filtered bool) *string {
+	value, ok := os.LookupEnv(name)
 	if !ok {
 		return nil
 	}
@@ -116,7 +118,7 @@ func childOpenCodeDB(h config.Harness, plan sandboxPlan, filtered bool) *string 
 			return nil
 		}
 		allow := slices.Concat(sandboxprofile.EffectiveAllowVars(plan.Policy.Environment.AllowVars), harnessEnvAllowVars(h, plan))
-		if len(sandboxprofile.FilterEnv([]string{"OPENCODE_DB=" + value}, allow, plan.Policy.Environment.DenyVars, nil)) == 0 {
+		if len(sandboxprofile.FilterEnv([]string{name + "=" + value}, allow, plan.Policy.Environment.DenyVars, nil)) == 0 {
 			return nil
 		}
 	}
@@ -157,12 +159,15 @@ func openCodeReleaseSpec(spec string) bool {
 	}
 }
 
-// checkLookupSource refuses to search a database outside the folders this
-// launch already lets the agent use: a file name gives the lookup no rights.
-// It also refuses a folder that holds a home folder, which the lookup would
-// open in full.
+// checkLookupSource refuses to search a database that omac can only guess, or
+// one outside the folders this launch already lets the agent use: a file name
+// gives the lookup no rights. It also refuses a folder that holds a home
+// folder, which the lookup would open in full.
 func checkLookupSource(env *Env, plan sandboxPlan, h config.Harness, noSandbox bool) error {
 	src := plan.Data
+	if src.DBUnknown {
+		return errors.New("will not search for sessions, because omac cannot tell which database OpenCode uses: inner_cmd or --inner pins a pre-release whose database OPENCODE_DB does not name, or changes its data with env, or the sandbox profile blocks XDG_DATA_HOME; run omac start and choose the session in OpenCode")
+	}
 	if src.Isolated || src.DBPath == "" {
 		return nil
 	}
@@ -342,7 +347,8 @@ func confirmOpenCodeSession(unconfined bool, root, dbPath, workdir, id string) e
 // prepareDataDirs creates the folders an actual launch keeps its data in and
 // returns those the launcher grants. omac's sandbox grants a workdir data
 // folder itself, after its checks. In the host's data base only the
-// harness's own folders are granted, never the base. Next to a workdir data
+// harness's own folders are granted, never the base; the default data base
+// counts too when the agent may use that instead. Next to a workdir data
 // folder, out of the agent's reach, a file names the workdir it belongs to.
 func prepareDataDirs(src appdata.Source, h config.Harness, workdir string) ([]string, error) {
 	if src.Isolated {
@@ -351,18 +357,35 @@ func prepareDataDirs(src appdata.Source, h config.Harness, workdir string) ([]st
 		}
 		return nil, os.WriteFile(filepath.Join(filepath.Dir(src.Dir), "workdir"), []byte(workdir+"\n"), 0o600)
 	}
+	bases := []string{src.Dir}
+	if src.DBUnknown {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		if base := pathutil.Canonical(filepath.Join(home, ".local", "share")); base != src.Dir {
+			bases = append(bases, base)
+		}
+	}
 	var dirs []string
-	for _, name := range h.DataDirs {
-		dirs = append(dirs, filepath.Join(src.Dir, name))
+	for _, base := range bases {
+		for _, name := range h.DataDirs {
+			dirs = append(dirs, filepath.Join(base, name))
+		}
 	}
 	return dirs, prepareSandboxDirs(dirs)
 }
 
 // injectDataChecks hands the launch's data source to omac's sandbox, which
 // refuses to start the agent when the final grants or environment would give
-// it other data. stateInData also moves the agent's XDG state base into the
-// workdir's own data folder.
-func injectDataChecks(argv []string, workdir string, src appdata.Source, stateInData bool) []string {
+// it other data. Only a launch that depends on the source is checked: one with
+// the workdir's own data, or one that resumes a session omac found there.
+// stateInData also moves the agent's XDG state base into the workdir's own
+// data folder.
+func injectDataChecks(argv []string, workdir string, src appdata.Source, resumes, stateInData bool) []string {
+	if !src.Isolated && !resumes {
+		return argv
+	}
 	argv = injectSandboxFlag(argv, "--data-dir", src.Dir)
 	argv = injectSandboxFlag(argv, "--data-workdir", workdir)
 	if src.Isolated {

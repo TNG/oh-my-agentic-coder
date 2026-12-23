@@ -650,7 +650,7 @@ func runServe(args []string, env *Env) int {
 		}
 		argv = injectSandboxDirs(argv, dataDirs)
 		if plan.Native {
-			argv = injectDataChecks(argv, env.Workdir, plan.Data, harness.StateDir != "")
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, false, harness.StateDir != "")
 		}
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until

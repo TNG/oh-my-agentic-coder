@@ -207,8 +207,8 @@ func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 			env = append(env, tok)
 		}
 	}
-	if end > 0 && end < len(f.InnerArgv) && strings.HasPrefix(f.InnerArgv[end], "-") {
-		return fmt.Errorf("cannot tell which data folder %s uses: the env option %s changes its environment; drop the option", strings.Join(f.InnerArgv, " "), f.InnerArgv[end])
+	if option := envOption(f.InnerArgv); option != "" {
+		return fmt.Errorf("cannot tell which data folder %s uses: the env option %s changes its environment; drop the option", strings.Join(f.InnerArgv, " "), option)
 	}
 
 	dataHome, err := appdata.HostDataBase(func(name string) string { return lookupEnv(env, name) })

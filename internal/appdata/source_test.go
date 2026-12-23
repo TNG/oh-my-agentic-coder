@@ -207,10 +207,10 @@ func TestResolveOpenCodeDatabase(t *testing.T) {
 		{name: "global, # in name", db: ptr("review#1.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "review#1.db"), ReaderRoot: hostOpenCode}},
 		{name: "global, % in name", db: ptr("review%201.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "review%201.db"), ReaderRoot: hostOpenCode}},
 		{name: "global, channel default", defaultDB: ptr("opencode-dev.db"), scope: "global", want: Source{Dir: hostData, DBPath: filepath.Join(hostOpenCode, "opencode-dev.db"), ReaderRoot: hostOpenCode}},
-		{name: "global, unknown channel", defaultDB: ptr(""), scope: "global", wantErr: unknownChannel},
+		{name: "global, unknown channel", defaultDB: ptr(""), scope: "global", want: Source{Dir: hostData, DBUnknown: true}},
 		{name: "global, unknown channel with the database named", db: ptr("/srv/db/review.db"), defaultDB: ptr(""), scope: "global", want: Source{Dir: hostData, DBPath: "/srv/db/review.db", ReaderRoot: "/srv/db"}},
-		{name: "global, path as default name", defaultDB: ptr("sub/" + defaultDB), scope: "global", wantErr: unknownChannel},
-		{name: "global, dot as default name", defaultDB: ptr("."), scope: "global", wantErr: unknownChannel},
+		{name: "global, path as default name", defaultDB: ptr("sub/" + defaultDB), scope: "global", want: Source{Dir: hostData, DBUnknown: true}},
+		{name: "global, dot as default name", defaultDB: ptr("."), scope: "global", want: Source{Dir: hostData, DBUnknown: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
