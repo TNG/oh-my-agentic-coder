@@ -159,7 +159,7 @@ omac doctor
 
 `omac doctor` checks the sandbox, keychain, dialog backend, and harness, and prints an actionable fix for anything it flags.
 
-**2. Install and configure a harness**: at least one is required. Each harness needs to be installed and authenticated with your AI provider (API key, login flow, etc.) before omac can use it. See [Supported harnesses](../README.md#supported-harnesses-and-os) for the list of harnesses and links to their own documentation.
+**2. Install and configure a harness**: at least one is required. Each harness needs to be installed and authenticated with your AI provider (API key, login flow, etc.) before omac can use it. OpenCode keeps a separate login for each project under omac, so log in again on the first start in a project (see [Application data](../configuration.md#application-data)). See [Supported harnesses](../README.md#supported-harnesses-and-os) for the list of harnesses and links to their own documentation.
 
 **3. Register a skill** (optional): if you want to use a skill, register it before launching — see [Skills](../usage/skills.md).
 

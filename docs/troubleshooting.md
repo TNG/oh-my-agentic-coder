@@ -206,7 +206,9 @@ Fix: check where the harness resolves, and reinstall it natively inside WSL if i
 
 The harness starts but every model call fails with an authentication or missing-API-key error.
 
-Cause: the sandbox only receives environment variables on the `allow_vars` list. Two common misconfigurations:
+If OpenCode asks for a login although you logged in on the host or in another project: it keeps a separate login for each project under omac. Log in inside this session, or start with `--data-scope global` (see [Application data](./configuration.md#application-data)).
+
+Otherwise, the usual cause is that the sandbox only receives environment variables on the `allow_vars` list. Two common misconfigurations:
 
 - `allow_vars` is empty — this fails **closed** (nothing passes through), not open.
 - The harness reads its API key from an environment variable that is not allow-listed. claude-code, codex, and copilot auto-forward their provider keys automatically; the multi-provider harnesses — opencode, pi, and codewhale — do not, so you must add the variable yourself.

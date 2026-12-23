@@ -78,7 +78,7 @@ The sandbox grants (filesystem paths, network hosts, open ports) come from the u
 
 ## Application data
 
-OpenCode stores its chats, logins and logs in `~/.local/share/opencode`. By default, omac gives each workdir a folder of its own for this data. OpenCode in one project can then neither read the chats of another project nor take over a task that is still running there. Other agents, such as Claude Code (`~/.claude`), keep their chats and logins in a folder that all workdirs share.
+OpenCode stores its chats, logins and logs in `~/.local/share/opencode`. By default, omac gives each workdir a folder of its own for this data. OpenCode in one project can then neither read the chats of another project nor take over a task that is still running there. The folder applies to every agent, but others, such as Claude Code (`~/.claude`), keep their chats and logins elsewhere, in a folder that all workdirs share.
 
 ```text
 ~/.local/share/omac/workdirs/<hash of the workdir path>/data
@@ -92,9 +92,14 @@ What to expect:
 - **Launches in the same workdir share their data**, for example two terminals, or a terminal and OpenCode Desktop.
 - **Other tools that keep data in `~/.local/share` start empty too**, because omac points `XDG_DATA_HOME` at the new folder. Python versions installed with `uv python install` stay usable (see [uv](./advanced/cache.md#uv)). To use tools installed with [mise](https://mise.jdx.dev), add `~/.local/share/mise` and `~/.config/mise` to `filesystem.read` in your sandbox profile.
 - **A profile that grants `~`, `~/.local` or `~/.local/share` no longer starts**, not even with read access, because it would open the data of every workdir. See [Troubleshooting](./troubleshooting.md#a-grant-reaches-the-data-of-every-workdir).
-- **OpenCode's configuration and state stay shared.** An agent in one workdir can change `~/.config/opencode`, `~/.opencode` and `~/.local/state/opencode` for all of them.
+- **OpenCode's configuration and state stay shared.** An agent in one workdir can read and change `~/.config/opencode`, `~/.opencode` and `~/.local/state/opencode`. They hold the prompts you typed in all projects and the plugins that OpenCode loads in all of them, so do not rely on this setting to keep a manipulated agent away from another project.
+- **omac does not start inside these data folders.** OpenCode 2 can create Git worktrees there. Move one out with `git worktree move` before you start omac in it. A worktree in the shared `~/.local/share/opencode` also works where it is, with `--data-scope global`.
 
-To delete the data of a single workdir, find its folder by the hash of the path: `printf %s "$(pwd -P)" | shasum -a 256` (on Linux, `sha256sum` instead of `shasum -a 256`).
+To delete the data of a single workdir or of a project that no longer exists, find its folder. A file named `workdir` in each folder holds the path it belongs to:
+
+```bash
+grep . ~/.local/share/omac/workdirs/*/workdir
+```
 
 ### Choosing the data scope
 
