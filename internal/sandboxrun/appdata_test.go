@@ -661,6 +661,40 @@ func TestDataEnv(t *testing.T) {
 		})
 	}
 
+	t.Run("own state base", func(t *testing.T) {
+		l := newDataLayout(t)
+		hostState := filepath.Join(filepath.Dir(l.host), "host-state")
+		for _, dir := range []string{"granted", "denied"} {
+			for _, base := range []string{hostState, filepath.Join(l.own, "state")} {
+				if err := os.MkdirAll(filepath.Join(base, dir), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		t.Setenv("XDG_STATE_HOME", hostState)
+		f := l.flags()
+		f.DataState = true
+		filesystem := map[string]any{"allow": []string{"$XDG_STATE_HOME/granted"}, "deny": []string{"$XDG_STATE_HOME/denied"}}
+		got := launchData(t, l.workdir, filesystem, nil, f)
+		if got.err != nil || !got.childStarted {
+			t.Fatalf("launch refused: %v", got.err)
+		}
+		if v := lookupEnv(got.env, "XDG_STATE_HOME"); v != filepath.Join(l.own, "state") {
+			t.Errorf("child XDG_STATE_HOME = %q", v)
+		}
+		if _, write := got.access(); !covered(filepath.Join(hostState, "granted"), write) {
+			t.Errorf("the profile's grant left the host's state base: %v", write)
+		}
+		if !got.hidden(filepath.Join(hostState, "denied")) {
+			t.Error("the profile's deny left the host's state base")
+		}
+
+		got = launchData(t, l.workdir, nil, map[string]any{"deny_vars": []string{"XDG_STATE_HOME"}}, f)
+		if got.err == nil || got.childStarted {
+			t.Error("launched an agent that does not get its state base")
+		}
+	})
+
 	t.Run("final values after the profile", func(t *testing.T) {
 		for _, tc := range []struct {
 			name        string

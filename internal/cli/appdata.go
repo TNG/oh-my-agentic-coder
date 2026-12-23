@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	dataScopeUsage = "Where the agent keeps its data below ~/.local/share, such as OpenCode's chats and logins: workdir (a folder of its own per workdir, which starts empty) or global (the shared folder, with your earlier OpenCode chats and logins). Claude Code, Codex and Copilot keep their chats elsewhere, shared by all workdirs. Overrides data.scope in the user config. "
+	dataScopeUsage = "Where the agent keeps its data below ~/.local/share, such as OpenCode's chats and logins, and OpenCode's prompt history: workdir (a folder of its own per workdir, which starts empty) or global (the shared folder, with your earlier OpenCode chats and logins). Claude Code, Codex and Copilot keep their chats elsewhere, shared by all workdirs. Overrides data.scope in the user config. "
 
 	launchDataScopeUsage = dataScopeUsage + "Default: workdir under omac's sandbox, else global."
 	serveDataScopeUsage  = dataScopeUsage + "Default: workdir with --for-opencode-desktop under omac's sandbox, else global. workdir is not possible without --for-opencode-desktop or with --learn."
@@ -361,12 +361,16 @@ func prepareDataDirs(src appdata.Source, h config.Harness, workdir string) ([]st
 
 // injectDataChecks hands the launch's data source to omac's sandbox, which
 // refuses to start the agent when the final grants or environment would give
-// it other data.
-func injectDataChecks(argv []string, workdir string, src appdata.Source) []string {
+// it other data. stateInData also moves the agent's XDG state base into the
+// workdir's own data folder.
+func injectDataChecks(argv []string, workdir string, src appdata.Source, stateInData bool) []string {
 	argv = injectSandboxFlag(argv, "--data-dir", src.Dir)
 	argv = injectSandboxFlag(argv, "--data-workdir", workdir)
 	if src.Isolated {
 		argv = injectSandboxFlag(argv, "--data-isolated", "")
+		if stateInData {
+			argv = injectSandboxFlag(argv, "--data-state", "")
+		}
 	}
 	if src.DBPath != "" {
 		argv = injectSandboxFlag(argv, "--data-db", src.DBPath)

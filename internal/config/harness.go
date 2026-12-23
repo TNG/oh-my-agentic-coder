@@ -134,6 +134,9 @@ type Harness struct {
 	// there; a launch with a data folder of its own grants that folder
 	// instead.
 	DataDirs []string
+	// StateDir is the folder the harness keeps below its XDG state base, also
+	// listed in SandboxDirs. See WithOwnState.
+	StateDir string
 	// SandboxDenyPaths are explicit paths (no globs) the sandbox may neither
 	// read nor write, even inside a granted SandboxDirs entry. omac passes
 	// them as --deny, so they become protected paths. Use it for files in a
@@ -306,6 +309,7 @@ func harnessRegistry() []Harness {
 			},
 			// Its opentui dependency caches tree-sitter grammars in the data base.
 			DataDirs: []string{"opencode", "opentui"},
+			StateDir: "opencode",
 			// The host's OpenCode v2 shared service keeps its configuration
 			// and registration in service.json inside two granted dirs. The
 			// sandboxed OpenCode gets a private service.json in the sandbox
@@ -926,6 +930,25 @@ func openCodeHostServiceFiles() []string {
 		}
 	}
 	return out
+}
+
+// WithOwnState returns h for a launch that gives the harness a state base of
+// its own: the shared StateDir is blocked instead of granted, so a profile
+// cannot open it either.
+func (h Harness) WithOwnState() Harness {
+	if h.StateDir == "" {
+		return h
+	}
+	shared := []string{"~/.local/state/" + h.StateDir}
+	if dir := envJoin("XDG_STATE_HOME", h.StateDir); dir != "" && !strings.ContainsAny(dir, "*?[") {
+		shared = append(shared, dir)
+	}
+	inShared := func(p string) bool {
+		return slices.ContainsFunc(shared, func(dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") })
+	}
+	h.SandboxDirs = slices.DeleteFunc(slices.Clone(h.SandboxDirs), inShared)
+	h.SandboxDenyPaths = append(slices.DeleteFunc(slices.Clone(h.SandboxDenyPaths), inShared), shared...)
+	return h
 }
 
 // envJoin joins elem onto $name, or returns "" when name is unset or empty.

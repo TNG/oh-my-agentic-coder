@@ -45,6 +45,7 @@ type Flags struct {
 	DataDB       string // --data-db <file>
 	DataWorkdir  string // --data-workdir <dir>
 	DataIsolated bool   // --data-isolated
+	DataState    bool   // --data-state
 }
 
 // ParseFlags parses the argument vector for `omac sandbox run` (the
@@ -280,6 +281,11 @@ func ParseFlags(args []string) (*Flags, error) {
 				return nil, fmt.Errorf("--data-isolated takes no value")
 			}
 			f.DataIsolated = true
+		case "--data-state":
+			if hasInline {
+				return nil, fmt.Errorf("--data-state takes no value")
+			}
+			f.DataState = true
 		case "--workdir-access":
 			v, err := val(a)
 			if err != nil {

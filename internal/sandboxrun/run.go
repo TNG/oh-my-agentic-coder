@@ -165,6 +165,9 @@ func Run(opts Options) int {
 	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, allowVars, os.Getenv))
 	if grants.DataDir != "" {
 		cacheEnv["XDG_DATA_HOME"] = grants.DataDir
+		if opts.Flags.DataState {
+			cacheEnv["XDG_STATE_HOME"] = stateHome(grants.DataDir)
+		}
 		maps.Copy(cacheEnv, dataToolEnv(grants, allowVars, os.Getenv))
 	}
 

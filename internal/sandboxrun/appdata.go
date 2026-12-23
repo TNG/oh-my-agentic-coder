@@ -1,6 +1,7 @@
 package sandboxrun
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -187,12 +188,18 @@ func atOrBelow(p, root string) bool {
 	return rootListed(p, []string{root}) || insideFolder(p, root)
 }
 
+// stateHome is the XDG state base inside the workdir data folder dataDir.
+func stateHome(dataDir string) string { return filepath.Join(dataDir, "state") }
+
 // validateDataEnv confirms that the program the sandbox starts, after any
 // `env NAME=VALUE` prefix, gets the data home and OpenCode database the
 // launcher chose. env is the final child environment.
 func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 	if f.DataDir == "" {
 		return nil
+	}
+	if f.DataState && lookupEnv(env, "XDG_STATE_HOME") != stateHome(f.DataDir) {
+		return errors.New("XDG_STATE_HOME does not reach the agent, which would look for its state in a folder omac blocks; " + unblockVar)
 	}
 	end := envWrapperEnd(f.InnerArgv)
 	for _, tok := range f.InnerArgv[:end] {
@@ -249,8 +256,10 @@ func otherDataHomeFix(prefix []string) string {
 			}
 		}
 	}
-	return "XDG_DATA_HOME does not reach the agent; remove the entry that blocks it from environment.deny_vars in your sandbox profile"
+	return "XDG_DATA_HOME does not reach the agent; " + unblockVar
 }
+
+const unblockVar = "remove the entry that blocks it from environment.deny_vars in your sandbox profile"
 
 // hostDataTools are programs that look for their installations under the data
 // home: env names the setting that points one at dir, a folder below the host

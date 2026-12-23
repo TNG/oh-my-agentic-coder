@@ -288,6 +288,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": data scope:", err)
 		return ExitConfigInvalid
 	}
+	if plan.Data.Isolated {
+		harness = harness.WithOwnState()
+	}
 	resumesOpenCode := readsOpenCodeDB(harness) && (label == "continue" || label == "resume")
 	if resumesOpenCode {
 		if err := checkLookupSource(env, plan, harness, noSandbox); err != nil {
@@ -821,7 +824,8 @@ func runLaunch(env *Env, opts launchOpts) int {
 		}
 		argv = injectSandboxDirs(argv, slices.Concat(harness.ResolvedSandboxDirs(), dataDirs))
 		if plan.Native {
-			argv = injectDataChecks(argv, env.Workdir, plan.Data)
+			// The OpenCode v2 pin gives each launch a state base of its own.
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, harness.StateDir != "" && ocPin == nil)
 		}
 		argv = injectSandboxDenies(argv, harness.SandboxDenyPaths, prof)
 		argv = injectUntrustedSkillDenies(argv, env.Stderr, prefix, prof, env.Workdir)

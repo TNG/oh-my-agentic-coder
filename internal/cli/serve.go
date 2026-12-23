@@ -269,6 +269,9 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: data scope:", err)
 			return ExitConfigInvalid
 		}
+		if plan.Data.Isolated {
+			harness = harness.WithOwnState()
+		}
 	}
 	password, passwordSource, err := desktop.resolvePassword(password)
 	if err != nil {
@@ -647,7 +650,7 @@ func runServe(args []string, env *Env) int {
 		}
 		argv = injectSandboxDirs(argv, dataDirs)
 		if plan.Native {
-			argv = injectDataChecks(argv, env.Workdir, plan.Data)
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, harness.StateDir != "")
 		}
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until

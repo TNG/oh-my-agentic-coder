@@ -17,6 +17,9 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
+// stateMarker is OpenCode's prompt history, relative to a state home.
+const stateMarker = "opencode/prompt-history.jsonl"
+
 // openCodeDataMarkers are files where OpenCode keeps chats, logs, file
 // snapshots and shell output, relative to a data home.
 var openCodeDataMarkers = map[string]string{
@@ -59,15 +62,21 @@ func TestE2EWorkdirData(t *testing.T) {
 			args          []string
 			writable      string
 			grantDataBase bool
+			grantState    bool
 		}{
 			{name: "control: global scope reaches the host data", from: h.a, args: []string{"--data-scope", "global"}, writable: "global"},
 			{name: "global scope with a grant on the data base", from: h.a, args: []string{"--data-scope", "global"}, writable: "global", grantDataBase: true},
 			{name: "A", from: h.a, writable: "A"},
 			{name: "B", from: h.b, writable: "B"},
+			{name: "B with a grant on the shared state", from: h.b, writable: "B", grantState: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				if tc.grantDataBase {
 					writeDefaultProfile(t, h.share)
+					t.Cleanup(func() { writeDefaultProfile(t) })
+				}
+				if tc.grantState {
+					writeDefaultProfile(t, filepath.Join(h.home, ".local", "state", "opencode"))
 					t.Cleanup(func() { writeDefaultProfile(t) })
 				}
 				var script strings.Builder
@@ -81,7 +90,21 @@ func TestE2EWorkdirData(t *testing.T) {
 							shellQuote(path), label, tc.name)
 					}
 				}
+				sharedPrompts := filepath.Join(h.home, ".local", "state", stateMarker)
+				writeFile(t, sharedPrompts, []byte("seed\n"))
+				fmt.Fprintf(&script, `cat %s >/dev/null 2>&1 && echo prompts=ok || echo prompts=denied; `+
+					`mkdir -p "$XDG_STATE_HOME/opencode" && echo typed >> "$XDG_STATE_HOME/%s" && echo own-prompts=ok; `, shellQuote(sharedPrompts), stateMarker)
 				out := h.launch(t, tc.from, append([]string{"start", "opencode"}, tc.args...), script.String())
+				wantPrompts, promptsHome := "denied", filepath.Join(homes[tc.writable], "state")
+				if tc.writable == "global" {
+					wantPrompts, promptsHome = "ok", filepath.Join(h.home, ".local", "state")
+				}
+				if field(out, "prompts") != wantPrompts || field(out, "own-prompts") != "ok" {
+					t.Errorf("shared prompt history %q, want %s; own %q, want ok", field(out, "prompts"), wantPrompts, field(out, "own-prompts"))
+				}
+				if got, err := os.ReadFile(filepath.Join(promptsHome, stateMarker)); err != nil || !strings.HasSuffix(string(got), "typed\n") {
+					t.Errorf("prompts typed in the session are not in %s: %q, %v", promptsHome, got, err)
+				}
 				for owner, dataHome := range homes {
 					for category, rel := range openCodeDataMarkers {
 						label := category + "/" + owner

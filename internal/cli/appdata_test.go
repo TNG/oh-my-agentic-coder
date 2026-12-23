@@ -1089,6 +1089,34 @@ func TestDesktopAndStartShareDataInput(t *testing.T) {
 	}
 }
 
+// TestOpenCodeStatePerWorkdir: OpenCode keeps its prompt history in its state
+// folder, so a launch with the workdir's own data hides the shared one.
+func TestOpenCodeStatePerWorkdir(t *testing.T) {
+	const allow, deny = "--allow\n~/.local/state/opencode\n", "--deny\n~/.local/state/opencode\n"
+	for _, command := range [][]string{{"start"}, {"serve", "opencode", "--for-opencode-desktop"}} {
+		for _, scope := range []string{"workdir", "global"} {
+			t.Run(command[0]+"/"+scope, func(t *testing.T) {
+				f := newDataFixture(t)
+				want, reject := deny, allow
+				if scope == "global" {
+					want, reject = allow, deny
+				}
+				args := slices.Concat(command, []string{"--data-scope", scope, "--inner", "/bin/true"})
+				if code, out := runOmacFrom(t, f.workdir, args...); code != ExitOK {
+					t.Fatalf("omac %v = %d\n%s", args, code, out)
+				}
+				captured := f.capturedArgs(t)
+				if passed := strings.Join(captured, "\n") + "\n"; !strings.Contains(passed, want) || strings.Contains(passed, reject) {
+					t.Errorf("want %q and not %q in the sandbox arguments:\n%s", want, reject, passed)
+				}
+				if slices.Contains(captured, "--data-state") != (scope == "workdir") {
+					t.Errorf("--data-state passed wrongly: %q", captured)
+				}
+			})
+		}
+	}
+}
+
 // TestDatabaseOutsideTheGrants: a launch never opens a database that the
 // sandbox profile does not let the agent use.
 func TestDatabaseOutsideTheGrants(t *testing.T) {

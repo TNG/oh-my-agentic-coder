@@ -547,6 +547,30 @@ func TestSandboxDirsOpenCode(t *testing.T) {
 	}
 }
 
+func TestWithOwnState(t *testing.T) {
+	clearOpenCodeServiceEnv(t)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	oc, _ := LookupHarness("opencode")
+	declared := slices.Clone(oc.SandboxDirs)
+
+	own := oc.WithOwnState()
+	if want := []string{"~/.config/opencode", "~/.opencode"}; !slices.Equal(own.SandboxDirs, want) {
+		t.Errorf("grants = %v, want %v", own.SandboxDirs, want)
+	}
+	if want := []string{"~/.config/opencode/service.json", "~/.local/state/opencode", filepath.Join(state, "opencode")}; !slices.Equal(own.SandboxDenyPaths, want) {
+		t.Errorf("denies = %v, want %v", own.SandboxDenyPaths, want)
+	}
+	if !slices.Equal(oc.SandboxDirs, declared) {
+		t.Errorf("the harness itself changed: %v", oc.SandboxDirs)
+	}
+
+	claude, _ := LookupHarness("claude-code")
+	if got := claude.WithOwnState(); !slices.Equal(got.SandboxDirs, claude.SandboxDirs) || len(got.SandboxDenyPaths) != 0 {
+		t.Errorf("claude-code changed: %v, %v", got.SandboxDirs, got.SandboxDenyPaths)
+	}
+}
+
 // clearOpenCodeServiceEnv unsets the env vars openCodeHostServiceFiles reads.
 func clearOpenCodeServiceEnv(t *testing.T) {
 	t.Helper()

@@ -132,8 +132,7 @@ func pinOpenCodeV2Service(h config.Harness, inner []string, sandboxTmp string) (
 const openCodeModelStateFile = "model.json"
 
 // hostModelStatePath is the host's model.json, or "" when no state home is
-// known. The directory itself stays granted to the sandbox; only the service
-// registration beside it is protected.
+// known.
 func (p *openCodeServicePin) hostModelStatePath() string {
 	root := hostStateHome()
 	if root == "" {
