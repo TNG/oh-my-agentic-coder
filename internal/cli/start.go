@@ -109,7 +109,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		noAudit            = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict        = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
 		sessionID          = fs.String("session", "", "Continue a specific session by id instead of the most recent one. (shorthand: -s)")
-		dataScope          = fs.String("data-scope", "", dataScopeUsage)
+		dataScope          = fs.String("data-scope", "", launchDataScopeUsage)
 	)
 	var openPorts intMultiFlag
 	fs.Var(&openPorts, "open-port", "Allow the sandboxed process to bind and connect on this TCP port (repeatable). Useful for a local app/dev server the agent or its tools talk to — e.g. Playwright/Vite/Next on :3000. On Linux, Landlock cannot limit that to loopback: outbound TCP to any host on the same port is also allowed.")
@@ -292,11 +292,12 @@ func runLaunch(env *Env, opts launchOpts) int {
 			return ExitConfigInvalid
 		}
 	}
+	unconfined := lookupUnconfined(plan, noSandbox)
 	var elsewhere string
 	if plan.Data.Isolated {
 		elsewhere = olderChats
 	}
-	if launch, code := selectOpenCodeSession(env, &opts, plan.Data.ReaderRoot, plan.Data.DBPath, elsewhere); !launch {
+	if launch, code := selectOpenCodeSession(env, &opts, unconfined, plan.Data.ReaderRoot, plan.Data.DBPath, elsewhere); !launch {
 		return code
 	}
 	if launch, code := selectListedSession(env, &opts); !launch {
@@ -809,14 +810,15 @@ func runLaunch(env *Env, opts launchOpts) int {
 			fmt.Fprintln(env.Stderr, prefix+": harness runtime dirs:", err)
 			return ExitIOError
 		}
+		printNewDataNotice(env.Stderr, prefix, plan.Data)
 		var dataDirs []string
-		if dataDirs, err = prepareDataDirs(plan.Data, harness); err != nil {
+		if dataDirs, err = prepareDataDirs(plan.Data, harness, env.Workdir); err != nil {
 			fmt.Fprintln(env.Stderr, prefix+": data folder:", err)
 			return ExitIOError
 		}
 		argv = injectSandboxDirs(argv, slices.Concat(harness.ResolvedSandboxDirs(), dataDirs))
 		if plan.Native {
-			argv = injectDataChecks(argv, env.Workdir, plan.Data, dataIn.DefaultDB)
+			argv = injectDataChecks(argv, env.Workdir, plan.Data)
 		}
 		argv = injectSandboxDenies(argv, harness.SandboxDenyPaths, prof)
 		argv = injectUntrustedSkillDenies(argv, env.Stderr, prefix, prof, env.Workdir)
@@ -977,7 +979,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	}
 
 	if resumesOpenCode {
-		if err := confirmOpenCodeSession(noSandbox, plan.Data.ReaderRoot, plan.Data.DBPath, env.Workdir, opts.sessionID); err != nil {
+		if err := confirmOpenCodeSession(unconfined, plan.Data.ReaderRoot, plan.Data.DBPath, env.Workdir, opts.sessionID); err != nil {
 			fmt.Fprintln(env.Stderr, prefix+":", err)
 			return ExitConfigInvalid
 		}
@@ -1062,7 +1064,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 			resumed = opts.sessionID
 		}
 		reported, complete := reloader.reportedSessions()
-		printOpenCodeHint(env, plan.Data, noSandbox, hintFlags(opts), resumed, reported, complete)
+		printOpenCodeHint(env, plan.Data, unconfined, hintFlags(opts), resumed, reported, complete)
 	}
 	return code
 }

@@ -696,7 +696,6 @@ func TestParseFlagsDataCheckValues(t *testing.T) {
 	f, err := ParseFlags([]string{
 		"--data-dir", "/h/omac/workdirs/x/data",
 		"--data-db=/h/omac/workdirs/x/data/opencode/opencode.db",
-		"--data-default-db", "opencode.db",
 		"--data-workdir", "/projects/a",
 		"--data-isolated",
 		"--", "opencode",
@@ -705,7 +704,7 @@ func TestParseFlagsDataCheckValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if f.DataDir != "/h/omac/workdirs/x/data" || f.DataDB != "/h/omac/workdirs/x/data/opencode/opencode.db" ||
-		f.DataDefaultDB != "opencode.db" || f.DataWorkdir != "/projects/a" || !f.DataIsolated {
+		f.DataWorkdir != "/projects/a" || !f.DataIsolated {
 		t.Fatalf("data check values not parsed: %+v", f)
 	}
 	merged, _ := Merge(&Profile{}, f)

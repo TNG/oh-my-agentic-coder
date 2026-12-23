@@ -69,13 +69,12 @@ func (l dataLayout) flags(inner ...string) *sandboxprofile.Flags {
 		inner = []string{"true"}
 	}
 	return &sandboxprofile.Flags{
-		ProfileRef:    "data",
-		InnerArgv:     inner,
-		DataDir:       l.own,
-		DataDB:        filepath.Join(l.own, "opencode", "opencode.db"),
-		DataDefaultDB: "opencode.db",
-		DataWorkdir:   l.workdir,
-		DataIsolated:  true,
+		ProfileRef:   "data",
+		InnerArgv:    inner,
+		DataDir:      l.own,
+		DataDB:       filepath.Join(l.own, "opencode", "opencode.db"),
+		DataWorkdir:  l.workdir,
+		DataIsolated: true,
 	}
 }
 
@@ -459,6 +458,46 @@ func TestDataBoundary(t *testing.T) {
 		}
 	})
 
+	t.Run("a workdir inside hidden or replaced data", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			parent   func(l dataLayout) string
+			isolated bool
+			refusal  string // empty: the agent starts
+		}{
+			{name: "worktree in the host's OpenCode data", parent: func(l dataLayout) string { return l.hostOpenCode }, isolated: true, refusal: "or choose --data-scope global"},
+			{name: "worktree in the host's OpenCode data, global scope", parent: func(l dataLayout) string { return l.hostOpenCode }},
+			{name: "worktree in a workdir's data", parent: func(l dataLayout) string { return l.sibling }, isolated: true, refusal: "git worktree move"},
+			{name: "worktree in a workdir's data, global scope", parent: func(l dataLayout) string { return l.sibling }, refusal: "git worktree move"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				l := newDataLayout(t)
+				l.workdir = filepath.Join(tc.parent(l), "worktree", "p", "f")
+				l.own = appdata.WorkdirDataDir(l.host, l.workdir)
+				for _, dir := range []string{l.workdir, l.own} {
+					if err := os.MkdirAll(dir, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f := l.flags()
+				if !tc.isolated {
+					f.DataDir, f.DataDB, f.DataIsolated = l.host, filepath.Join(l.hostOpenCode, "opencode.db"), false
+				}
+				env := map[string]any{"allow_vars": []string{"PATH", "HOME", "XDG_DATA_HOME"}}
+				got := launchData(t, l.workdir, nil, env, f)
+				if tc.refusal == "" {
+					if got.err != nil || !got.childStarted {
+						t.Fatalf("launch refused: %v", got.err)
+					}
+					return
+				}
+				if got.err == nil || got.childStarted || !strings.Contains(got.err.Error(), "cannot start in "+l.workdir) || !strings.Contains(got.err.Error(), tc.refusal) {
+					t.Fatalf("launch error = %v, want a refusal naming %s and %q", got.err, l.workdir, tc.refusal)
+				}
+			})
+		}
+	})
+
 	t.Run("no data flags change nothing", func(t *testing.T) {
 		l := newDataLayout(t)
 		got := launchData(t, l.workdir, map[string]any{"read": []string{l.host}}, nil, &sandboxprofile.Flags{ProfileRef: "data", InnerArgv: []string{"true"}})
@@ -548,18 +587,20 @@ func TestDataEnv(t *testing.T) {
 		if len(inner) == 0 {
 			inner = []string{"opencode"}
 		}
-		return &sandboxprofile.Flags{DataDir: own, DataDB: ownDB, DataDefaultDB: "opencode.db", DataWorkdir: "/projects/a", DataIsolated: true, InnerArgv: inner}
+		return &sandboxprofile.Flags{DataDir: own, DataDB: ownDB, DataWorkdir: "/projects/a", DataIsolated: true, InnerArgv: inner}
 	}
 	isolatedDB := func(db string) *sandboxprofile.Flags {
 		f := isolated()
 		f.DataDB = db
 		return f
 	}
-	globalDB := func(db, defaultDB string) *sandboxprofile.Flags {
-		return &sandboxprofile.Flags{DataDir: "/home/u/.local/share", DataDB: db, DataDefaultDB: defaultDB, DataWorkdir: "/projects/a", InnerArgv: []string{"opencode"}}
+	globalDB := func(db string) *sandboxprofile.Flags {
+		return &sandboxprofile.Flags{DataDir: "/home/u/.local/share", DataDB: db, DataWorkdir: "/projects/a", InnerArgv: []string{"opencode"}}
 	}
-	global := globalDB("/home/u/.local/share/opencode/opencode.db", "opencode.db")
-	globalReview := globalDB("/home/u/.local/share/opencode/review.db", "opencode.db")
+	global := globalDB("/home/u/.local/share/opencode/opencode.db")
+	globalReview := globalDB("/home/u/.local/share/opencode/review.db")
+	globalHome := globalDB(global.DataDB)
+	globalHome.InnerArgv = []string{"env", "HOME=/other", "opencode"}
 	cases := []struct {
 		name    string
 		f       *sandboxprofile.Flags
@@ -570,11 +611,11 @@ func TestDataEnv(t *testing.T) {
 		{name: "own data home", f: isolated(), env: []string{"HOME=/home/u", "XDG_DATA_HOME=" + own}},
 		{name: "relative default database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=opencode.db"}},
 		{name: "absolute default database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=" + ownDB}},
-		{name: "data home removed by deny_vars", f: isolated(), env: []string{"HOME=/home/u"}, wantErr: "XDG_DATA_HOME"},
+		{name: "data home removed by deny_vars", f: isolated(), env: []string{"HOME=/home/u"}, wantErr: "remove the entry that blocks it from environment.deny_vars"},
 		{name: "other database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=review.db"}, wantErr: "--data-scope global"},
 		{name: "empty database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB="}, wantErr: "OPENCODE_DB"},
 		{name: "in-memory database", f: isolated(), env: []string{"XDG_DATA_HOME=" + own, "OPENCODE_DB=:memory:"}, wantErr: "OPENCODE_DB"},
-		{name: "wrapper moves the data home", f: isolated("env", "XDG_DATA_HOME=/elsewhere", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "/elsewhere"},
+		{name: "wrapper moves the data home", f: isolated("env", "XDG_DATA_HOME=/elsewhere", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "remove XDG_DATA_HOME=/elsewhere from inner_cmd"},
 		{name: "wrapper picks another database", f: isolated("env", "A=1", "env", "OPENCODE_DB=/x/review.db", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "/x/review.db"},
 		{name: "wrapper option hides the environment", f: isolated("env", "-u", "XDG_DATA_HOME", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "-u"},
 		{name: "wrapper clears the environment", f: isolated("env", "-i", "opencode"), env: []string{"XDG_DATA_HOME=" + own}, wantErr: "option -i"},
@@ -585,10 +626,9 @@ func TestDataEnv(t *testing.T) {
 		{name: "global host data home", f: global, env: []string{"XDG_DATA_HOME=/home/u/.local/share"}},
 		{name: "global default data home", f: global, env: []string{"HOME=/home/u"}},
 		{name: "global data home filtered to another home", f: global, env: []string{"HOME=/other"}, wantErr: "/other/.local/share"},
+		{name: "global wrapper moves the home folder", f: globalHome, env: []string{"HOME=/home/u"}, wantErr: "remove HOME=/other from inner_cmd"},
 		{name: "global chosen database reaches the agent", f: globalReview, env: []string{"HOME=/home/u", "OPENCODE_DB=review.db"}},
 		{name: "global chosen database filtered out", f: globalReview, env: []string{"HOME=/home/u"}, wantErr: "/home/u/.local/share/opencode/opencode.db"},
-		{name: "global channel database", f: globalDB("/home/u/.local/share/opencode/opencode-dev.db", "opencode-dev.db"), env: []string{"HOME=/home/u"}},
-		{name: "default database name not handed over", f: globalDB("/home/u/.local/share/opencode/opencode.db", ""), env: []string{"HOME=/home/u"}, wantErr: "cannot tell which database"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

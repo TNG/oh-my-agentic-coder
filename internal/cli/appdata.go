@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,10 +17,16 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
 )
 
-const dataScopeUsage = "Where the agent keeps its application data: workdir (a data folder of its own per workdir, so chats and provider logins start empty there) or global (the host's data, ~/.local/share by default, with your older chats and logins). Overrides data.scope in the user config. Default: workdir under omac's sandbox, else global."
+const (
+	dataScopeUsage = "Where the agent keeps its data below ~/.local/share, such as OpenCode's chats and logins: workdir (a folder of its own per workdir, which starts empty) or global (the shared folder, with your earlier OpenCode chats and logins). Claude Code, Codex and Copilot keep their chats elsewhere, shared by all workdirs. Overrides data.scope in the user config. "
+
+	launchDataScopeUsage = dataScopeUsage + "Default: workdir under omac's sandbox, else global."
+	serveDataScopeUsage  = dataScopeUsage + "Default: workdir with --for-opencode-desktop under omac's sandbox, else global. workdir is not possible without --for-opencode-desktop or with --learn."
+)
 
 // dataScopeFlag returns the --data-scope value, nil when fs did not get the
 // flag.
@@ -43,8 +50,9 @@ var resolveData = appdata.Resolve
 func prepareData(plan *sandboxPlan, in appdata.Input) error {
 	src, err := resolveData(in)
 	if errors.Is(err, appdata.ErrUnknownDefaultDB) {
-		return fmt.Errorf("%w; it runs a build other than a release, whose database name omac cannot tell without running it. "+
-			"Pin a release in inner_cmd, for example bunx opencode-ai@latest", err)
+		return errors.New("inner_cmd pins an OpenCode pre-release, so omac cannot tell which database it uses. " +
+			"Pin a release, for example bunx opencode-ai@latest, or pass --data-scope global and name the database with OPENCODE_DB, " +
+			"which environment.allow_vars in your sandbox profile must list")
 	}
 	if err != nil {
 		return err
@@ -115,7 +123,7 @@ func openCodeDefaultDB(inner []string) string {
 			}
 		}
 	}
-	return "opencode.db"
+	return appdata.DefaultDBName
 }
 
 // openCodeReleaseSpec reports whether spec, the part of a package argument
@@ -153,52 +161,90 @@ func checkLookupSource(env *Env, plan sandboxPlan, h config.Harness, noSandbox b
 			return nil
 		}
 	}
-	if noSandbox || plan.Native && policyGrantsReadWrite(plan.Policy, env.Workdir, src.DBPath) {
+	if noSandbox {
 		return nil
+	}
+	if !plan.Native {
+		return fmt.Errorf("will not search %s for sessions: omac cannot tell whether your custom launcher lets the agent use it; keep the database in %s", src.DBPath, filepath.Join(src.Dir, "opencode"))
+	}
+	if plan.Policy != nil {
+		if entry := blockingEntry(plan.Policy, env.Workdir, src.DBPath); entry != "" {
+			return fmt.Errorf("will not search %s for sessions: %s is blocked in the sandbox; name a copy of the database that no blocked path covers, in a folder of its own that the profile grants", src.DBPath, entry)
+		}
+		if policyGrantsReadWrite(plan.Policy, env.Workdir, src.DBPath) {
+			return nil
+		}
 	}
 	return fmt.Errorf("will not search %s for sessions: the sandbox profile does not let the agent read and write it; grant its folder in the profile's filesystem.allow", src.DBPath)
 }
 
-// policyGrantsReadWrite reports whether policy grants path read-write and
-// neither the policy nor the platform baseline denies any of it.
-func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string) bool {
-	if policy == nil {
-		return false
+// expandedEntry is the path a profile entry names in workdir, or "".
+func expandedEntry(workdir, entry string) string {
+	p, err := sandboxprofile.ExpandPathAt(workdir, entry)
+	if err != nil {
+		return ""
 	}
-	expanded := func(entry string) string {
-		p, err := sandboxprofile.ExpandPathAt(workdir, entry)
-		if err != nil {
-			return ""
-		}
-		return p
-	}
+	return p
+}
+
+// blockingEntry returns the deny entry of policy or the platform baseline
+// that covers path, or "".
+func blockingEntry(policy *sandboxprofile.Profile, workdir, path string) string {
 	protected := sandboxprofile.EffectiveProtectedPaths(sandboxprofile.PlatformBaseline(), policy.Filesystem.OverrideDeny)
 	for _, deny := range append(protected, policy.Filesystem.Deny...) {
 		if sandboxprofile.IsBasenameGlob(deny) {
 			if matched, _ := filepath.Match(deny, filepath.Base(path)); matched {
-				return false
+				return deny
 			}
-		} else if pathutil.Under(expanded(deny), path) {
-			return false
+		} else if pathutil.Under(expandedEntry(workdir, deny), path) {
+			return deny
 		}
 	}
+	return ""
+}
+
+// policyGrantsReadWrite reports whether policy grants path read-write.
+func policyGrantsReadWrite(policy *sandboxprofile.Profile, workdir, path string) bool {
 	if policy.Workdir.Access == sandboxprofile.AccessReadWrite && pathutil.Under(workdir, path) {
 		return true
 	}
 	return slices.ContainsFunc(policy.Filesystem.Allow, func(entry string) bool {
-		return pathutil.Under(expanded(entry), path)
+		return pathutil.Under(expandedEntry(workdir, entry), path)
 	})
 }
 
 // olderChats tells a user of a workdir's own data where the chats from
 // before it are.
-const olderChats = "Chats from before this folder had its own data stay in the host's data; add --data-scope global to reach them."
+const olderChats = "Chats from before omac kept them per folder are in the shared OpenCode data; add --data-scope global to see them."
+
+// printNewDataNotice tells a user whose OpenCode chats and logins are in the
+// shared folder why OpenCode starts without them in this workdir.
+func printNewDataNotice(w io.Writer, prefix string, src appdata.Source) {
+	if !src.Isolated || src.DBPath == "" {
+		return
+	}
+	if _, err := os.Lstat(src.DBPath); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(appdata.HostDataOf(src.Dir), "opencode", appdata.DefaultDBName)); err != nil {
+		return
+	}
+	fmt.Fprintf(w, "%s: OpenCode now keeps its chats and logins separately for each folder, so this one starts empty and you need to log in again. "+
+		"Nothing was deleted: add --data-scope global to use your earlier chats and logins.\n", prefix)
+}
+
+// lookupUnconfined reports whether session lookups read OpenCode's database
+// in omac's own process: without a sandbox, and for a custom launcher on a
+// host where omac's sandbox, which confines the reader, cannot run.
+func lookupUnconfined(plan sandboxPlan, noSandbox bool) bool {
+	return noSandbox || !plan.Native && sandboxrun.CheckPlatform() != nil
+}
 
 // selectOpenCodeSession picks the OpenCode session continue and resume
 // re-enter, among the main sessions of the workdir in dbPath, and hands its
 // id to the agent. It reports whether the launch goes on. elsewhere, when
 // set, follows every "not found" message.
-func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath, elsewhere string) (launch bool, code int) {
+func selectOpenCodeSession(env *Env, opts *launchOpts, unconfined bool, root, dbPath, elsewhere string) (launch bool, code int) {
 	if opts.label != "continue" && opts.label != "resume" || !readsOpenCodeDB(opts.harness) {
 		return true, ExitOK
 	}
@@ -211,7 +257,7 @@ func selectOpenCodeSession(env *Env, opts *launchOpts, root, dbPath, elsewhere s
 		fmt.Fprintf(env.Stderr, "%s: %s after -- picks a session too; choose it with omac continue -s <id> instead\n", prefix, arg)
 		return false, ExitMisuse
 	}
-	sessions, err := readOpenCode(context.Background(), opts.noSandbox, root, dbPath, env.Workdir)
+	sessions, err := readOpenCode(context.Background(), unconfined, root, dbPath, env.Workdir)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "%s: %v\n", prefix, err)
 		return false, ExitIOError
@@ -284,10 +330,14 @@ func confirmOpenCodeSession(unconfined bool, root, dbPath, workdir, id string) e
 // prepareDataDirs creates the folders an actual launch keeps its data in and
 // returns those the launcher grants. omac's sandbox grants a workdir data
 // folder itself, after its checks. In the host's data base only the
-// harness's own folders are granted, never the base.
-func prepareDataDirs(src appdata.Source, h config.Harness) ([]string, error) {
+// harness's own folders are granted, never the base. Next to a workdir data
+// folder, out of the agent's reach, a file names the workdir it belongs to.
+func prepareDataDirs(src appdata.Source, h config.Harness, workdir string) ([]string, error) {
 	if src.Isolated {
-		return nil, prepareSandboxDirs([]string{src.Dir})
+		if err := prepareSandboxDirs([]string{src.Dir}); err != nil {
+			return nil, err
+		}
+		return nil, os.WriteFile(filepath.Join(filepath.Dir(src.Dir), "workdir"), []byte(workdir+"\n"), 0o600)
 	}
 	var dirs []string
 	for _, name := range h.DataDirs {
@@ -299,7 +349,7 @@ func prepareDataDirs(src appdata.Source, h config.Harness) ([]string, error) {
 // injectDataChecks hands the launch's data source to omac's sandbox, which
 // refuses to start the agent when the final grants or environment would give
 // it other data.
-func injectDataChecks(argv []string, workdir string, src appdata.Source, defaultDB string) []string {
+func injectDataChecks(argv []string, workdir string, src appdata.Source) []string {
 	argv = injectSandboxFlag(argv, "--data-dir", src.Dir)
 	argv = injectSandboxFlag(argv, "--data-workdir", workdir)
 	if src.Isolated {
@@ -307,9 +357,6 @@ func injectDataChecks(argv []string, workdir string, src appdata.Source, default
 	}
 	if src.DBPath != "" {
 		argv = injectSandboxFlag(argv, "--data-db", src.DBPath)
-		if defaultDB != "" {
-			argv = injectSandboxFlag(argv, "--data-default-db", defaultDB)
-		}
 	}
 	return argv
 }

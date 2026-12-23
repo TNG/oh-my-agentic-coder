@@ -60,7 +60,11 @@ func Resolve(in Input) (Source, error) {
 	case in.CanIsolate:
 		src = Source{Dir: WorkdirDataDir(in.HostData, in.Workdir), Isolated: true}
 	case explicit:
-		return Source{}, fmt.Errorf("workdir is not possible here: this launch cannot give the agent a data folder of its own (classic serve, learn mode, --no-sandbox or an external launcher); choose --data-scope global or drop data.scope from the user config")
+		asked, wayOut := "--data-scope workdir", "use --data-scope global"
+		if in.Flag == nil {
+			asked, wayOut = "data.scope: workdir in your user config", "add --data-scope global to this command, or remove data.scope from the config"
+		}
+		return Source{}, fmt.Errorf("%s is not possible here: --no-sandbox, custom launchers, omac serve --learn and omac serve without --for-opencode-desktop cannot give the agent a data folder of its own; %s", asked, wayOut)
 	default:
 		src = Source{Dir: in.HostData}
 	}
@@ -88,11 +92,30 @@ func HostDataBase(getenv func(string) string) (string, error) {
 // OpenCode build is not known.
 var ErrUnknownDefaultDB = errors.New("cannot tell which database this OpenCode release uses")
 
+// DefaultDBName is the database file name of OpenCode's release builds.
+const DefaultDBName = "opencode.db"
+
+// OtherDataWays tells a user whose settings lead to other data than the
+// launch chose how to get there.
+const OtherDataWays = "to move all application data, set XDG_DATA_HOME before starting omac; " +
+	"to use a specific database, pass --data-scope global with an OPENCODE_DB the sandbox may already access"
+
 // WorkdirDataDir is the data folder of the workdir scope for one canonical
 // workdir under the host data base.
 func WorkdirDataDir(hostData, workdir string) string {
 	sum := sha256.Sum256([]byte(workdir))
 	return filepath.Join(hostData, "omac", "workdirs", hex.EncodeToString(sum[:]), "data")
+}
+
+// SharedDir returns <host data>/omac, which holds the data of every workdir,
+// for a folder that WorkdirDataDir built.
+func SharedDir(dataDir string) string {
+	return filepath.Dir(filepath.Dir(filepath.Dir(dataDir)))
+}
+
+// HostDataOf returns the host data base a WorkdirDataDir folder lies in.
+func HostDataOf(dataDir string) string {
+	return filepath.Dir(SharedDir(dataDir))
 }
 
 // withOpenCodeDB resolves OPENCODE_DB against OpenCode's data folder, as
@@ -119,10 +142,8 @@ func withOpenCodeDB(src Source, in Input) (Source, error) {
 
 	if src.Isolated {
 		if !persistent || dbPath != defaultPath {
-			return Source{}, fmt.Errorf("OPENCODE_DB=%q selects another database than this workdir's own %s; "+
-				"to move all application data, set XDG_DATA_HOME instead; "+
-				"to use a specific database, pass --data-scope global with an OPENCODE_DB the sandbox may already access",
-				*in.OpenCodeDB, defaultPath)
+			return Source{}, fmt.Errorf("OPENCODE_DB=%q selects another database than this workdir's own %s; %s",
+				*in.OpenCodeDB, defaultPath, OtherDataWays)
 		}
 		src.DBPath, src.ReaderRoot = dbPath, src.Dir
 		return src, nil

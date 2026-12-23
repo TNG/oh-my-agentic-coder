@@ -156,5 +156,23 @@ func captureSandboxRun() {
 			os.Exit(2)
 		}
 	}
+	if id := os.Getenv("OMAC_TEST_REPORT_SESSION"); id != "" && !reportTestSession(id) {
+		os.Exit(2)
+	}
 	os.Exit(0)
+}
+
+// reportTestSession reports id to omac the way OpenCode's plugin does.
+func reportTestSession(id string) bool {
+	req, err := http.NewRequest(http.MethodPost, os.Getenv("OMAC_CONTROL_BASE")+"/__omac__/session", strings.NewReader(`{"session":"`+id+`"}`))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("X-Omac-Control-Token", os.Getenv("OMAC_CONTROL_TOKEN"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }

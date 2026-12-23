@@ -62,6 +62,9 @@ func TestResolveDataSource(t *testing.T) {
 
 	dirA := isolatedDir(hostData, repoA)
 	wantA := Source{Dir: dirA, DBPath: filepath.Join(dirA, "opencode", defaultDB), ReaderRoot: dirA, Isolated: true}
+	if HostDataOf(dirA) != hostData || SharedDir(dirA) != filepath.Join(hostData, "omac") {
+		t.Errorf("%s taken apart as %s and %s", dirA, HostDataOf(dirA), SharedDir(dirA))
+	}
 	if a != wantA {
 		t.Errorf("workdir A = %+v, want %+v", a, wantA)
 	}
@@ -120,8 +123,12 @@ func TestResolveDataSource(t *testing.T) {
 	for _, explicit := range []Input{{Flag: ptr("workdir")}, {User: ptr("workdir")}} {
 		in := notNative
 		in.Flag, in.User = explicit.Flag, explicit.User
-		if _, err := Resolve(in); err == nil {
-			t.Errorf("non-native launch accepted explicit workdir (flag %v, user %v)", scope(in.Flag), scope(in.User))
+		source := "--data-scope workdir is"
+		if in.Flag == nil {
+			source = "data.scope: workdir in your user config is"
+		}
+		if _, err := Resolve(in); err == nil || !strings.Contains(err.Error(), source) {
+			t.Errorf("non-native launch with explicit workdir (flag %v, user %v): %v, want a refusal naming %q", scope(in.Flag), scope(in.User), err, source)
 		}
 	}
 

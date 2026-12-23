@@ -93,14 +93,7 @@ func list(h config.Harness, workdir string, claudeRoot, codexRoot, copilotDB, co
 	default:
 		return nil, ErrUnsupported
 	}
-	// Drop sessions whose IDs would be unsafe to splice into a harness argv.
-	filtered := sessions[:0]
-	for _, s := range sessions {
-		if validSessionID(s.ID) {
-			filtered = append(filtered, s)
-		}
-	}
-	return filtered, nil
+	return SafeSessions(sessions), nil
 }
 
 // KnownIDs returns the set of session IDs that already exist for workdir

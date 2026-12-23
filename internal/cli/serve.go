@@ -21,7 +21,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/approval"
 	"github.com/TNG/oh-my-agentic-coder/internal/approver"
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
@@ -87,7 +86,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		auditLog          = fs.String("audit-log", "", "Path to the audit log (default: persistent central location). Overrides config.")
 		noAudit           = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict       = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
-		dataScope         = fs.String("data-scope", "", dataScopeUsage)
+		dataScope         = fs.String("data-scope", "", serveDataScopeUsage)
 	)
 	var roots multiFlag
 	var openPorts intMultiFlag
@@ -254,11 +253,11 @@ func runServe(args []string, env *Env) int {
 	if !plan.Known {
 		profileInner = nil
 	}
+	inner := harness.ResolveInnerCmd(profileInner, innerCmdOverride)
 	// The served agent's one data source. Only the desktop service serves a
 	// single folder, so only it can keep that folder's data apart.
-	var dataIn appdata.Input
 	if !noInner {
-		dataIn, err = dataInput(env, lc, harness, plan, harness.ResolveInnerCmd(profileInner, innerCmdOverride), parsed.dataScope, noSandbox, desktop != nil && !learn)
+		dataIn, err := dataInput(env, lc, harness, plan, inner, parsed.dataScope, noSandbox, desktop != nil && !learn)
 		if err == nil {
 			err = prepareData(&plan, dataIn)
 		}
@@ -286,11 +285,7 @@ func runServe(args []string, env *Env) int {
 	// inner_cmd is verified rather than the harness default the launch will
 	// not use — see checkInnerBinary.
 	if !noInner && innerCmdOverride == "" {
-		preflightInner := prof.InnerCmd
-		if !plan.Known {
-			preflightInner = nil
-		}
-		if code := checkInnerBinary(harness.ResolveInnerCmd(preflightInner, ""), "omac serve", env); code != ExitOK {
+		if code := checkInnerBinary(inner, "omac serve", env); code != ExitOK {
 			return code
 		}
 	}
@@ -565,13 +560,6 @@ func runServe(args []string, env *Env) int {
 	// the harness default), then the harness's ServerLaunch convention is
 	// applied — e.g. OpenCode gets `serve` inserted unless a subcommand is
 	// already present, while Claude Code (no server convention) runs as-is.
-	//
-	// Resolve the inner command for the selected harness: --inner override
-	// wins, else the profile's inner_cmd, else the harness default.
-	inner := harness.ResolveInnerCmd(profileInner, innerCmdOverride)
-	// Apply the harness's server-launch convention (e.g. OpenCode injects
-	// `serve` when no subcommand is present). Harnesses without a server
-	// mode leave the inner command unchanged.
 	inner = harness.ApplyServerLaunch(inner, innerArgs)
 	// Inject the sandbox briefing on the same terms as `omac start` (see there).
 	briefingText, injectBriefing := briefingInjection(noSandbox, inner, harness, lc.Sandbox.Briefing, cacheScope)
@@ -635,8 +623,9 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: harness runtime dirs:", err)
 			return ExitIOError
 		}
+		printNewDataNotice(env.Stderr, "omac serve", plan.Data)
 		var dataDirs []string
-		if dataDirs, err = prepareDataDirs(plan.Data, harness); err != nil {
+		if dataDirs, err = prepareDataDirs(plan.Data, harness, env.Workdir); err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve: data folder:", err)
 			return ExitIOError
 		}
@@ -654,7 +643,7 @@ func runServe(args []string, env *Env) int {
 		}
 		argv = injectSandboxDirs(argv, dataDirs)
 		if plan.Native {
-			argv = injectDataChecks(argv, env.Workdir, plan.Data, dataIn.DefaultDB)
+			argv = injectDataChecks(argv, env.Workdir, plan.Data)
 		}
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until

@@ -901,12 +901,14 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 		// Without --ephemeral-cache the persistent cache setup also rejects
 		// the missing folder, so this subtest would pass without the
 		// up-front refusal.
-		code, out := runOmacFrom(t, b, "--workdir", missing, "start", "claude", "--ephemeral-cache", "--inner", "/bin/true")
-		if code == ExitOK || !strings.Contains(out, missing) {
-			t.Fatalf("omac start in %s = %d, want a refusal naming it\n%s", missing, code, out)
-		}
-		if _, err := os.Stat(filepath.Join(captured, "cwd")); !os.IsNotExist(err) {
-			t.Fatalf("the launcher ran although the workdir is missing (%v)", err)
+		for _, command := range []string{"start", "serve"} {
+			code, out := runOmacFrom(t, b, "--workdir", missing, command, "claude", "--ephemeral-cache", "--inner", "/bin/true")
+			if code == ExitOK || !strings.Contains(out, missing) {
+				t.Fatalf("omac %s in %s = %d, want a refusal naming it\n%s", command, missing, code, out)
+			}
+			if _, err := os.Stat(filepath.Join(captured, "cwd")); !os.IsNotExist(err) {
+				t.Fatalf("the launcher ran although the workdir is missing (%v)", err)
+			}
 		}
 	})
 }

@@ -22,15 +22,12 @@ func hostAppDataNames() []string {
 	return names
 }
 
-const dataScopeWays = "to move all application data, set XDG_DATA_HOME before starting omac; " +
-	"to use a specific database, pass --data-scope global with an OPENCODE_DB the sandbox may already access"
-
 // dataGrant checks the data check values the launcher passed against the
 // launch they describe and returns the folder to grant read-write: the
 // handed data folder in the workdir scope, "" otherwise. getenv reads the
 // host environment this process was started with.
 func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) string) (string, error) {
-	if f.DataDir == "" && f.DataDB == "" && f.DataDefaultDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
+	if f.DataDir == "" && f.DataDB == "" && f.DataWorkdir == "" && !f.DataIsolated {
 		return "", nil
 	}
 	if !appdata.IsCleanAbs(f.DataDir) || !appdata.IsCleanAbs(f.DataWorkdir) {
@@ -43,19 +40,41 @@ func dataGrant(f *sandboxprofile.Flags, workdir string, getenv func(string) stri
 	if err != nil {
 		return "", err
 	}
+	if err := checkWorkdirOutsideData(f.DataWorkdir, base, f.DataIsolated); err != nil {
+		return "", err
+	}
 	if !f.DataIsolated {
 		if canonicalPath(f.DataDir) != canonicalPath(base) {
 			return "", fmt.Errorf("%s is not this host's data base %s", f.DataDir, base)
 		}
 		return "", nil
 	}
-	if appdata.WorkdirDataDir(hostDataOf(f.DataDir), f.DataWorkdir) != f.DataDir {
+	if appdata.WorkdirDataDir(appdata.HostDataOf(f.DataDir), f.DataWorkdir) != f.DataDir {
 		return "", fmt.Errorf("%s is not the data folder omac keeps for workdir %s", f.DataDir, f.DataWorkdir)
 	}
-	if canonicalPath(hostDataOf(f.DataDir)) != canonicalPath(base) {
+	if canonicalPath(appdata.HostDataOf(f.DataDir)) != canonicalPath(base) {
 		return "", fmt.Errorf("%s does not lie in this host's data base %s", f.DataDir, base)
 	}
 	return f.DataDir, nil
+}
+
+// checkWorkdirOutsideData refuses a workdir inside a folder that the launch
+// hides from the agent or replaces, such as a Git worktree that OpenCode
+// created in its data folder.
+func checkWorkdirOutsideData(workdir, hostData string, isolated bool) error {
+	const moveOut = "start omac in a folder outside it; `git worktree move` takes a Git worktree out"
+	if shared := filepath.Join(hostData, "omac"); atOrBelow(workdir, shared) {
+		return fmt.Errorf("cannot start in %s: it lies in %s, where omac keeps the data of every workdir, hidden from the agent; %s", workdir, shared, moveOut)
+	}
+	if !isolated {
+		return nil
+	}
+	for _, name := range hostAppDataNames() {
+		if dir := filepath.Join(hostData, name); atOrBelow(workdir, dir) {
+			return fmt.Errorf("cannot start in %s: it lies in the shared data folder %s, which this workdir's own data folder replaces; %s, or choose --data-scope global", workdir, dir, moveOut)
+		}
+	}
+	return nil
 }
 
 // grantData grants the workdir data folder dir read-write. The protection of
@@ -91,19 +110,7 @@ func (g *Grants) inProfile(path string) string {
 // liftedForData reports whether a launch whose workdir data folder is dataDir
 // ("" in the global scope) drops the protected path p.
 func liftedForData(p, dataDir string) bool {
-	return dataDir != "" && rootListed(p, []string{sharedDataOf(dataDir)})
-}
-
-// hostDataOf returns the host data base of a folder that dataGrant
-// accepted, the start of <host data>/omac/workdirs/<hash>/data.
-func hostDataOf(dataDir string) string {
-	return filepath.Dir(sharedDataOf(dataDir))
-}
-
-// sharedDataOf returns <host data>/omac, which holds the data of every
-// workdir.
-func sharedDataOf(dataDir string) string {
-	return filepath.Dir(filepath.Dir(filepath.Dir(dataDir)))
+	return dataDir != "" && rootListed(p, []string{appdata.SharedDir(dataDir)})
 }
 
 // validateDataAccess confirms that the final grants, program folders
@@ -116,7 +123,7 @@ func (g *Grants) validateDataAccess() error {
 	if own == "" {
 		return nil
 	}
-	shared := sharedDataOf(own)
+	shared := appdata.SharedDir(own)
 	host := filepath.Dir(shared)
 	for dir := own; dir != host; dir = filepath.Dir(dir) {
 		info, err := os.Lstat(dir)
@@ -190,27 +197,23 @@ func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 		return fmt.Errorf("cannot tell which data folder %s uses: the env option %s changes its environment; drop the option", strings.Join(f.InnerArgv, " "), f.InnerArgv[end])
 	}
 
-	dataHome := lookupEnv(env, "XDG_DATA_HOME")
-	if dataHome == "" {
-		home := lookupEnv(env, "HOME")
-		if home == "" {
-			return fmt.Errorf("cannot tell which data folder the agent uses: neither XDG_DATA_HOME nor HOME reaches it")
-		}
-		dataHome = filepath.Join(home, ".local", "share")
+	dataHome, err := appdata.HostDataBase(func(name string) string { return lookupEnv(env, name) })
+	if err != nil {
+		return fmt.Errorf("cannot tell which data folder the agent uses: %w", err)
 	}
-	if dataHome = filepath.Clean(dataHome); dataHome != f.DataDir && !sameRealPath(dataHome, f.DataDir) {
-		return fmt.Errorf("the agent would get XDG_DATA_HOME=%s, but this launch keeps its data in %s; %s", dataHome, f.DataDir, dataScopeWays)
+	if dataHome != f.DataDir && !sameRealPath(dataHome, f.DataDir) {
+		return fmt.Errorf("the agent would keep its data in %s, but this launch keeps it in %s; %s", dataHome, f.DataDir, otherDataHomeFix(f.InnerArgv[:end]))
 	}
 	if f.DataDB == "" {
 		return nil
 	}
 
 	in := appdata.Input{
-		Workdir: f.DataWorkdir, HostData: f.DataDir, DefaultDB: f.DataDefaultDB,
+		Workdir: f.DataWorkdir, HostData: f.DataDir, DefaultDB: appdata.DefaultDBName,
 		Flag: new(config.DataScopeGlobal), OpenCode: true,
 	}
 	if f.DataIsolated {
-		in.HostData, in.Flag, in.CanIsolate = hostDataOf(f.DataDir), new(config.DataScopeWorkdir), true
+		in.HostData, in.Flag, in.CanIsolate = appdata.HostDataOf(f.DataDir), new(config.DataScopeWorkdir), true
 	}
 	setting := "OPENCODE_DB unset"
 	for _, kv := range env {
@@ -223,9 +226,23 @@ func validateDataEnv(f *sandboxprofile.Flags, env []string) error {
 		return err
 	}
 	if src.DBPath != f.DataDB {
-		return fmt.Errorf("the agent would open the OpenCode database %q (%s), but this launch reads its sessions from %s; %s", src.DBPath, setting, f.DataDB, dataScopeWays)
+		return fmt.Errorf("the agent would open the OpenCode database %q (%s), but this launch reads its sessions from %s; %s", src.DBPath, setting, f.DataDB, appdata.OtherDataWays)
 	}
 	return nil
+}
+
+// otherDataHomeFix tells how to undo what gives the agent another data home:
+// an assignment in the `env` prefix of the inner command, else a profile that
+// keeps XDG_DATA_HOME from it.
+func otherDataHomeFix(prefix []string) string {
+	for _, name := range []string{"XDG_DATA_HOME", "HOME"} {
+		for _, tok := range slices.Backward(prefix) {
+			if strings.HasPrefix(tok, name+"=") {
+				return fmt.Sprintf("remove %s from inner_cmd", tok)
+			}
+		}
+	}
+	return "XDG_DATA_HOME does not reach the agent; remove the entry that blocks it from environment.deny_vars in your sandbox profile"
 }
 
 // hostDataTools are programs that look for their installations under the data
@@ -246,7 +263,7 @@ func dataToolEnv(g *Grants, allowVars []string, getenv func(string) string) map[
 		if getenv(tool.env) != "" && sandboxprofile.EnvVarMatches(tool.env, allowVars) {
 			continue
 		}
-		dir := filepath.Join(hostDataOf(g.DataDir), tool.dir)
+		dir := filepath.Join(appdata.HostDataOf(g.DataDir), tool.dir)
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			continue
 		}
