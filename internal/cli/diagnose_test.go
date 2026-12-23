@@ -122,6 +122,27 @@ func TestDiagnoseNoTrailIsGraceful(t *testing.T) {
 	}
 }
 
+// An invalid config stops every launch, so diagnose reports it instead of
+// reading the audit trail of a default config.
+func TestDiagnoseReportsAnInvalidConfig(t *testing.T) {
+	isolateHome(t)
+	env, _, errOut, drain := newPipeEnv(t, "")
+	env.Workdir = t.TempDir()
+	projectConfig := filepath.Join(env.Workdir, ".opencode", "oh-my-agentic-coder.yaml")
+	if err := os.MkdirAll(filepath.Dir(projectConfig), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projectConfig, []byte("data:\n  scope: global\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code := runDiagnose(nil, env)
+	drain()
+
+	if code != ExitConfigInvalid || !strings.Contains(errOut.String(), "data.scope is not allowed in a project config") {
+		t.Fatalf("code=%d, stderr=%q; want the config error", code, errOut.String())
+	}
+}
+
 // XDG_STATE_HOME redirects omac's logs to a fresh directory; when the
 // pre-redirect trail and sandbox log still exist, diagnose must point at
 // them instead of only claiming there is no trail yet.

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -35,12 +36,18 @@ func buildOmac(t *testing.T) string {
 }
 
 // e2eShortBase creates a short-lived base directory for a test's
-// home/work/bin layout in /tmp. Short, because on Linux the facade socket
-// lives under XDG_STATE_HOME and a t.TempDir()-named path can exceed the
-// unix-socket path limit.
+// home/work/bin layout, outside every platform baseline's grants: omac
+// refuses to launch with a home inside one. On macOS a released omac
+// (OMAC_BIN) may still grant /tmp, but not /private/var/tmp. The path is short
+// because on Linux the facade socket lives under XDG_STATE_HOME and a
+// t.TempDir()-named path can exceed the unix-socket path limit.
 func e2eShortBase(t *testing.T, pattern string) string {
 	t.Helper()
-	base, err := os.MkdirTemp("/tmp", pattern)
+	parent := "/tmp"
+	if runtime.GOOS == "darwin" {
+		parent = "/private/var/tmp"
+	}
+	base, err := os.MkdirTemp(parent, pattern)
 	if err != nil {
 		t.Fatal(err)
 	}

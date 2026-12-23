@@ -74,7 +74,7 @@ func GenerateSBPL(g *Grants) string {
 	// --- Read allows ---
 	readable := append(append([]string{}, g.ReadPaths...), g.AllowPaths...)
 	for _, p := range readable {
-		for _, fp := range pathForms(p) {
+		for _, fp := range g.ruleForms(p) {
 			fmt.Fprintf(&b, "(allow file-read* (subpath %s))\n", sbplQuote(fp))
 		}
 	}
@@ -103,7 +103,7 @@ func GenerateSBPL(g *Grants) string {
 	// DYLD-injection defense: only readable paths may be mapped
 	// executable. (allow file-read* implies open; mapping is separate.)
 	for _, p := range readable {
-		for _, fp := range pathForms(p) {
+		for _, fp := range g.ruleForms(p) {
 			fmt.Fprintf(&b, "(allow file-map-executable (subpath %s))\n", sbplQuote(fp))
 		}
 	}
@@ -112,7 +112,7 @@ func GenerateSBPL(g *Grants) string {
 	// --- Write allows ---
 	writable := append(append([]string{}, g.WritePaths...), g.AllowPaths...)
 	for _, p := range writable {
-		for _, fp := range pathForms(p) {
+		for _, fp := range g.ruleForms(p) {
 			fmt.Fprintf(&b, "(allow file-write* (subpath %s))\n", sbplQuote(fp))
 		}
 	}
@@ -146,6 +146,12 @@ func GenerateSBPL(g *Grants) string {
 		for _, fp := range pathForms(p) {
 			sbplDenyAll(&b, "(subpath "+sbplQuote(fp)+")")
 		}
+	}
+	// The data folder's contents are the agent's, its entry is not: removed
+	// and replaced by a link, it would point another launch of this workdir
+	// at another workdir's data.
+	for _, fp := range g.dataForms {
+		fmt.Fprintf(&b, "(deny file-write-unlink file-write-create (literal %s))\n", sbplQuote(fp))
 	}
 	return b.String()
 }
@@ -229,6 +235,14 @@ func generateSBPLNetwork(g *Grants) string {
 	// mDNSResponder carve-out so DNS keeps working under deny network*.
 	fmt.Fprintf(&b, "(allow network-outbound (literal %s))\n", sbplQuote("/private/var/run/mDNSResponder"))
 	return b.String()
+}
+
+// ruleForms returns the spellings a rule for grant p names.
+func (g *Grants) ruleForms(p string) []string {
+	if p == g.DataDir && len(g.dataForms) > 0 {
+		return g.dataForms
+	}
+	return pathForms(p)
 }
 
 // pathForms returns the literal path plus its canonicalized form when

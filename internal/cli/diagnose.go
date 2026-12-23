@@ -64,7 +64,11 @@ func runDiagnose(args []string, env *Env) int {
 
 	// Resolve the audit log path exactly as the writer does (single
 	// source of truth: audit.EffectivePath), then read it back.
-	lc, _, _ := config.LoadLauncher(env.Workdir)
+	lc, _, err := config.LoadLauncher(env.Workdir)
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "omac diagnose:", err)
+		return ExitConfigInvalid
+	}
 	auditPath := audit.EffectivePath(audit.Config{
 		Enabled: lc.Audit.AuditEnabled(),
 		Path:    lc.Audit.Path,

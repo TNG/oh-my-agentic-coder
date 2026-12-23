@@ -132,8 +132,7 @@ func pinOpenCodeV2Service(h config.Harness, inner []string, sandboxTmp string) (
 const openCodeModelStateFile = "model.json"
 
 // hostModelStatePath is the host's model.json, or "" when no state home is
-// known. The directory itself stays granted to the sandbox; only the service
-// registration beside it is protected.
+// known.
 func (p *openCodeServicePin) hostModelStatePath() string {
 	root := hostStateHome()
 	if root == "" {
@@ -625,9 +624,13 @@ var openCodeWrappers = map[string]bool{
 	"npx": true, "bunx": true, "pnpm": true, "yarn": true, "uvx": true, "uv": true,
 }
 
-// Match whole package arguments so similarly named packages cannot select a version. A pre-release or
-// build suffix may follow the minor version (opencode-ai@2.1-rc), which still proves the minor.
-var openCodeSpecRe = regexp.MustCompile(`^(?:--package=)?(?:@opencode/cli|opencode(?:-ai)?)@v?(\d+)(?:\.(\d+)(?:[-+][0-9A-Za-z.-]+)?)?(?:\.\d+(?:[-+][0-9A-Za-z.-]+)?)?$`)
+// openCodePackageRe matches a whole OpenCode package argument, so similarly named packages cannot
+// select a version, and captures what follows the @: a version, a range or a dist-tag.
+var openCodePackageRe = regexp.MustCompile(`^(?:--package=)?(?:@opencode/cli|opencode(?:-ai)?)@(.+)$`)
+
+// openCodeSpecRe matches a version after the @. A pre-release or build suffix may follow the minor
+// version (opencode-ai@2.1-rc), which still proves the minor.
+var openCodeSpecRe = regexp.MustCompile(`^v?(\d+)(?:\.(\d+)(?:[-+][0-9A-Za-z.-]+)?)?(?:\.\d+(?:[-+][0-9A-Za-z.-]+)?)?$`)
 
 // openCodeVersionKind classifies which OpenCode the inner command will launch.
 type openCodeVersionKind int
@@ -757,7 +760,11 @@ func openCodeProbeVersion(bin string) (major, minor int, ok bool) {
 // (bunx opencode-ai@2.1.0 → major 2, minor 1, hasMinor true, ok true).
 func openCodeSpecVersion(args []string) (major, minor int, hasMinor, ok bool) {
 	for _, arg := range args {
-		m := openCodeSpecRe.FindStringSubmatch(arg)
+		pkg := openCodePackageRe.FindStringSubmatch(arg)
+		if pkg == nil {
+			continue
+		}
+		m := openCodeSpecRe.FindStringSubmatch(pkg[1])
 		if m == nil {
 			continue
 		}

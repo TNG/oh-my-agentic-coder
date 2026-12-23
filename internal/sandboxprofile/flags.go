@@ -47,6 +47,15 @@ type Flags struct {
 	// text.
 	PrivateTmp   string // --private-tmp <dir>
 	PrivateCache string // --private-cache <dir>
+
+	// Internal: the data source the launcher chose. sandboxrun refuses a
+	// launch whose grants or environment contradict it; the only grant
+	// they add is a --data-dir that matches --data-workdir's layout.
+	DataDir      string // --data-dir <dir>
+	DataDB       string // --data-db <file>
+	DataWorkdir  string // --data-workdir <dir>
+	DataIsolated bool   // --data-isolated
+	DataState    bool   // --data-state
 }
 
 // validatePrivateDirFlags rejects a handover that cannot name one pair: the
@@ -301,6 +310,34 @@ func ParseFlags(args []string) (*Flags, error) {
 				return nil, err
 			}
 			f.PrivateCache = v
+		case "--data-dir":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			f.DataDir = v
+		case "--data-db":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			f.DataDB = v
+		case "--data-workdir":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			f.DataWorkdir = v
+		case "--data-isolated":
+			if hasInline {
+				return nil, fmt.Errorf("--data-isolated takes no value")
+			}
+			f.DataIsolated = true
+		case "--data-state":
+			if hasInline {
+				return nil, fmt.Errorf("--data-state takes no value")
+			}
+			f.DataState = true
 		case "--workdir-access":
 			v, err := val(a)
 			if err != nil {

@@ -23,6 +23,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // The ports `omac serve --for-opencode-desktop` picks from: OpenCode's
@@ -103,7 +104,7 @@ func sameDir(path, dir string) bool {
 		return false
 	}
 	abs, err := filepath.Abs(resolved)
-	return err == nil && abs == filepath.Clean(dir)
+	return err == nil && pathutil.OnDiskSpelling(abs) == filepath.Clean(dir)
 }
 
 // folder returns the served folder, or "" outside desktop mode.

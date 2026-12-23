@@ -22,6 +22,10 @@ func CheckPlatform() error {
 	return nil
 }
 
+// NetworkRulesSupported reports whether the sandbox can block a child's
+// network on this host; Seatbelt always can.
+func NetworkRulesSupported() bool { return true }
+
 // BuildChildArgv wraps the inner command in sandbox-exec with the
 // generated SBPL profile. The supervisor's filtered env is applied by
 // the caller on the exec.Cmd.
@@ -56,6 +60,9 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 	}
 	gz.HomeDir = home
 	gz.ReadPaths = append(append([]string{}, g.ReadPaths...), resolveInnerBinaryDirs(innerArgv)...)
+	if err := gz.validateDataAccess(); err != nil {
+		return nil, err
+	}
 	profile := GenerateSBPL(&gz)
 	argv := []string{sandboxExecPath, "-p", profile, "--"}
 	argv = append(argv, absoluteInnerArgv(innerArgv)...)

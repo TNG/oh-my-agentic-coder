@@ -19,7 +19,7 @@ If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configurati
 
 ### omac start
 
-Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. After the session ends, prints a hint with a session ID you can use to resume with `omac continue -s <id>`.
+Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. When a session ends, omac prints the command that resumes it, for harnesses that support it. If it cannot tell which OpenCode session was the main one, it suggests `omac resume`, where you choose the session yourself.
 
 Refuses to start if any skill in the workdir is unregistered, its source files have changed since registration (review and run `omac register` again to fix), or a required config field cannot be resolved.
 
@@ -32,6 +32,7 @@ omac start claude       # specific harness
 |---|---|---|
 | `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended) or `no-sandbox-debug` (removes all isolation, debug only). |
 | `--no-sandbox` | false | Run the harness without sandboxing. Removes all isolation — debug use only. |
+| `--data-scope <scope>` | global | Which data folder (`XDG_DATA_HOME`) the agent gets, whatever the harness. OpenCode keeps its chats, logins and logs there, and in the `workdir` scope also its prompt history. `global` uses one folder for all workdirs, `workdir` gives each workdir a folder of its own. `workdir` is not possible with `--no-sandbox`. See [Application data](../configuration.md#application-data). |
 | `--ephemeral-cache` | false | Use a temporary cache deleted when the session ends. Use this for a clean build environment or when you do not want the agent's package downloads to persist. |
 | `--cache-scope <scope>` | workdir | Which cache to use for the agent's package downloads (npm, pip, cargo, etc.). `global` shares one cache across all your projects, `config` shares it across projects using the same config file, `workdir` gives each project its own isolated cache. See [Cache](../advanced/cache.md). |
 | `--open-port <port>` | — | Allow the sandboxed process to bind and connect on this local TCP port (repeatable) for this session only. Useful for a local dev server or an MCP server the harness talks to. To make it permanent, use `network.open_port` in the grants file — see [Opening a port](../configuration.md#opening-a-port). |
@@ -55,6 +56,7 @@ cd ~/my-project && omac serve --for-opencode-desktop
 | `--workdir <dir>` | — | Activate this directory immediately at startup, so skills are ready as soon as a client connects. Without it, a directory is activated when a client (the OpenCode plugin, or a hook of another harness) asks for it. With `--for-opencode-desktop`, `--workdir` must name the current folder. |
 | `--root <dir>` | — | Only allow directories under this path to be activated (repeatable). For example, `--root ~/work --root ~/personal` restricts activation to those two trees. If not set, any directory can be activated.                                       |
 | `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server and folder in OpenCode Desktop (1.x and 2.x) until `omac serve` stops. See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
+| `--data-scope <scope>` | global | Which data folder (`XDG_DATA_HOME`) the agent gets, whatever the harness. OpenCode keeps its chats, logins and logs there, and in the `workdir` scope also its prompt history. `workdir` gives each workdir a folder of its own and needs `--for-opencode-desktop`. See [Application data](../configuration.md#application-data). |
 | `--skip-unregistered` | false | Start even if user-global skills are unregistered, changed since registration, or have a broken `omac.yaml`. omac lists each with the command that fixes it, and they do not run until you register them. Skills in a project never stop `omac serve`. A changed skill whose files match a version you approved earlier runs that version with a warning. |
 
 | Environment variable | Description |
@@ -82,16 +84,19 @@ skills stored in that directory. Add `~/.agents` to the profile's
 
 ### omac continue
 
-Re-enters the most recent session for this workdir or a session with a certain ID (omac prints an `omac continue -s <id>` hint when a session ends).
+Re-enters the most recent session for this workdir or the session with the specified ID.
 
 ```bash
-omac continue              # most recent session
-omac continue -s <id>      # specific session by ID
+omac continue                        # most recent session
+omac continue -s <id>                # specific session by ID
+omac continue --data-scope workdir   # most recent session in this workdir's own data
 ```
+
+`omac continue` and `omac resume` take the same `--data-scope` flag as `omac start`; pass the same scope you started with. For OpenCode they find only main sessions started in exactly this workdir, not in a subfolder.
 
 ### omac resume
 
-Use this when you want to choose from a list of past sessions rather. Shows a numbered picker of recent sessions for the active workdir.
+Use this when you want to choose from a list of past sessions rather than continue the most recent one. Shows a numbered picker of recent sessions for the active workdir.
 
 ---
 

@@ -76,6 +76,8 @@ type launchOpts struct {
 	// sessionID, when non-empty, selects a specific session to continue by id
 	// (`omac continue -s <id>`). Empty means "most recent" (the default).
 	sessionID string
+	// dataScope is --data-scope, nil when the invocation did not pass it.
+	dataScope *string
 	// openPorts are extra loopback ports from --open-port (repeatable),
 	// typically a local webServer port for browser tests.
 	openPorts []int
@@ -107,6 +109,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		noAudit            = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict        = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
 		sessionID          = fs.String("session", "", "Continue a specific session by id instead of the most recent one. (shorthand: -s)")
+		dataScope          = fs.String("data-scope", "", launchDataScopeUsage)
 	)
 	var openPorts intMultiFlag
 	fs.Var(&openPorts, "open-port", "Allow the sandboxed process to bind and connect on this TCP port (repeatable). Useful for a local app/dev server the agent or its tools talk to — e.g. Playwright/Vite/Next on :3000. On Linux, Landlock cannot limit that to loopback: outbound TCP to any host on the same port is also allowed.")
@@ -150,6 +153,11 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 			return launchOpts{}, ExitMisuse
 		}
 	}
+	scope, err := dataScopeFlag(fs, *dataScope)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "omac %s: %v\n", cmdName, err)
+		return launchOpts{}, ExitMisuse
+	}
 	innerArgs = append(fs.Args(), innerArgs...)
 	return launchOpts{
 		label:              cmdName,
@@ -168,6 +176,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		noAudit:            *noAudit,
 		auditStrict:        *auditStrict,
 		sessionID:          *sessionID,
+		dataScope:          scope,
 		openPorts:          append([]int(nil), openPorts...),
 		innerArgs:          innerArgs,
 	}, ExitOK
@@ -226,7 +235,6 @@ func runLaunch(env *Env, opts launchOpts) int {
 	keepRunning := opts.keepRunning
 	skipSecretPattern := opts.skipSecretPattern
 	verbose := opts.verbose
-	innerArgs := opts.innerArgs
 	autoRegisterSkills := opts.autoRegisterSkills
 
 	// Diagnostics are prefixed with the invoking subcommand so a failure
@@ -236,6 +244,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		label = "start"
 	}
 	prefix := "omac " + label
+	if code := checkLaunchWorkdir(env, prefix); code != ExitOK {
+		return code
+	}
 
 	// Reject the audit misuse combination up front (before any work).
 	if opts.noAudit && opts.auditStrict {
@@ -263,6 +274,41 @@ func runLaunch(env *Env, opts launchOpts) int {
 	}
 	profName := plan.Name
 	prof := plan.Launcher
+
+	// 1a. The launch's one data source, decided before any session lookup.
+	inner := harness.ResolveInnerCmd(prof.InnerCmd, innerCmdOverride)
+	dataIn, err := dataInput(env, lc, harness, plan, inner, opts.dataScope, noSandbox, true)
+	if err == nil {
+		err = prepareData(&plan, dataIn)
+	}
+	if err == nil && !noSandbox {
+		err = checkWorkdirOutsideData(plan, dataIn)
+	}
+	if err != nil {
+		fmt.Fprintln(env.Stderr, prefix+": data scope:", err)
+		return ExitConfigInvalid
+	}
+	if plan.Data.Isolated {
+		harness = harness.WithOwnState()
+	}
+	resumesOpenCode := readsOpenCodeDB(harness) && (label == "continue" || label == "resume")
+	if resumesOpenCode {
+		if err := checkLookupSource(env, plan, harness, noSandbox); err != nil {
+			fmt.Fprintln(env.Stderr, prefix+":", err)
+			return ExitConfigInvalid
+		}
+	}
+	unconfined := lookupUnconfined(plan, noSandbox)
+	var elsewhere string
+	if plan.Data.Isolated {
+		elsewhere = olderChats
+	}
+	if launch, code := selectOpenCodeSession(env, &opts, unconfined, plan.Data.ReaderRoot, plan.Data.DBPath, elsewhere); !launch {
+		return code
+	}
+	if launch, code := selectListedSession(env, &opts); !launch {
+		return code
+	}
 
 	// 1b. Pre-flight: inner harness binary must be on $PATH. Checked on the
 	//     resolved argv (profile inner_cmd, else harness default) — the same
@@ -664,7 +710,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	f.Approver = newSidecarApprover(env.Stderr, prefix, func(string) approver.Scope { return approvalScope })
 	// `omac start` has no --learn (serve-only), so the protected set is
 	// always the profile's.
-	wireFacadeSandbox(f, noSandbox, false, plan, func(format string, args ...any) {
+	wireFacadeSandbox(f, noSandbox, false, plan, env.Workdir, func(format string, args ...any) {
 		fmt.Fprintf(env.Stderr, prefix+": "+format+"\n", args...)
 	})
 	// Mint and assign the facade token before Start so the TCP auth gate is
@@ -693,19 +739,17 @@ func runLaunch(env *Env, opts launchOpts) int {
 
 	// 8. Build sandbox argv and exec.
 	//
-	// Resolve the inner command for the selected harness: an explicit
+	// inner is the command for the selected harness (step 1a): an explicit
 	// --inner override wins, else the profile's inner_cmd, else the
 	// harness's default InnerCmd (config.Harness.ResolveInnerCmd).
-	inner := harness.ResolveInnerCmd(prof.InnerCmd, innerCmdOverride)
+	//
 	// Inject the sandbox briefing: Claude via its --append-system-prompt flag
 	// (SystemContextArgs), OpenCode via OMAC_SANDBOX_BRIEFING set below.
 	briefingText, injectBriefing := briefingInjection(noSandbox, inner, harness, lc.Sandbox.Briefing, cacheScope)
 	if injectBriefing && harness.SystemContextArgs != nil {
 		inner = append(inner, harness.SystemContextArgs(briefingText)...)
 	}
-	if len(innerArgs) > 0 {
-		inner = append(inner, innerArgs...)
-	}
+	inner = append(inner, opts.innerArgs...)
 
 	// ocPin pins opencode v2's background service; set only for sandboxed v2 launches.
 	var ocPin *openCodeServicePin
@@ -772,7 +816,17 @@ func runLaunch(env *Env, opts launchOpts) int {
 			fmt.Fprintln(env.Stderr, prefix+": harness runtime dirs:", err)
 			return ExitIOError
 		}
-		argv = injectSandboxDirs(argv, harness.ResolvedSandboxDirs())
+		printNewDataNotice(env.Stderr, prefix, plan.Data)
+		var dataDirs []string
+		if dataDirs, err = prepareDataDirs(plan.Data, harness, env.Workdir); err != nil {
+			fmt.Fprintln(env.Stderr, prefix+": data folder:", err)
+			return ExitIOError
+		}
+		argv = injectSandboxDirs(argv, slices.Concat(harness.ResolvedSandboxDirs(), dataDirs))
+		if plan.Native {
+			// The OpenCode v2 pin gives each launch a state base of its own.
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, resumesOpenCode, harness.StateDir != "" && ocPin == nil)
+		}
 		argv = injectSandboxDenies(argv, harness.SandboxDenyPaths, prof)
 		argv = injectUntrustedSkillDenies(argv, env.Stderr, prefix, prof, env.Workdir)
 		if cacheScope != nil {
@@ -930,6 +984,13 @@ func runLaunch(env *Env, opts launchOpts) int {
 		os.Exit(ExitIOError)
 	}
 
+	if resumesOpenCode {
+		if err := confirmOpenCodeSession(unconfined, plan.Data.ReaderRoot, plan.Data.DBPath, env.Workdir, opts.sessionID); err != nil {
+			fmt.Fprintln(env.Stderr, prefix+":", err)
+			return ExitConfigInvalid
+		}
+	}
+
 	// Hand the pinned port over as late as possible: release omac's hold and
 	// re-check it, so only the inner startup is left for another process to
 	// take it. The watch below covers that remainder.
@@ -964,13 +1025,10 @@ func runLaunch(env *Env, opts launchOpts) int {
 
 	// The post-exit hint needs the id of the session this run created. opencode
 	// self-reports it via the control plane (the omac plugin POSTs
-	// /__omac__/session), so the pre-exec enumeration is skipped for it:
-	// `opencode session list` runs before the inner launches and can block
-	// indefinitely. Other harnesses enumerate here — cheap on-disk reads — to
+	// /__omac__/session). Other harnesses enumerate here — cheap on-disk reads — to
 	// tell a fresh session apart from a sibling active in the same workdir (#145).
-	selfReportsSession := harness.Session != nil && harness.Session.ListKind == config.SessionListOpenCodeCLI
 	var priorSessions map[string]struct{}
-	if harness.Session != nil && len(harness.Session.ContinueArgs) > 0 && !selfReportsSession {
+	if harness.Session != nil && len(harness.Session.ContinueArgs) > 0 && !readsOpenCodeDB(harness) {
 		// Bounded: the snapshot only sharpens the resume hint, so it must never
 		// delay the inner launch. `omac start` waits at most hintTimeout for it.
 		priorSessions = boundedKnownIDs(func() map[string]struct{} {
@@ -978,7 +1036,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		}, hintTimeout)
 	}
 
-	code, err := sandbox.ExecWithReadyPID(argv, extra, onReady)
+	code, err := sandbox.Exec(argv, extra, env.Workdir, onReady)
 	auditor.Emit(audit.SessionStop(code))
 	if ocPin != nil {
 		// Always report a failed save: otherwise the user silently re-picks
@@ -1004,11 +1062,16 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": exec:", err)
 		return ExitSandboxAbnormal
 	}
-	resumed := opts.sessionID
-	if resumed == "" && selfReportsSession {
-		resumed = reloader.reportedSession()
+	if !readsOpenCodeDB(harness) {
+		printContinueHint(env, harness, opts.sessionID, priorSessions)
+	} else if checkLookupSource(env, plan, harness, noSandbox) == nil {
+		var resumed string
+		if resumesOpenCode {
+			resumed = opts.sessionID
+		}
+		reported, complete := reloader.reportedSessions()
+		printOpenCodeHint(env, plan.Data, unconfined, hintFlags(opts), resumed, reported, complete)
 	}
-	printContinueHint(env, harness, resumed, priorSessions)
 	return code
 }
 
@@ -1060,11 +1123,11 @@ func continueHintToken(h config.Harness) string {
 
 // printContinueHint emits a one-line `omac continue [harness]` hint to stderr
 // after the inner command exits, but only when this harness supports
-// continuing AND a session for this workdir is resumable. Best-effort: a
-// missing harness CLI, an unreadable session store, or a harness with no
-// session strategy yields no sessions → no hint (never an error, never
-// blocks). Reuses session.List — the same path `omac resume` takes — so the
-// hint only appears when continue would actually find a session.
+// continuing AND a session for this workdir is resumable. Best-effort: an
+// unreadable session store, or a harness with no session strategy yields no
+// sessions → no hint (never an error, never blocks). Reuses session.List —
+// the same path `omac resume` takes — so the hint only appears when continue
+// would actually find a session. OpenCode gets printOpenCodeHint instead.
 //
 // resumedID is the session this run is known to have re-entered (omac continue
 // -s / omac resume), or "" for a fresh session. prior is the set of session
@@ -1074,19 +1137,17 @@ func printContinueHint(env *Env, harness config.Harness, resumedID string, prior
 	if harness.Session == nil || len(harness.Session.ContinueArgs) == 0 {
 		return
 	}
-	// When the session that ran is already known — an explicit resume, or a
-	// harness that self-reported its id via the control plane — advertise it
-	// directly. No enumeration needed (and for opencode none is attempted, so a
-	// slow/blocking `session list` never runs).
+	// When the session that ran is already known (an explicit resume),
+	// advertise it directly. No enumeration needed.
 	if resumedID != "" {
 		fmt.Fprintf(env.Stderr, "\nTo resume this session: omac continue%s -s %s\n",
 			continueHintToken(harness), stripControlChars(resumedID))
 		return
 	}
-	// session.List may shell out to the harness CLI (opencode: ~500ms) or
-	// read many JSONL files (claude). Run it with a deadline so the hint
-	// never blocks exit by more than hintTimeout; if it doesn't finish in
-	// time we simply skip the hint (best-effort, never user-visible delay).
+	// session.List may read many JSONL files (claude). Run it with a deadline
+	// so the hint never blocks exit by more than hintTimeout; if it doesn't
+	// finish in time we simply skip the hint (best-effort, never user-visible
+	// delay).
 	type result struct {
 		sessions []session.Session
 		err      error
@@ -1144,9 +1205,9 @@ func hintSessionID(sessions []session.Session, resumedID string, prior map[strin
 	return sessions[0].ID, true
 }
 
-// hintTimeout bounds how long printContinueHint will block exit waiting for
-// the harness's session list. opencode shells out to its CLI; 2s is plenty
-// on a warm cache and a sane ceiling for the pathological slow case.
+// hintTimeout bounds how long the exit hint will block exit waiting for the
+// harness's session list: 2s is plenty on a warm cache and a sane ceiling
+// for the pathological slow case.
 const hintTimeout = 2 * time.Second
 
 // boundedKnownIDs runs the prior-session enumeration but never waits longer
@@ -1154,9 +1215,8 @@ const hintTimeout = 2 * time.Second
 // so a slow or stuck session store must never stall the inner launch: on
 // timeout we return an empty snapshot and carry on (best-effort, matching
 // printContinueHint). This is the structural guarantee that `omac start` never
-// waits indefinitely on session listing — the regression guard for the
-// opencode-session-list hang. enumerate is injected so the bound is testable
-// without real session I/O.
+// waits indefinitely on session listing. enumerate is injected so the bound is
+// testable without real session I/O.
 func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[string]struct{} {
 	ch := make(chan map[string]struct{}, 1)
 	go func() { ch <- enumerate() }()

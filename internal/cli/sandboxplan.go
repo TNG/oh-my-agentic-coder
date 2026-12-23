@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
@@ -61,6 +62,8 @@ type sandboxPlan struct {
 	// launch proceeds (the `omac sandbox run` child resolves the policy
 	// itself), but facade features derived from the policy are disabled.
 	PolicyErr error
+	// Data is where the launch keeps its application data.
+	Data appdata.Source
 }
 
 // profileLabel names the profile in error messages: the policy profile when

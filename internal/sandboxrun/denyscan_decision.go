@@ -38,6 +38,7 @@ type ProtectedScan struct {
 	Entries     map[string]int64 // entries counted per root in the last pass
 
 	asked       []string // roots that hit the limit in any pass
+	workdir     string
 	profilePath string
 	cache       *denyScanCache
 	roots       []string
@@ -63,6 +64,7 @@ func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask S
 	globs := denyGlobs(p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny)
 
 	s := &ProtectedScan{
+		workdir:     workdir,
 		profilePath: profilePath,
 		cache:       newDenyScanCache(),
 		roots:       roots,
@@ -71,7 +73,7 @@ func ScanProtected(p *sandboxprofile.Profile, workdir, profilePath string, ask S
 	}
 	matches := map[string]bool{}
 	for {
-		out, byName, incomplete, scans, err := resolveDenyScans(p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny, roots, protected, s.params, nil, s.cache, denyScanConcurrency)
+		out, byName, incomplete, scans, err := resolveDenyScans(workdir, p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny, roots, protected, s.params, nil, s.cache, denyScanConcurrency)
 		if err != nil {
 			return nil, err
 		}

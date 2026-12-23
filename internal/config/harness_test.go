@@ -404,8 +404,8 @@ func TestHarnessSessionMetadata(t *testing.T) {
 	if got := oc.Session.ResumeByIDArgs("ses_X"); !reflect.DeepEqual(got, []string{"--session", "ses_X"}) {
 		t.Errorf("opencode ResumeByIDArgs = %v, want [--session ses_X]", got)
 	}
-	if oc.Session.ListKind != SessionListOpenCodeCLI {
-		t.Errorf("opencode ListKind = %v, want SessionListOpenCodeCLI", oc.Session.ListKind)
+	if oc.Session.ListKind != SessionListOpenCodeSQLite {
+		t.Errorf("opencode ListKind = %v, want SessionListOpenCodeSQLite", oc.Session.ListKind)
 	}
 
 	cc, _ := LookupHarness("claude-code")
@@ -535,8 +535,6 @@ func TestSandboxDirsOpenCode(t *testing.T) {
 		t.Fatal("opencode harness not found")
 	}
 	want := []string{
-		"~/.local/share/opencode",
-		"~/.local/share/opentui",
 		"~/.local/state/opencode",
 		"~/.config/opencode",
 		"~/.opencode",
@@ -544,25 +542,32 @@ func TestSandboxDirsOpenCode(t *testing.T) {
 	if !reflect.DeepEqual(h.SandboxDirs, want) {
 		t.Errorf("opencode SandboxDirs = %v; want %v", h.SandboxDirs, want)
 	}
-	if !reflect.DeepEqual(h.SandboxCreateDirs, []string{"~/.local/share/opentui"}) {
-		t.Errorf("opencode SandboxCreateDirs = %v; want [~/.local/share/opentui]", h.SandboxCreateDirs)
+	if !reflect.DeepEqual(h.DataDirs, []string{"opencode", "opentui"}) {
+		t.Errorf("opencode DataDirs = %v; want [opencode opentui]", h.DataDirs)
 	}
 }
 
-func TestSandboxCreateDirsAreGranted(t *testing.T) {
-	for _, h := range AllHarnesses() {
-		granted := make(map[string]bool, len(h.SandboxDirs))
-		for _, dir := range h.SandboxDirs {
-			granted[dir] = true
-		}
-		for _, dir := range h.SandboxCreateDirs {
-			if !granted[dir] {
-				t.Errorf("%s SandboxCreateDirs contains ungranted path %q", h.Name, dir)
-			}
-		}
-		if h.Name != "opencode" && len(h.SandboxCreateDirs) != 0 {
-			t.Errorf("%s SandboxCreateDirs = %v; want none", h.Name, h.SandboxCreateDirs)
-		}
+func TestWithOwnState(t *testing.T) {
+	clearOpenCodeServiceEnv(t)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	oc, _ := LookupHarness("opencode")
+	declared := slices.Clone(oc.SandboxDirs)
+
+	own := oc.WithOwnState()
+	if want := []string{"~/.config/opencode", "~/.opencode"}; !slices.Equal(own.SandboxDirs, want) {
+		t.Errorf("grants = %v, want %v", own.SandboxDirs, want)
+	}
+	if want := []string{"~/.config/opencode/service.json", "~/.local/state/opencode", filepath.Join(state, "opencode")}; !slices.Equal(own.SandboxDenyPaths, want) {
+		t.Errorf("denies = %v, want %v", own.SandboxDenyPaths, want)
+	}
+	if !slices.Equal(oc.SandboxDirs, declared) {
+		t.Errorf("the harness itself changed: %v", oc.SandboxDirs)
+	}
+
+	claude, _ := LookupHarness("claude-code")
+	if got := claude.WithOwnState(); !slices.Equal(got.SandboxDirs, claude.SandboxDirs) || len(got.SandboxDenyPaths) != 0 {
+		t.Errorf("claude-code changed: %v, %v", got.SandboxDirs, got.SandboxDenyPaths)
 	}
 }
 
@@ -804,12 +809,12 @@ func TestResolvedCreateDirsFollowsRedirect(t *testing.T) {
 	}
 }
 
-// Without an active redirect, create-dirs are just the declared ones.
-func TestResolvedCreateDirsNoRedirectKeepsDeclared(t *testing.T) {
+// Without an active redirect, nothing needs creating.
+func TestResolvedCreateDirsNoRedirectCreatesNothing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, h := range AllHarnesses() {
-		if got, want := h.ResolvedCreateDirs(), h.SandboxCreateDirs; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s ResolvedCreateDirs() = %v; want %v", h.Name, got, want)
+		if got := h.ResolvedCreateDirs(); got != nil {
+			t.Errorf("%s ResolvedCreateDirs() = %v; want none", h.Name, got)
 		}
 	}
 }
@@ -826,8 +831,8 @@ func TestResolvedCreateDirsIgnoresNonCanonicalDefault(t *testing.T) {
 		t.Run(spelling, func(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", spelling)
 			h, _ := LookupHarness("claude-code")
-			if got, want := h.ResolvedCreateDirs(), h.SandboxCreateDirs; !reflect.DeepEqual(got, want) {
-				t.Errorf("ResolvedCreateDirs() = %v; want %v (not a redirect)", got, want)
+			if got := h.ResolvedCreateDirs(); got != nil {
+				t.Errorf("ResolvedCreateDirs() = %v; want none (not a redirect)", got)
 			}
 		})
 	}

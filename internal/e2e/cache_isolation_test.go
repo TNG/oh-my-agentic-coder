@@ -29,11 +29,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
@@ -1554,4 +1556,275 @@ func omacCacheProbeWheel(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return data.Bytes()
+}
+
+// dataToolHome is a test home whose host data base holds tool
+// installations, plus the data folder the workdir data scope gives workdir.
+type dataToolHome struct {
+	home, share, workdir, dataDir string
+}
+
+func newDataToolHome(t *testing.T) dataToolHome {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(e2eShortBase(t, "omac-data-tools-"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dataToolHome{home: filepath.Join(base, "home"), workdir: filepath.Join(base, "work")}
+	d.share = filepath.Join(d.home, ".local", "share")
+	d.dataDir = appdata.WorkdirDataDir(d.share, d.workdir)
+	for _, dir := range []string{d.workdir, d.dataDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d
+}
+
+// run starts inner in `omac sandbox run` under a profile that reads only
+// the read folders, before (isolated false) or after the data folder
+// replaces the host data base. It fails the test when omac itself refuses.
+func (d dataToolHome) run(t *testing.T, omacBin string, read []string, isolated bool, extraEnv []string, inner ...string) string {
+	t.Helper()
+	profile, err := json.Marshal(map[string]any{
+		"workdir":     map[string]string{"access": "readwrite"},
+		"network":     map[string]string{"mode": "open"},
+		"filesystem":  map[string]any{"read": read},
+		"environment": map[string]any{"allow_vars": []string{"PATH", "HOME"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileDir := filepath.Join(d.home, ".config", "omac", "sandbox-profiles")
+	if err := os.MkdirAll(profileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "data-tools.json"), profile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"sandbox", "run", "--profile", "data-tools"}
+	if isolated {
+		args = append(args, "--data-dir", d.dataDir, "--data-workdir", d.workdir, "--data-isolated")
+	}
+	args = append(append(args, "--"), inner...)
+	ctx, cancel := context.WithTimeout(context.Background(), cacheRunTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, omacBin, args...)
+	cmd.Dir = d.workdir
+	cmd.Env = append(append(withHome(os.Environ(), d.home), extraEnv...), "PWD="+d.workdir)
+	cmd.Stdin = strings.NewReader("")
+	stdout, stderr, err := runCapturedCommand(t, cmd)
+	if err != nil {
+		t.Fatalf("omac sandbox run %v: %v\nSTDOUT:\n%s\nSTDERR:\n%s", args, err, stdout, stderr)
+	}
+	return stdout + "\n" + stderr
+}
+
+// needDataTool skips a TestDataToolDiscovery case on a host without the
+// tool, so the case is reported as not run rather than faked.
+func needDataTool(t *testing.T, name string) {
+	t.Helper()
+	if _, err := exec.LookPath(name); err != nil {
+		t.Skipf("%s is not installed on this host, so this case did not run", name)
+	}
+}
+
+// miseHostEnv keeps mise in the test home when the developer's own MISE_
+// settings point elsewhere.
+func miseHostEnv(home string) []string {
+	return slices.DeleteFunc(withHome(os.Environ(), home), func(entry string) bool {
+		return strings.HasPrefix(entry, "MISE_")
+	})
+}
+
+// TestDataToolDiscovery starts installed programs for real, before and
+// after the workdir data scope moves XDG_DATA_HOME: an installation the
+// profile already lets the agent read stays usable, and a control profile
+// without that read grant gains nothing from the move.
+func TestDataToolDiscovery(t *testing.T) {
+	skipIfSandboxUnavailable(t)
+	omacBin := buildOmac(t)
+
+	t.Run("uv python", func(t *testing.T) {
+		needDataTool(t, "uv")
+		listed := strings.Fields(commandOutput(t, "uv", "python", "list", "--only-installed",
+			"--python-preference", "only-system", "--no-config", "--offline"))
+		if len(listed) < 2 {
+			t.Skipf("uv lists no system Python to install as a managed one: %v", listed)
+		}
+		d := newDataToolHome(t)
+		pythons := filepath.Join(d.share, "uv", "python")
+		bin := filepath.Join(pythons, listed[0], "bin")
+		auth := filepath.Join(d.share, "uv", "auth", "credentials.toml")
+		for _, dir := range []string{bin, filepath.Dir(auth)} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{filepath.Base(listed[1]), "python3", "python"} {
+			if err := os.Symlink(listed[1], filepath.Join(bin, name)); err != nil && !os.IsExist(err) {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(auth, []byte("token = \"uv-auth-marker\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script := `uv run --managed-python --no-config --offline --no-cache --no-project python -c 'print("uv-python-ran")'; ` +
+			`cat ` + auth + `; echo "uv-dir=$UV_PYTHON_INSTALL_DIR"; true`
+		for _, tc := range []struct {
+			name    string
+			read    []string
+			usable  bool
+			uvDirTo string
+		}{
+			{name: "granted", read: []string{pythons}, usable: true, uvDirTo: pythons},
+			{name: "control"},
+		} {
+			for _, isolated := range []bool{false, true} {
+				out := d.run(t, omacBin, tc.read, isolated, nil, "/bin/sh", "-c", script)
+				if got := strings.Contains(out, "uv-python-ran"); got != tc.usable {
+					t.Errorf("%s profile, data moved %v: uv Python ran = %v, want %v\n%s", tc.name, isolated, got, tc.usable, out)
+				}
+				if strings.Contains(out, "uv-auth-marker") {
+					t.Errorf("%s profile, data moved %v: uv credentials were readable\n%s", tc.name, isolated, out)
+				}
+				if isolated && !strings.Contains(out, "uv-dir="+tc.uvDirTo+"\n") {
+					t.Errorf("%s profile: UV_PYTHON_INSTALL_DIR is not %q\n%s", tc.name, tc.uvDirTo, out)
+				}
+			}
+		}
+	})
+
+	t.Run("mise shim", func(t *testing.T) {
+		needDataTool(t, "mise")
+		d := newDataToolHome(t)
+		miseData := filepath.Join(d.share, "mise")
+		miseConfig := filepath.Join(d.home, ".config", "mise")
+		tool := filepath.Join(miseData, "installs", "node", "1.2.3", "bin", "node")
+		for path, content := range map[string]string{
+			tool:                                     "#!/bin/sh\necho mise-tool-ran\n",
+			filepath.Join(miseConfig, "config.toml"): "[tools]\nnode = \"1.2.3\"\n",
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reshim := exec.Command("mise", "reshim")
+		reshim.Env = miseHostEnv(d.home)
+		if out, err := reshim.CombinedOutput(); err != nil {
+			t.Fatalf("mise reshim: %v\n%s", err, out)
+		}
+		shim := filepath.Join(miseData, "shims", "node")
+		if _, err := os.Lstat(shim); err != nil {
+			t.Fatal(err)
+		}
+		program, err := exec.LookPath("mise")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if program, err = filepath.EvalSymlinks(program); err != nil {
+			t.Fatal(err)
+		}
+		readable := []string{miseConfig, filepath.Dir(program)}
+		script := `echo "mise-dir=$MISE_DATA_DIR"; MISE_OFFLINE=1 ` + shim + `; true`
+		for _, tc := range []struct {
+			name      string
+			read      []string
+			usable    bool
+			miseDirTo string
+		}{
+			{name: "granted", read: append([]string{miseData}, readable...), usable: true, miseDirTo: miseData},
+			{name: "control", read: readable},
+		} {
+			for _, isolated := range []bool{false, true} {
+				out := d.run(t, omacBin, tc.read, isolated, nil, "/bin/sh", "-c", script)
+				if got := strings.Contains(out, "mise-tool-ran"); got != tc.usable {
+					t.Errorf("%s profile, data moved %v: mise tool ran = %v, want %v\n%s", tc.name, isolated, got, tc.usable, out)
+				}
+				if isolated && !strings.Contains(out, "mise-dir="+tc.miseDirTo+"\n") {
+					t.Errorf("%s profile: MISE_DATA_DIR is not %q\n%s", tc.name, tc.miseDirTo, out)
+				}
+			}
+		}
+	})
+
+	t.Run("pnpm global program", func(t *testing.T) {
+		needDataTool(t, "pnpm")
+		d := newDataToolHome(t)
+		pnpmHome := filepath.Join(d.share, "pnpm")
+		pkg := t.TempDir()
+		if err := os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"name":"omac-data-probe","version":"1.0.0","bin":{"omac-data-probe":"cli.js"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkg, "cli.js"), []byte("#!/usr/bin/env node\nconsole.log('pnpm-program-ran')\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		hostEnv := append(withHome(os.Environ(), d.home), "PNPM_HOME="+pnpmHome,
+			"PATH="+filepath.Join(pnpmHome, "bin")+string(os.PathListSeparator)+pnpmHome+string(os.PathListSeparator)+os.Getenv("PATH"))
+		pnpm := func(dir string, args ...string) {
+			cmd := exec.Command("pnpm", args...)
+			cmd.Dir, cmd.Env = dir, hostEnv
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("pnpm %v: %v\n%s", args, err, out)
+			}
+		}
+		pnpm(pkg, "pack", "--pack-destination", pkg)
+		pnpm(pkg, "add", "--global", "--offline", filepath.Join(pkg, "omac-data-probe-1.0.0.tgz"))
+		binDir := filepath.Join(pnpmHome, "bin")
+		if _, err := os.Stat(filepath.Join(binDir, "omac-data-probe")); err != nil {
+			binDir = pnpmHome
+		}
+		path := []string{"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")}
+		for _, tc := range []struct {
+			name   string
+			read   []string
+			usable bool
+		}{
+			{name: "granted", read: []string{pnpmHome}, usable: true},
+			{name: "control"},
+		} {
+			for _, isolated := range []bool{false, true} {
+				out := d.run(t, omacBin, tc.read, isolated, path, "/bin/sh", "-c", "omac-data-probe; true")
+				if got := strings.Contains(out, "pnpm-program-ran"); got != tc.usable {
+					t.Errorf("%s profile, data moved %v: pnpm program ran = %v, want %v\n%s", tc.name, isolated, got, tc.usable, out)
+				}
+			}
+		}
+	})
+
+	t.Run("agent installed with mise", func(t *testing.T) {
+		needDataTool(t, "mise")
+		needDataTool(t, "node")
+		d := newDataToolHome(t)
+		node, err := filepath.EvalSymlinks(commandOutput(t, "sh", "-c", "command -v node"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := exec.Command("mise", "link", "node@omac-probe", filepath.Dir(filepath.Dir(node)))
+		link.Env = miseHostEnv(d.home)
+		if out, err := link.CombinedOutput(); err != nil {
+			t.Fatalf("mise link: %v\n%s", err, out)
+		}
+		installs := filepath.Join(d.share, "mise", "installs")
+		agent := filepath.Join(installs, "node", "omac-probe", "bin", "node")
+		probe := []string{agent, "-e", "console.log('mise-agent-ran')"}
+		for _, tc := range []struct {
+			name   string
+			inner  []string
+			usable bool
+		}{
+			{name: "agent at its installation path", inner: probe, usable: true},
+			{name: "control: the same program started by a shell without a grant", inner: []string{"/bin/sh", "-c", strings.Join(probe[:2], " ") + ` "console.log('mise-agent-ran')"; true`}},
+		} {
+			for _, isolated := range []bool{false, true} {
+				out := d.run(t, omacBin, nil, isolated, nil, tc.inner...)
+				if got := strings.Contains(out, "mise-agent-ran"); got != tc.usable {
+					t.Errorf("%s, data moved %v: agent ran = %v, want %v\n%s", tc.name, isolated, got, tc.usable, out)
+				}
+			}
+		}
+	})
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -63,9 +64,15 @@ type startReloader struct {
 	// repeated reload of the same unready skill does not spam the human's
 	// terminal while a CHANGED reason still gets through. Reset implicitly when
 	// the process restarts.
-	warned      map[string]string
-	lastSession string // most-recent session id the harness plugin reported (see handleSession)
+	warned map[string]string
+	// reported are the session ids the harness plugin reported during this
+	// launch, at most maxReportedSessions; overflowed records that more came.
+	reported   []string
+	overflowed bool
 }
+
+// maxReportedSessions bounds what the unauthenticated session route keeps.
+const maxReportedSessions = 64
 
 // notReadySkill is a skill that resolved to a stub route rather than a live
 // sidecar, mirroring the fields serve reports for the same states.
@@ -257,10 +264,11 @@ func (r *startReloader) isMounted(name string) bool {
 	return ok
 }
 
-// handleSession records the session id the harness plugin reports for this
-// run (opencode posts it on session.created). Best-effort: a malformed or
-// empty body is ignored. The recorded id feeds the post-exit continue hint,
-// replacing the need to enumerate sessions to guess which one this run created.
+// handleSession records a session id the harness plugin reports for this
+// run (opencode posts it on session.created, also for a subagent's session).
+// Best-effort: a malformed or empty body is ignored. The post-exit hint
+// advertises a reported id only after the launch's database confirms it as a
+// main session of the workdir.
 func (r *startReloader) handleSession(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST only"})
@@ -270,20 +278,26 @@ func (r *startReloader) handleSession(w http.ResponseWriter, req *http.Request) 
 		Session string `json:"session"`
 	}
 	if err := json.NewDecoder(req.Body).Decode(&body); err == nil && body.Session != "" {
+		id := stripControlChars(body.Session)
 		r.mu.Lock()
-		r.lastSession = stripControlChars(body.Session)
+		switch {
+		case slices.Contains(r.reported, id):
+		case len(r.reported) < maxReportedSessions:
+			r.reported = append(r.reported, id)
+		default:
+			r.overflowed = true
+		}
 		r.mu.Unlock()
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// reportedSession returns the last session id reported via handleSession, or
-// "" if the plugin never reported one (control plane down, or a harness with
-// no such plugin).
-func (r *startReloader) reportedSession() string {
+// reportedSessions returns the session ids reported via handleSession, and
+// whether that is all of them.
+func (r *startReloader) reportedSessions() (ids []string, complete bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.lastSession
+	return slices.Clone(r.reported), !r.overflowed
 }
 
 func (r *startReloader) handleDirs(w http.ResponseWriter, _ *http.Request) {

@@ -46,18 +46,17 @@ func TestExecWithEnvRunsInWorkdir(t *testing.T) {
 	}
 }
 
-// TestExecWithReadyCallbackAndExitCode verifies that ExecWithReady invokes
-// the onReady hook after the child starts and propagates the child's exit
-// code. Uses a trivial shell command (no network, no tty interaction in the
-// test harness).
-func TestExecWithReadyCallbackAndExitCode(t *testing.T) {
+// TestExecCallbackAndExitCode verifies that Exec invokes the onReady hook
+// after the child starts and propagates the child's exit code. Uses a
+// trivial shell command (no network, no tty interaction in the test
+// harness).
+func TestExecCallbackAndExitCode(t *testing.T) {
 	var called int32
-	// `true` exits 0 quickly; give onReady time to fire by sleeping a hair.
-	code, err := ExecWithReady([]string{"/bin/sh", "-c", "sleep 0.1; exit 7"}, nil, func() {
+	code, err := Exec([]string{"/bin/sh", "-c", "sleep 0.1; exit 7"}, nil, t.TempDir(), func(int) {
 		atomic.StoreInt32(&called, 1)
 	})
 	if err != nil {
-		t.Fatalf("ExecWithReady error: %v", err)
+		t.Fatalf("Exec error: %v", err)
 	}
 	if code != 7 {
 		t.Errorf("exit code = %d, want 7", code)
@@ -73,7 +72,7 @@ func TestExecWithReadyCallbackAndExitCode(t *testing.T) {
 }
 
 func TestExecEmptyArgv(t *testing.T) {
-	if _, err := ExecWithReady(nil, nil, nil); err == nil {
+	if _, err := Exec(nil, nil, t.TempDir(), nil); err == nil {
 		t.Error("expected error for empty argv")
 	}
 }

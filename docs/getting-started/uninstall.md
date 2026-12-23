@@ -3,7 +3,7 @@ title: Uninstall
 description: Remove omac and everything it wrote to your machine.
 ---
 
-Removing the omac package only deletes the `omac` program. Your settings, logs, caches and stored secrets stay behind. This page shows how to remove them too.
+Removing the omac package only deletes the `omac` program. Your settings, logs, caches, chats and stored secrets stay behind. This page shows how to remove them too.
 
 Which files exist depends on your OS and on the harnesses you used. A harness is the coding agent omac runs, for example OpenCode or Claude Code. [Where omac writes files](#where-omac-writes-files) lists every location and when it is created, so you only need to clean up the parts that apply to you.
 
@@ -62,7 +62,7 @@ Go through the sections below and delete what applies to you:
 2. Your OS: [Linux](#linux) or [macOS](#macos)
 3. Every harness you used: [OpenCode](#opencode), [Claude Code](#claude-code), or [other harnesses](#other-harnesses)
 
-Deleting these files is safe once no omac session is running.
+Delete these files only when no omac session is running. If you used the `workdir` data scope and want to keep those chats, keep `~/.local/share/omac`.
 
 ## Where omac writes files
 
@@ -75,18 +75,26 @@ omac's own folders:
 | `~/.config/omac` | Your settings: globally registered skills, their configuration and approvals, sandbox profiles, preferences | on first use |
 | `~/.cache/omac` | Packages (npm, pip, cargo, ...) that tools downloaded inside the sandbox, kept apart from your normal caches. See [Tool cache](../advanced/cache.md). | on the first session |
 | `~/.local/state/omac` | The sandbox log, `sandbox.log` (on Linux also the audit log and session files, see [Linux](#linux)) | when omac first logs something |
+| `~/.local/share/omac` | What agents stored for each project in the `workdir` data scope, such as OpenCode's chats and provider logins. In the default scope it stays empty. See [Application data](../configuration.md#application-data). | on the first session that uses that scope; on Linux also when your sandbox profile grants a folder above it |
 
 ```bash
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
 ```
 
-If you set one of these variables, omac uses a different folder. Delete it too:
+The next command permanently deletes what agents stored in `~/.local/share/omac`, including OpenCode's chats and provider logins. If you skip it to keep the chats, the logins stay on disk too:
+
+```bash
+rm -rf ~/.local/share/omac
+```
+
+If you set one of these variables, omac uses a different folder. Delete it too, but keep `$XDG_DATA_HOME/omac` if you want to keep your chats:
 
 | Variable | Folder | Replaces |
 |---|---|---|
 | `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/omac` | `~/.config/omac` |
 | `XDG_CACHE_HOME` | `$XDG_CACHE_HOME/omac` | `~/.cache/omac` |
 | `XDG_STATE_HOME` | `$XDG_STATE_HOME/omac` | `~/.local/state/omac`, and on macOS `~/Library/Logs/omac` |
+| `XDG_DATA_HOME` | `$XDG_DATA_HOME/omac` | `~/.local/share/omac` |
 
 **Keychain:** secrets of skills, stored under names starting with `omac/`. See [step 1](#1-remove-your-skills-secrets).
 

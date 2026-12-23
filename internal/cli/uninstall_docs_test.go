@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/builtinskills"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
@@ -132,12 +133,15 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 			redirect("XDG_CONFIG_HOME")
 			redirect("XDG_STATE_HOME")
 			redirect("XDG_CACHE_HOME")
+			redirect("XDG_DATA_HOME")
 		}
 		cache, err := toolcache.DescribeShared()
 		if err != nil {
 			t.Fatal(err)
 		}
 		check(general, filepath.Dir(cache.Dir), "toolcache.DescribeShared")
+		workdirData := appdata.WorkdirDataDir(must(appdata.HostDataBase(os.Getenv)), "/project")
+		check(general, filepath.Dir(filepath.Dir(filepath.Dir(workdirData))), "appdata.WorkdirDataDir")
 		check(general, filepath.Dir(must(sandboxrun.DiagLogPath())), "sandboxrun.DiagLogPath")
 		check(general, filepath.Dir(must(sandboxprofile.ProfileDir())), "sandboxprofile.ProfileDir")
 		writers := map[string][]string{}
@@ -152,7 +156,7 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 			check(general, dir, strings.Join(names, ", "))
 		}
 	}
-	unset("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+	unset("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")
 
 	// Files in each project, relative to the project folder.
 	check(general, registry.Path(""), "registry.Path")

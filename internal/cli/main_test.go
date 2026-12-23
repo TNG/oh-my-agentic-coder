@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
+	"github.com/TNG/oh-my-agentic-coder/internal/session"
 	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
@@ -40,9 +42,16 @@ import (
 // that per-run folder too (docs/contributing/testing.md says why).
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
-// (see captureSandboxRun), and as a healthy sidecar (see
-// writeTestSidecarManifest).
+// (see captureSandboxRun), as a healthy sidecar (see
+// writeTestSidecarManifest), and as the confined OpenCode session reader
+// (see isConfinedReaderExec and bareReaderArg).
 func TestMain(m *testing.M) {
+	if len(os.Args) == 4 && os.Args[1] == bareReaderArg {
+		runBareReader(os.Args[2], os.Args[3])
+	}
+	if isConfinedReaderExec() || isRealSandboxRun() {
+		os.Exit(Run(os.Args[1:], "test"))
+	}
 	testenv.ClearXDGBaseDirs()
 	if isSandboxRunCapture() {
 		captureSandboxRun()
@@ -110,6 +119,29 @@ func clearHarnessHomeEnvs() {
 	}
 }
 
+// isConfinedReaderExec reports whether readOpenCode started this test binary
+// as omac: as the reader itself, or on Linux first as `sandbox stage2`.
+func isConfinedReaderExec() bool {
+	return len(os.Args) > 1 && os.Args[1] == openCodeReaderArg ||
+		len(os.Args) > 2 && os.Args[1] == "sandbox" && os.Args[2] == "stage2"
+}
+
+// bareReaderArg makes this test binary read OpenCode sessions without omac's
+// link check, so a test can show what the sandbox grants alone keep out.
+const bareReaderArg = "omac-test-bare-opencode-reader"
+
+func runBareReader(dbPath, workdir string) {
+	sessions, err := session.ReadOpenCode(dbPath, workdir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(ExitIOError)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(sessions); err != nil {
+		os.Exit(ExitIOError)
+	}
+	os.Exit(ExitOK)
+}
+
 // isSandboxRunCapture reports whether this test binary was exec'd as the
 // native launcher (`{{self}} sandbox run ...`) by a launch test that set
 // OMAC_TEST_ARGS and OMAC_TEST_ENV.
@@ -118,8 +150,15 @@ func isSandboxRunCapture() bool {
 		os.Getenv("OMAC_TEST_ARGS") != "" && os.Getenv("OMAC_TEST_ENV") != ""
 }
 
+// isRealSandboxRun reports whether a launch test asked this test binary,
+// exec'd as `sandbox run`, to run the sandbox instead of recording it.
+func isRealSandboxRun() bool {
+	return len(os.Args) > 2 && os.Args[1] == "sandbox" && os.Args[2] == "run" && os.Getenv(realSandboxEnv) != ""
+}
+
 // captureSandboxRun records the argv and environment of the native launcher
-// the way the capture script does for custom launchers, then exits.
+// the way the capture script does for custom launchers, then exits. When
+// OMAC_TEST_CWD is set it also records the launcher's working directory.
 func captureSandboxRun() {
 	args := strings.Join(os.Args[1:], "\n") + "\n"
 	env := strings.Join(os.Environ(), "\n") + "\n"
@@ -127,5 +166,29 @@ func captureSandboxRun() {
 		os.WriteFile(os.Getenv("OMAC_TEST_ENV"), []byte(env), 0o600) != nil {
 		os.Exit(2)
 	}
+	if path := os.Getenv("OMAC_TEST_CWD"); path != "" {
+		cwd, err := os.Getwd()
+		if err != nil || os.WriteFile(path, []byte(cwd), 0o600) != nil {
+			os.Exit(2)
+		}
+	}
+	if id := os.Getenv("OMAC_TEST_REPORT_SESSION"); id != "" && !reportTestSession(id) {
+		os.Exit(2)
+	}
 	os.Exit(0)
+}
+
+// reportTestSession reports id to omac the way OpenCode's plugin does.
+func reportTestSession(id string) bool {
+	req, err := http.NewRequest(http.MethodPost, os.Getenv("OMAC_CONTROL_BASE")+"/__omac__/session", strings.NewReader(`{"session":"`+id+`"}`))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("X-Omac-Control-Token", os.Getenv("OMAC_CONTROL_TOKEN"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
