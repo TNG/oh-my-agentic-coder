@@ -307,13 +307,8 @@ func TestLaunchCachePersistentSetupFailureHasRecoveryHint(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	workdir := t.TempDir()
-	// The blocked root must sit outside the sandbox's writable trees, or
-	// the cache-root gate stops the launch with a different error before
-	// the persistent setup this test exercises.
-	cacheHome := outsideBaselineCacheHome(t)
-	if err := os.MkdirAll(cacheHome, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	cacheHome := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
 	if err := os.WriteFile(filepath.Join(cacheHome, "omac"), []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -431,13 +426,7 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	// Keep the runtime dir under shortTmp so the bridge socket path stays
 	// short enough for the kernel's Unix socket limit (104/108 bytes).
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
-	// The cache-home markers need their own base under /tmp: shortTmp is
-	// also TMPDIR here, and the darwin baseline grants $TMPDIR writable,
-	// so a cache root staged below it makes the launch's cache-root gate
-	// refuse the start. t.TempDir() is no alternative on macOS (it sits
-	// under /var/folders, also a baseline write). /tmp itself is outside
-	// every platform baseline's write trees — the same reason the e2e
-	// suite stages its homes there (see e2eShortBase).
+	// The cache-home markers get a short base of their own.
 	markerBase, err := os.MkdirTemp("/tmp", "omac-cli-cache-")
 	if err != nil {
 		t.Fatal(err)
@@ -799,9 +788,7 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A sits directly in /tmp: on macOS TMPDIR and t.TempDir are baseline
-	// write trees, where every cache root is refused whatever A's grants are.
-	a := physicalPath(t, mkdirTempIn(t, "/tmp", "omac-cli-wd-a-"))
+	a := physicalPath(t, t.TempDir())
 	b := physicalPath(t, t.TempDir())
 	alias := filepath.Join(t.TempDir(), "alias-of-a")
 	if err := os.Symlink(a, alias); err != nil {
@@ -818,7 +805,7 @@ func TestNativeLaunchWorkdir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cacheOutside := outsideBaselineCacheHome(t)
+	cacheOutside := t.TempDir()
 	captured := t.TempDir()
 	t.Setenv("OMAC_TEST_ARGS", filepath.Join(captured, "args"))
 	t.Setenv("OMAC_TEST_ENV", filepath.Join(captured, "env"))

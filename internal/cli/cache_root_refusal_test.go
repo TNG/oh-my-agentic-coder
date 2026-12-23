@@ -5,52 +5,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 )
 
 // Gate subtests compare paths only, so "outside" locations never need to
 // exist: pathutil.Canonical resolves the deepest existing ancestor, and a
-// path under a fixed fake root is outside every baseline write tree on
-// every platform (t.TempDir is NOT: on macOS it lives under /var/folders,
-// which the darwin baseline grants read-write).
+// path under a fixed fake root is outside every grant on every platform.
 const (
 	outsideWorkdir = "/omac-gate-test-outside-workdir"
 	outsideRoot    = "/omac-gate-test-outside-cache/omac-root"
 )
 
-// outsideBaselineCacheHome points the persistent cache root at a /tmp
-// path no sandbox can write, so a full launch clears the cache-root
-// gate. t.TempDir cannot serve: on macOS it lives under $TMPDIR, which
-// the darwin baseline grants the sandbox read-write; tests that repoint
-// TMPDIR at their own short dir inherit that grant for it too. /tmp
-// stays outside the baseline on every platform. The launch creates the
-// root below the returned path itself; a test needing the directory on
-// disk (to plant a file in it) creates it from the path.
-func outsideBaselineCacheHome(t *testing.T) string {
-	t.Helper()
-	dir := "/tmp/omac-cli-cache-home-" +
-		strings.NewReplacer(string(filepath.Separator), "_").Replace(t.Name())
-	t.Setenv("XDG_CACHE_HOME", dir)
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
 func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	sandboxTmp := t.TempDir()
+	scratch := privatetmp.Dirs{Temp: t.TempDir(), Cache: t.TempDir()}
 	readWrite := &sandboxprofile.Profile{Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite}}
 
 	refuse := func(t *testing.T, policy *sandboxprofile.Profile, workdir string) (int, string) {
 		t.Helper()
 		var stderr bytes.Buffer
-		code := refuseCacheRootInsideWritableGrants(&stderr, "start", policy, false, workdir, sandboxTmp)
+		code := refuseCacheRootInsideWritableGrants(&stderr, "start", policy, false, workdir, scratch)
 		return code, stderr.String()
 	}
 
@@ -76,12 +57,12 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 	})
 
 	t.Run("refuses when the root is inside the sandbox tmp", func(t *testing.T) {
-		t.Setenv("XDG_CACHE_HOME", filepath.Join(sandboxTmp, "cache"))
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(scratch.Temp, "cache"))
 		code, msg := refuse(t, readWrite, outsideWorkdir)
 		if code != ExitConfigInvalid {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
 		}
-		if !strings.Contains(msg, sandboxTmp) {
+		if !strings.Contains(msg, scratch.Temp) {
 			t.Errorf("message lacks the sandbox tmp grant: %q", msg)
 		}
 	})
@@ -153,16 +134,14 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		}
 	})
 
-	t.Run("refuses a root inside the darwin temp baseline", func(t *testing.T) {
-		if runtime.GOOS != "darwin" {
-			t.Skip("the baseline's write paths are a darwin concern")
-		}
+	t.Run("allows a root in the temp tree outside the session's own directories", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(os.TempDir(), "omac-gate-test-cache"))
-		// The policy grants nothing itself; only the baseline applies.
+		// The policy grants nothing itself, and no baseline grants a temp
+		// tree: only the session's own directories are writable there.
 		none := &sandboxprofile.Profile{Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessNone}}
 		code, msg := refuse(t, none, outsideWorkdir)
-		if code != ExitConfigInvalid {
-			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+		if code != ExitOK {
+			t.Fatalf("code = %d, want %d; stderr %q", code, ExitOK, msg)
 		}
 	})
 
@@ -187,7 +166,7 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to workdir, tmp and baseline when the policy is unresolved", func(t *testing.T) {
+	t.Run("falls back to workdir and the session's directories when the policy is unresolved", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))
 		if code, msg := refuse(t, nil, outsideWorkdir); code != ExitConfigInvalid {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
@@ -196,12 +175,10 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		if code, msg := refuse(t, nil, outsideWorkdir); code != ExitOK {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitOK, msg)
 		}
-		if runtime.GOOS == "darwin" {
-			// The baseline writes apply to every launch, so a nil policy
-			// must not let a root under the platform temp tree pass.
-			t.Setenv("XDG_CACHE_HOME", filepath.Join(os.TempDir(), "omac-gate-test-cache"))
+		for _, dir := range scratch.Paths() {
+			t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 			if code, msg := refuse(t, nil, outsideWorkdir); code != ExitConfigInvalid {
-				t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+				t.Fatalf("root in %s: code = %d, want %d; stderr %q", dir, code, ExitConfigInvalid, msg)
 			}
 		}
 	})
@@ -225,10 +202,18 @@ func TestRefuseCacheRootInsideWritableGrants(t *testing.T) {
 		})
 	}
 
+	t.Run("refuses when the root is inside the session's cache directory", func(t *testing.T) {
+		t.Setenv("XDG_CACHE_HOME", filepath.Join(scratch.Cache, "xdg"))
+		code, msg := refuse(t, readWrite, outsideWorkdir)
+		if code != ExitConfigInvalid {
+			t.Fatalf("code = %d, want %d; stderr %q", code, ExitConfigInvalid, msg)
+		}
+	})
+
 	t.Run("allows when no sandbox will run", func(t *testing.T) {
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(outsideWorkdir, ".cache"))
 		var stderr bytes.Buffer
-		if code := refuseCacheRootInsideWritableGrants(&stderr, "start", readWrite, true, outsideWorkdir, sandboxTmp); code != ExitOK {
+		if code := refuseCacheRootInsideWritableGrants(&stderr, "start", readWrite, true, outsideWorkdir, scratch); code != ExitOK {
 			t.Fatalf("code = %d, want %d; stderr %q", code, ExitOK, stderr.String())
 		}
 		if stderr.Len() != 0 {
@@ -276,7 +261,7 @@ func TestWritableGrantsCoverResolveGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate := writableGrants(policy, workdir, "/omac-gate-test-outside-sandbox-tmp")
+	gate := writableGrants(policy, workdir, privatetmp.Dirs{Temp: "/omac-gate-test-outside-sandbox-tmp"})
 	for _, path := range append(append([]string{}, grants.WritePaths...), grants.AllowPaths...) {
 		covered := false
 		for _, grant := range gate {
@@ -363,15 +348,7 @@ func TestStartAllowsCacheInsideReadOnlyWorkdir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	// The cache root sits inside the workdir, so the workdir itself must
-	// stay outside every baseline write tree: on macOS t.TempDir lives
-	// inside one, and the baseline grant would refuse this layout
-	// regardless of the profile.
-	workdir, err := os.MkdirTemp("/tmp", "omac-cli-read-workdir-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(workdir) })
+	workdir := t.TempDir()
 	// A read-only workdir leaves the agent no way to write a cache root
 	// inside it, so the gate must let this layout launch normally. Only
 	// the native sandbox can prove that: its resolved plan policy is what
@@ -478,7 +455,6 @@ func TestServeEphemeralCacheStillRefusesRootInsideWorkdir(t *testing.T) {
 // omac's --sandbox-log flag.
 func TestServeDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	isolateHome(t)
-	outsideBaselineCacheHome(t)
 	workdir := t.TempDir()
 
 	home, err := os.UserHomeDir()

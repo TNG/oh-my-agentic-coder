@@ -39,12 +39,12 @@ type Inputs struct {
 	TCPPort  int      // bound 127.0.0.1 port (TCP transport); 0 disables {{tcp_port}}
 	Mounts   []string // skill mount names
 	InnerCmd []string // [cmd, args...] — InnerCmd[0] is {{inner_cmd}}; rest is {{inner_args}}
-	// TmpDir is a host directory that omac grants the sandbox read+write
-	// access to and exports as TMPDIR for the inner command. Bun-built
-	// harnesses (opencode) extract an embedded runtime into TMPDIR at
-	// startup; without a writable, sandbox-granted temp dir the extraction
-	// fails. Expanded as the {{tmpdir}} placeholder. Empty leaves the
-	// placeholder resolving to "".
+	// TmpDir is the host directory that omac exports as TMPDIR for the inner
+	// command. A custom launcher grants it with {{tmpdir}} or
+	// {{tmpdir_flags}}; omac's own sandbox gets it through --private-tmp.
+	// Bun-built harnesses (opencode) extract an embedded runtime into TMPDIR
+	// at startup, which fails without a writable, granted temp dir. Empty
+	// leaves {{tmpdir}} resolving to "".
 	TmpDir string
 }
 

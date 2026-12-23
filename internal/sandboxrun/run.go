@@ -93,6 +93,15 @@ func Run(opts Options) int {
 		return 1
 	}
 
+	removePrivateTemp, err := ensurePrivateTemp(runtime.GOOS, opts.Flags)
+	if err != nil {
+		return fail("private temp directory: %v", err)
+	}
+	defer removePrivateTemp()
+	if err := checkPrivateDirs(opts.Flags); err != nil {
+		return fail("%v", err)
+	}
+
 	// WithScaffold: this is the launch path — the child the default
 	// launcher template invokes — so first run creates the user's editable
 	// default.json in sandboxprofile.ProfileDir. Every inspection
@@ -161,8 +170,13 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	maps.Copy(cacheEnv, toolBinPathEnv(cacheEnv, os.Getenv))
+	removeMktempShim, err := openPrivateTemp(runtime.GOOS, opts.Flags, grants, cacheEnv, os.Getenv)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer removeMktempShim()
 	allowVars := sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars)
-	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, allowVars, os.Getenv))
+	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, allowVars, injectedFirst(cacheEnv, os.Getenv)))
 	if grants.DataDir != "" {
 		cacheEnv["XDG_DATA_HOME"] = grants.DataDir
 		if opts.Flags.DataState {

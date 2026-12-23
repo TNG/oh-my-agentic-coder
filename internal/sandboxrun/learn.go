@@ -53,8 +53,8 @@ func newLearnRecorder(g *Grants, intentBase string) *learnRecorder {
 	r.excluded = append(r.excluded, g.AllowPaths...)
 	r.excluded = append(r.excluded, g.Workdir)
 	// Never offer temp dirs or omac's own state and config dirs.
-	r.excluded = append(r.excluded,
-		os.TempDir(), "/tmp", "/private/tmp", "/private/var/folders", "/var/folders")
+	r.excluded = append(r.excluded, os.TempDir())
+	r.excluded = append(r.excluded, sandboxprofile.TempTrees()...)
 	if home != "" {
 		r.excluded = append(r.excluded, filepath.Join(home, ".local", "state", "omac"))
 	}

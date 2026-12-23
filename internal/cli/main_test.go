@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/zalando/go-keyring"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
 	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
@@ -34,6 +37,9 @@ import (
 // folder helper's unit tests and the tests that build the omac binary do not
 // depend on /tmp. Launch tests still need a writable /tmp, like the other
 // launch tests, because the facade socket path there must stay short.
+//
+// On macOS it creates the sessions' private temp and cache directories below
+// that per-run folder too (docs/contributing/testing.md says why).
 //
 // It also acts as the native launcher stand-in when exec'd as `sandbox run`
 // (see captureSandboxRun), as a healthy sidecar (see
@@ -62,7 +68,7 @@ func TestMain(m *testing.M) {
 	// doctor tests check doctor, not whether this host can run bubblewrap.
 	checkSandboxPlatform = func() error { return nil }
 	clearHarnessHomeEnvs()
-	os.Exit(runWithTestPTYSocketParent(m))
+	os.Exit(runWithTestFolders(m))
 }
 
 // testSidecarArg makes this test binary run as a sidecar: it answers every
@@ -86,7 +92,7 @@ func writeTestSidecarManifest(t *testing.T, dir, name string) {
 	writeSidecarManifest(t, dir, name, exe, testSidecarArg, "${SIDECAR_PORT}")
 }
 
-func runWithTestPTYSocketParent(m *testing.M) int {
+func runWithTestFolders(m *testing.M) int {
 	parent, err := os.MkdirTemp("", "omac-t-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -94,6 +100,16 @@ func runWithTestPTYSocketParent(m *testing.M) int {
 	}
 	defer os.RemoveAll(parent)
 	ptySocketParent = parent
+	if runtime.GOOS == "darwin" {
+		tempRoot, cacheRoot := filepath.Join(parent, "T"), filepath.Join(parent, "C")
+		for _, root := range []string{tempRoot, cacheRoot} {
+			if err := os.Mkdir(root, 0o700); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 2
+			}
+		}
+		createPrivateTemp = func() (privatetmp.Dirs, error) { return privatetmp.CreateIn(tempRoot, cacheRoot) }
+	}
 	return m.Run()
 }
 

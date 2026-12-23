@@ -50,8 +50,8 @@ func dataTestRoot(t *testing.T) string {
 	if runtime.GOOS != "darwin" {
 		return canonicalPath(t.TempDir())
 	}
-	// The darwin baseline makes the temp trees readable, so a data folder
-	// there would be refused.
+	// Away from the temp tree that holds the session's own granted folders:
+	// a data folder that another grant reaches is refused.
 	root, err := os.MkdirTemp(".", ".data-test-")
 	if err != nil {
 		t.Fatal(err)

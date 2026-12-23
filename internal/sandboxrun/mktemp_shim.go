@@ -1,0 +1,48 @@
+package sandboxrun
+
+import (
+	_ "embed"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+)
+
+//go:embed shims/mktemp
+var mktempShim []byte
+
+// MktempShimPrefix starts the name of a wrapper folder.
+const MktempShimPrefix = "omac-shims-"
+
+// setupMktempShim puts a wrapper for mktemp first on a macOS session's PATH
+// (see shims/mktemp). The wrapper gets a folder of its own beside the private
+// temp directory: inside it, the session could rewrite or delete the wrapper.
+func setupMktempShim(goos string, f *sandboxprofile.Flags, grants *Grants, injected map[string]string, getenv func(string) string) (cleanup func(), err error) {
+	noop := func() {}
+	if goos != "darwin" || f.PrivateTmp == "" {
+		return noop, nil
+	}
+	path := injected["PATH"]
+	if path == "" {
+		path = getenv("PATH")
+	}
+	// An unset PATH makes shells fall back to their built-in default;
+	// setting it to the wrapper folder alone would replace that default.
+	if path == "" {
+		return noop, nil
+	}
+
+	dir, err := os.MkdirTemp(filepath.Dir(f.PrivateTmp), MktempShimPrefix)
+	if err != nil {
+		return noop, fmt.Errorf("mktemp wrapper: %w", err)
+	}
+	cleanup = func() { _ = os.RemoveAll(dir) }
+	if err := os.WriteFile(filepath.Join(dir, "mktemp"), mktempShim, 0o555); err != nil {
+		cleanup()
+		return noop, fmt.Errorf("mktemp wrapper: %w", err)
+	}
+	grants.ReadPaths = append(grants.ReadPaths, dir)
+	injected["PATH"] = dir + string(filepath.ListSeparator) + path
+	return cleanup, nil
+}

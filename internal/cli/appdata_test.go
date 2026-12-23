@@ -68,7 +68,7 @@ func newDataFixtureIn(t *testing.T, pattern string) *dataFixture {
 	stageProfile(t, home, f.profile(""))
 	stageBuiltinLauncher(t, home)
 	f.setUserScope(t, "workdir")
-	outsideBaselineCacheHome(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	f.captured = t.TempDir()
 	t.Setenv("OMAC_TEST_ARGS", filepath.Join(f.captured, "args"))
 	t.Setenv("OMAC_TEST_ENV", filepath.Join(f.captured, "env"))
@@ -96,10 +96,10 @@ func newDataFixtureIn(t *testing.T, pattern string) *dataFixture {
 	return f
 }
 
-// isolateLaunchHome is isolateHome with a home that no baseline grant
-// reaches. The macOS baseline makes the temp trees readable, and the sandbox
-// refuses a workdir-scope launch whose grants reach the data of every
-// workdir, so on macOS the home lies in the package directory instead.
+// isolateLaunchHome is isolateHome with a home that no grant reaches. The
+// sandbox refuses a workdir-scope launch whose grants reach the data of every
+// workdir, so on macOS the home lies in the package directory, away from the
+// temp tree that holds the session's own granted folders.
 func isolateLaunchHome(t *testing.T) {
 	t.Helper()
 	isolateHome(t)

@@ -1,8 +1,12 @@
 package sandboxrun
 
 import (
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -48,4 +52,41 @@ func stagedHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	return home
+}
+
+// serveUnixSocket answers every HTTP request on a Unix socket at sock with
+// body, from outside the sandbox, like a skill sidecar's facade.
+func serveUnixSocket(t *testing.T, sock, body string) {
+	t.Helper()
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, body)
+	}))
+}
+
+// runtimeFolderWithSocket stages what omac's runtime directory holds: the
+// facade socket and, next to it, a sidecar log the session has no business
+// reading. The folder lies in /tmp, where no baseline grants anything and
+// the socket path stays short.
+func runtimeFolderWithSocket(t *testing.T) (dir, sock, log string) {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "omac-sockonly-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock = filepath.Join(dir, "bridge.sock")
+	serveUnixSocket(t, sock, "facade-reached")
+	log = filepath.Join(dir, "logs", "skill.log")
+	if err := os.Mkdir(filepath.Dir(log), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(log, []byte("sidecar log line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir, sock, log
 }

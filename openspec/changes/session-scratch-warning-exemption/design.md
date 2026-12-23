@@ -2,23 +2,24 @@
 
 ## Decision
 
-`startProtectedWatch` receives the scratch directory the launcher created
-for this session. The watch stores it and skips only the *reporting* for
-paths below it: `observe` still adds the path to the facade's protected
-set and emits the audit event, then returns it as "no notice needed".
+`startProtectedWatch` receives the scratch directories the launcher created
+for this session: the temp directory and, on macOS, the cache directory
+(#616). The watch stores them and skips only the *reporting* for paths below
+them: `observe` still adds the path to the facade's protected set and emits
+the audit event, then returns it as "no notice needed".
 
 ```
-launcher: sandboxTmp = os.MkdirTemp("", "omac-sandbox-tmp-")
-          → TMPDIR in the sandbox env
-          → --read/--write grant (already the case)
-          → startProtectedWatch(..., sessionScratch: sandboxTmp)
-          → scratchRoot = pathutil.Canonical(sandboxTmp), stored once
+launcher: scratch = {Temp: …/omac-sandbox-tmp-<n>, Cache: … on macOS}
+          → scratch.Temp is TMPDIR in the sandbox env
+          → --private-tmp/--private-cache grant
+          → startProtectedWatch(..., scratch)
+          → scratchRoots = canonical form of each, stored once
 
-watch tick: path = sandboxTmp/<clone>/.env
+watch tick: path = scratch.Temp/<clone>/.env
             checker.Add(path)                     (unchanged, raw path)
             audit "protected-file-watch"          (unchanged, raw path)
             canonical = pathutil.Canonical(path)
-            pathutil.UnderCanonical(scratchRoot, canonical) → skip list, no dialog
+            pathutil.UnderCanonical(one of scratchRoots, canonical) → skip list, no dialog
 ```
 
 A path outside the directory takes the unchanged route: prefs check,
@@ -27,35 +28,31 @@ decision dialog, session-end report.
 ## Security argument
 
 The warning exists because the launch-time mask cannot cover a file that
-appears later, so the agent may read something it should not. In this
-directory that concern does not apply:
+appears later, so the agent may read something it should not. In these
+directories that concern does not apply:
 
-- omac creates it with `os.MkdirTemp`, so the name is random and only the
-  sandboxed process receives it, as `TMPDIR`.
-- It is deleted when the session ends.
+- omac creates them with a random name that only the sandboxed process
+  receives, as `TMPDIR` and on macOS as `DIRHELPER_USER_DIR_SUFFIX`.
+- They are deleted when the session ends.
 - A protected file there is one the session wrote, because no other
   program normally knows the name.
 
-One process class can reach it anyway: another process of the same user
-that knows the path. On macOS every sandbox can list and write under
-`/var/folders`, the directory's parent, because the platform baseline
-grants that write; on Linux a sibling sandbox sees only its own scratch
-bind. Such a process can only write content it already has, so the warning
-would not have prevented a read. Closing that gap means narrowing the
-macOS baseline write grant, which is a separate change with its own
-breakage risk. This change does not pretend the grant is absent;
-`docs/security.md` states it.
+One process class can reach them anyway: a process of the same user that
+runs outside a sandbox and knows the path. Another sandbox cannot: a session
+reaches only its own scratch directories, on Linux and, since #616, on macOS.
+Such a process can only write content it already has, so the warning would
+not have prevented a read. `docs/security.md` states this gap.
 
 The audit trail does not lose anything, because the emission happens
 before the skip. `GET /sandbox/denied` stays honest for the same reason.
 
-`omac serve` creates one directory for the whole serve process and shares
-it across the inner sessions it starts, so the exemption covers all of
-them.
+`omac serve` creates the scratch directories once for the whole serve
+process and shares them across the inner sessions it starts, so the
+exemption covers all of them.
 
 ## Rejected alternatives
 
-- **Remove the directory from the watch roots.** Cheaper (no walk), but
+- **Remove the directories from the watch roots.** Cheaper (no walk), but
   the audit events and the facade entries disappear with it. The watch is
   the record of what the agent could read; a silent gap is worse than a
   silent notice.
@@ -72,20 +69,20 @@ them.
 
 ## Matching rule
 
-A path is exempt when both the file and the folder that holds it are below
-`scratchRoot`, which is resolved once when the watch starts:
-`pathutil.UnderCanonical(scratchRoot, pathutil.Canonical(path))` and the same
+A path is exempt when the file and the folder that holds it are both below
+the same one of `scratchRoots`, which are resolved once when the watch
+starts: `pathutil.UnderCanonical(root, pathutil.Canonical(path))` and the same
 for `filepath.Dir(path)`. The separator boundary keeps a sibling whose name
 only shares a prefix (`omac-sandbox-tmp-1` versus `omac-sandbox-tmp-10`) out.
-Checking both sides closes the two link directions: a link inside the
+Checking both sides closes the two link directions: a link inside a scratch
 directory that points outside it still warns, and so does a `.env` link in
-the project that points into it. Otherwise an agent could place a `.env` in
+the project that points into one. Otherwise an agent could place a `.env` in
 the project without a warning, and anything later written into that file
 would land in a folder the agent can read.
 
-Re-resolving the root on every tick would let a process with write access
-to the parent replace the directory with a symlink to a broader tree and
-silence warnings there, so the root is pinned at launch.
+Re-resolving the roots on every tick would let a process with write access
+to a parent replace a directory with a symlink to a broader tree and silence
+warnings there, so the roots are pinned at launch.
 
 `startProtectedWatch` refuses a native launch without a scratch directory,
 so a call site cannot lose the exemption by dropping the argument.

@@ -37,6 +37,10 @@ type Grants struct {
 	WritePaths []string // write-only
 	AllowPaths []string // read+write
 
+	// ReadFiles are single files that are readable although their folder is
+	// not, also when they do not exist at launch. macOS only.
+	ReadFiles []string
+
 	// DataDir is this launch's own application data folder, also listed
 	// in AllowPaths. Empty unless the launcher handed an isolated one.
 	DataDir string

@@ -2,8 +2,12 @@ package sandboxprofile
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 )
 
 // Flags captures the `omac sandbox run` command-line overrides. All
@@ -38,6 +42,12 @@ type Flags struct {
 	DenyScanLimit            int64    // --deny-scan-limit <n>
 	DenyScanAcceptIncomplete []string // --deny-scan-accept-incomplete <root>
 
+	// Internal: the parent process hands over the session's own temp and
+	// cache directory (see internal/privatetmp). Not listed in any usage
+	// text.
+	PrivateTmp   string // --private-tmp <dir>
+	PrivateCache string // --private-cache <dir>
+
 	// Internal: the data source the launcher chose. sandboxrun refuses a
 	// launch whose grants or environment contradict it; the only grant
 	// they add is a --data-dir that matches --data-workdir's layout.
@@ -46,6 +56,33 @@ type Flags struct {
 	DataWorkdir  string // --data-workdir <dir>
 	DataIsolated bool   // --data-isolated
 	DataState    bool   // --data-state
+}
+
+// validatePrivateDirFlags rejects a handover that cannot name one pair: the
+// cache directory is found through the temp directory's name. It leaves
+// both paths cleaned, because what belongs beside the temp directory is
+// placed by its parent, and "/t/name/" has itself as parent.
+func (f *Flags) validatePrivateDirFlags() error {
+	if f.PrivateTmp != "" {
+		if !filepath.IsAbs(f.PrivateTmp) {
+			return fmt.Errorf("--private-tmp: %q is not an absolute path", f.PrivateTmp)
+		}
+		f.PrivateTmp = filepath.Clean(f.PrivateTmp)
+	}
+	if f.PrivateCache == "" {
+		return nil
+	}
+	if !filepath.IsAbs(f.PrivateCache) {
+		return fmt.Errorf("--private-cache: %q is not an absolute path", f.PrivateCache)
+	}
+	f.PrivateCache = filepath.Clean(f.PrivateCache)
+	if f.PrivateTmp == "" {
+		return fmt.Errorf("--private-cache requires --private-tmp")
+	}
+	if filepath.Base(f.PrivateCache) != filepath.Base(f.PrivateTmp) {
+		return fmt.Errorf("--private-cache: %q and --private-tmp %q must have the same directory name", f.PrivateCache, f.PrivateTmp)
+	}
+	return nil
 }
 
 // ParseFlags parses the argument vector for `omac sandbox run` (the
@@ -122,6 +159,9 @@ func ParseFlags(args []string) (*Flags, error) {
 			f.InnerArgv = args[i+1:]
 			if len(f.InnerArgv) == 0 {
 				return nil, fmt.Errorf("no command after --")
+			}
+			if err := f.validatePrivateDirFlags(); err != nil {
+				return nil, err
 			}
 			return f, nil
 		case "--profile":
@@ -258,6 +298,18 @@ func ParseFlags(args []string) (*Flags, error) {
 				return nil, err
 			}
 			f.DenyScanAcceptIncomplete = append(f.DenyScanAcceptIncomplete, v)
+		case "--private-tmp":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			f.PrivateTmp = v
+		case "--private-cache":
+			v, err := val(a)
+			if err != nil {
+				return nil, err
+			}
+			f.PrivateCache = v
 		case "--data-dir":
 			v, err := val(a)
 			if err != nil {
@@ -312,7 +364,8 @@ func Merge(p *Profile, f *Flags) (*Profile, []string) {
 	out := *p // shallow copy; slices below are re-appended, never mutated in place
 	var warnings []string
 
-	out.Filesystem.Allow = appendCopy(p.Filesystem.Allow, append(f.Allow, f.AllowFile...)...)
+	private := privatetmp.Dirs{Temp: f.PrivateTmp, Cache: f.PrivateCache}
+	out.Filesystem.Allow = appendCopy(p.Filesystem.Allow, slices.Concat(f.Allow, f.AllowFile, private.Paths())...)
 	out.Filesystem.Read = appendCopy(p.Filesystem.Read, f.Read...)
 	out.Filesystem.Write = appendCopy(p.Filesystem.Write, f.Write...)
 	out.Filesystem.AllowUnixDir = appendCopy(p.Filesystem.AllowUnixDir, f.AllowUnixDir...)

@@ -13,7 +13,8 @@ import (
 type Baseline struct {
 	// Read: read-only system paths required for process execution.
 	Read []string
-	// Write: temp/device paths that must stay writable.
+	// Write: device paths that must stay writable. Never a temp tree: a
+	// session gets its temp space as an explicit per-launch grant.
 	Write []string
 	// ProtectedPaths are denied even when covered by a broader grant,
 	// unless listed in filesystem.override_deny.
@@ -48,6 +49,17 @@ func PlatformBaseline() Baseline {
 		return darwinBaseline()
 	}
 	return linuxBaseline()
+}
+
+// TempTrees returns the folders that all programs of the user, or of the
+// machine, keep temporary and cached files in. macOS reaches /tmp and /var
+// through links to /private, so both spellings are listed.
+func TempTrees() []string {
+	return []string{
+		"/tmp", "/private/tmp",
+		"/var/tmp", "/private/var/tmp",
+		"/var/folders", "/private/var/folders",
+	}
 }
 
 // dataDirEntries are the folders that hold the application data of every
@@ -196,14 +208,9 @@ func darwinBaseline() Baseline {
 			"/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt",
 			// user tools
 			"~/.local/bin",
-			"$TMPDIR",
-			"/tmp", "/private/tmp",
-			"/var/folders", "/private/var/folders",
 		},
 		Write: []string{
-			"/private/var/folders", "/var/folders",
 			"/dev",
-			"$TMPDIR",
 		},
 		ProtectedPaths: append(protectedCommon(),
 			// container sockets: root-equivalent host access if reachable

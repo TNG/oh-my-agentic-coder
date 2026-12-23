@@ -57,6 +57,11 @@ mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/
 rm -rf .t
 ```
 
+Two more limits apply inside an omac session on macOS:
+
+- macOS refuses to start a sandbox inside another one. The `TestIntegration*` tests in `internal/sandboxrun` then fail with `sandbox_apply: Operation not permitted`, or are skipped. Run them in a host terminal, or let CI run them.
+- The session cannot write your per-user temp and cache directory, where a real launch creates the session's temp and cache folder. The unit tests of `internal/cli` and `internal/sandboxrun` therefore create those folders below a test folder (`createPrivateTemp`, replaced in each package's `TestMain`). Two kinds of test need the real directories and fail with `mkdir …: operation not permitted`: many of the `TestIntegration*` tests above, and the cases of `TestOpenCodeProjectDiscoveryDeniedLaunch` that start a sandboxed session, because they run a built `omac`.
+
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
 
 ### Keeping tests away from your own config

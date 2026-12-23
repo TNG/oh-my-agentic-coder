@@ -2,7 +2,9 @@ package config
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -170,6 +172,22 @@ func TestSandboxProfilePolicyRef(t *testing.T) {
 				t.Errorf("PolicyRef() = (%q, %v), want (%q, %v)", ref, native, tc.wantRef, tc.wantNative)
 			}
 		})
+	}
+}
+
+// The folder that holds the facade socket also holds the sidecars' logs and
+// pid files. The session needs the socket, not the folder.
+func TestBuiltinLauncherGrantsOnlyTheSocket(t *testing.T) {
+	command := DefaultLauncherConfig().Sandbox.Profiles["builtin"].Command
+
+	socket := slices.Index(command, "{{socket}}")
+	if socket < 1 || command[socket-1] != "--allow-file" {
+		t.Errorf("builtin command %v must grant the socket with --allow-file {{socket}}", command)
+	}
+	for _, token := range command {
+		if strings.Contains(token, "{{socket_dir}}") {
+			t.Errorf("builtin command %v grants the socket's folder", command)
+		}
 	}
 }
 

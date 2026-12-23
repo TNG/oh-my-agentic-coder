@@ -66,6 +66,28 @@ func TestLearnRecorderAggregation(t *testing.T) {
 	}
 }
 
+// Every program of the user keeps files in these folders, so learn mode must
+// not offer one as a standing grant.
+func TestLearnRecorderOffersNoTempFolder(t *testing.T) {
+	t.Setenv("HOME", "/home/u")
+	t.Setenv("TMPDIR", "/launcher/tmp")
+	r := newLearnRecorder(&Grants{Workdir: "/home/u/work"}, "")
+
+	for _, dir := range []string{
+		"/launcher/tmp/build",
+		"/tmp/build", "/private/tmp/build",
+		"/var/tmp/build", "/private/var/tmp/build",
+		"/var/folders/ab/T/build", "/private/var/folders/ab/T/build",
+		"/home/u/project",
+	} {
+		r.record(dir)
+	}
+
+	if got, want := r.candidates(), []string{"/home/u/project"}; !slices.Equal(got, want) {
+		t.Errorf("candidates = %v, want %v", got, want)
+	}
+}
+
 func TestLearnRecorderProtectedAncestorsExcluded(t *testing.T) {
 	home := "/home/u"
 	r := testRecorder(home, learnGrants(t, home), "")

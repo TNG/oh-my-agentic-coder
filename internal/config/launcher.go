@@ -244,10 +244,13 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 				//                           allows connect explicitly,
 				//                           so this works on macOS
 				//                           even under the network
-				//                           deny)
-				//   --read <socket-dir>     path-component lookup
-				//   {{tmpdir_flags}}        rw on the TMPDIR temp dir
+				//                           deny). The folder around
+				//                           it is not granted: it also
+				//                           holds the sidecars' logs.
 				//   --open-port <tcp-port>  loopback facade transport
+				//
+				// The launch adds the session's temp directory itself, with
+				// --private-tmp.
 				//
 				// The sandbox profile itself (fs grants, listen_port,
 				// allow_tcp_connect, network prompt) is resolved by
@@ -271,8 +274,6 @@ func defaultLauncherConfigFor(h Harness) LauncherConfig {
 						"{{self}}", "sandbox", "run",
 						"--profile", "default",
 						"--allow-file", "{{socket}}",
-						"--read", "{{socket_dir}}",
-						"{{tmpdir_flags}}",
 						"--open-port", "{{tcp_port}}",
 						"--",
 						"{{inner_cmd}}", "{{inner_args}}",
