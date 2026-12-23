@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 )
 
 // Baseline is the implicit platform grant/deny set merged into every
@@ -27,8 +28,9 @@ type Baseline struct {
 	// they are missing and a grant covers them. The Linux sandbox hides a
 	// protected folder by mounting over it, which needs the folder to exist.
 	// omac does not create paths just to block them; an entry here is the
-	// exception for a folder where another program later places something
-	// that gives code execution outside the sandbox.
+	// exception for a folder where another program may later place something
+	// that the session must never reach: a way to run code outside the
+	// sandbox, or the data of other workdirs.
 	CreatedToHide []HiddenDir
 }
 
@@ -46,6 +48,26 @@ func PlatformBaseline() Baseline {
 		return darwinBaseline()
 	}
 	return linuxBaseline()
+}
+
+// dataDirEntries are the folders that hold the application data of every
+// workdir (chats, logins). Both spellings are covered like the config pair. A
+// launch in the workdir data scope lifts them to reach its own folder below.
+var dataDirEntries = []string{"~/.local/share/omac", "$XDG_DATA_HOME/omac"}
+
+// ProtectedDataDirs returns the expanded dataDirEntries that overrideDeny does
+// not lift.
+func ProtectedDataDirs(overrideDeny []string) []string {
+	return EffectiveProtectedPaths(Baseline{ProtectedPaths: dataDirEntries}, overrideDeny)
+}
+
+// dataHomeOmacDir is the protected entry for <data home>/omac that names the
+// data home omac uses: $XDG_DATA_HOME when set, else ~/.local/share.
+func dataHomeOmacDir() string {
+	if os.Getenv("XDG_DATA_HOME") != "" {
+		return "$XDG_DATA_HOME/omac"
+	}
+	return "~/.local/share/omac"
 }
 
 // SharedOpenCodePTYDir is the folder where every OpenCode process of the
@@ -115,7 +137,7 @@ func protectedCommon() []string {
 		"~/.config/fish",
 		"~/.env",
 		"~/.envrc",
-	}, openCodeDesktopDirs()...)
+	}, slices.Concat(dataDirEntries, openCodeDesktopDirs())...)
 }
 
 // openCodeDesktopDirs are OpenCode Desktop's data dirs, stable and beta, in
@@ -253,11 +275,12 @@ func linuxBaseline() Baseline {
 			"~/.config/BraveSoftware",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
-		// A helper of an OpenCode outside the sandbox appears here when that
-		// OpenCode starts, which can be after the session did.
 		CreatedToHide: []HiddenDir{{
 			Path: SharedOpenCodePTYDir(),
 			Risk: "An OpenCode outside the sandbox keeps its shell helper there; if one starts while this session runs, the agent can use it to run commands outside the sandbox.",
+		}, {
+			Path: dataHomeOmacDir(),
+			Risk: "omac keeps the data of every workdir there; if a launch in another workdir creates it while this session runs, the agent can read the chats and provider logins of the workdirs that keep their data apart.",
 		}},
 	}
 }

@@ -34,32 +34,42 @@ func runResume(args []string, env *Env) int {
 			"omac resume: harness %q does not support resuming sessions; try `omac continue %s`\n", h.Name, h.Name)
 		return ExitOK
 	}
+	return runLaunch(env, opts)
+}
 
+// selectListedSession lets the user pick the session `omac resume` re-enters
+// for harnesses whose sessions session.List reads (OpenCode has
+// selectOpenCodeSession). It reports whether the launch goes on.
+func selectListedSession(env *Env, opts *launchOpts) (launch bool, code int) {
+	h := opts.harness
+	if opts.label != "resume" || readsOpenCodeDB(h) {
+		return true, ExitOK
+	}
 	sessions, err := session.List(h, env.Workdir)
 	if errors.Is(err, session.ErrUnsupported) {
 		fmt.Fprintf(env.Stderr,
 			"omac resume: listing sessions is not supported for harness %q; try `omac continue %s`\n", h.Name, h.Name)
-		return ExitOK
+		return false, ExitOK
 	}
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac resume: list sessions:", err)
-		return ExitIOError
+		return false, ExitIOError
 	}
 	if len(sessions) == 0 {
 		fmt.Fprintf(env.Stdout, "No resumable sessions for this directory (%s).\n", env.Workdir)
-		return ExitOK
+		return false, ExitOK
 	}
 
 	idx, ok := pickSession(env, h.Name, sessions)
 	if !ok {
-		return ExitOK // cancelled, or non-interactive stdin
+		return false, ExitOK // cancelled, or non-interactive stdin
 	}
 
 	// Record the picked id so the post-exit continue hint advertises this exact
 	// session rather than whichever sibling was most-recently-updated (#141).
 	opts.sessionID = sessions[idx].ID
 	opts.innerArgs = buildResumeInnerArgs(h.Session, sessions[idx].ID, opts.innerArgs)
-	return runLaunch(env, opts)
+	return true, ExitOK
 }
 
 // buildResumeOpts parses the resume command line using the shared start-family

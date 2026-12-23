@@ -1,8 +1,12 @@
 package sandboxprofile
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 )
 
 func TestSharedOpenCodePTYDirIsProtected(t *testing.T) {
@@ -26,6 +30,20 @@ func TestCreatedToHideIsLinuxOnlyAndAlwaysProtected(t *testing.T) {
 		}
 		if dir.Risk == "" {
 			t.Errorf("%s has no risk text for the warning", dir.Path)
+		}
+	}
+	for _, xdg := range []string{"", "/data"} {
+		t.Setenv("XDG_DATA_HOME", xdg)
+		base, err := appdata.HostDataBase(os.Getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(base, "omac")
+		if !slices.ContainsFunc(linuxBaseline().CreatedToHide, func(d HiddenDir) bool {
+			got, err := ExpandPath(d.Path)
+			return err == nil && got == want
+		}) {
+			t.Errorf("with XDG_DATA_HOME=%q Linux does not create omac's data folder %s in order to hide it", xdg, want)
 		}
 	}
 	// macOS blocks by path rule, which holds for a path that does not exist.

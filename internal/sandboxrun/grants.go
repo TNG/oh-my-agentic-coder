@@ -37,6 +37,18 @@ type Grants struct {
 	WritePaths []string // write-only
 	AllowPaths []string // read+write
 
+	// DataDir is this launch's own application data folder, also listed
+	// in AllowPaths. Empty unless the launcher handed an isolated one.
+	DataDir string
+	// dataForms are DataDir's spellings that validateDataAccess fixed. The
+	// rules use them instead of resolving DataDir again, which could follow
+	// a link put in its place after the check.
+	dataForms []string
+	// profilePath and profileEntries are the profile file and the paths it
+	// lists itself, so that a refusal names the file only for those.
+	profilePath    string
+	profileEntries []string
+
 	// ProtectedPaths are denied even under broader grants (expanded;
 	// override_deny holes already punched). Not existence-filtered:
 	// a missing ~/.ssh today may exist tomorrow.
@@ -172,15 +184,15 @@ func ResolveGrantsWithScreen(p *sandboxprofile.Profile, workdir string, notices,
 func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io.Writer) (*Grants, error) {
 	base := sandboxprofile.PlatformBaseline()
 
-	read, err := sandboxprofile.ExpandExisting(append(append([]string{}, base.Read...), p.Filesystem.Read...), notices)
+	read, err := sandboxprofile.ExpandExisting(workdir, append(append([]string{}, base.Read...), p.Filesystem.Read...), notices)
 	if err != nil {
 		return nil, err
 	}
-	write, err := sandboxprofile.ExpandExisting(append(append([]string{}, base.Write...), p.Filesystem.Write...), notices)
+	write, err := sandboxprofile.ExpandExisting(workdir, append(append([]string{}, base.Write...), p.Filesystem.Write...), notices)
 	if err != nil {
 		return nil, err
 	}
-	allow, err := sandboxprofile.ExpandExisting(p.Filesystem.Allow, notices)
+	allow, err := sandboxprofile.ExpandExisting(workdir, p.Filesystem.Allow, notices)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +201,7 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 	// after launch. Also appended to allow so the socket files can be opened.
 	var unixDirs []string
 	for _, raw := range p.Filesystem.AllowUnixDir {
-		abs, expErr := sandboxprofile.ExpandPath(raw)
+		abs, expErr := sandboxprofile.ExpandPathAt(workdir, raw)
 		if expErr != nil {
 			if errors.Is(expErr, sandboxprofile.ErrEmptyExpansion) {
 				continue
@@ -222,11 +234,11 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 	if p.Workdir.Access != "" && p.Workdir.Access != sandboxprofile.AccessNone {
 		if wr, wa, wd, ok := gitWorktreeGrants(workdir, p.Workdir.Access); ok {
 			// Existence-filter silently: a missing packed-refs is normal here.
-			wr, err = sandboxprofile.ExpandExisting(wr, nil)
+			wr, err = sandboxprofile.ExpandExisting(workdir, wr, nil)
 			if err != nil {
 				return nil, err
 			}
-			wa, err = sandboxprofile.ExpandExisting(wa, nil)
+			wa, err = sandboxprofile.ExpandExisting(workdir, wa, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -245,7 +257,7 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 	// deny entries expand to explicit paths; basename globs and baseline
 	// basenames are matched together in one pass.
 	scanParams := denyScanParamsFor(p)
-	denyResolved, byName, incomplete, err := resolveDenyPaths(
+	denyResolved, byName, incomplete, err := resolveDenyPaths(workdir,
 		p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny,
 		dedupe(denyScan), protected, scanParams, notices, nil, denyScanConcurrency,
 	)
@@ -607,7 +619,7 @@ type droppedRoot struct {
 // silently. The second return lists the dropped roots, one per granted
 // spelling, so callers can announce them and name the matched entry.
 func denyScanRoots(p *sandboxprofile.Profile, workdir string) ([]string, []droppedRoot, error) {
-	roots, err := sandboxprofile.ExpandExisting(
+	roots, err := sandboxprofile.ExpandExisting(workdir,
 		append(append(append([]string{}, p.Filesystem.Read...), p.Filesystem.Write...), p.Filesystem.Allow...),
 		nil)
 	if err != nil {
@@ -699,7 +711,7 @@ func onDiskBase(r string) (string, bool) {
 // one. An expansion failure returns nil, which mirrors every drop.
 func defaultProfileGrantRoots() []string {
 	p := sandboxprofile.DefaultProfile()
-	roots, err := sandboxprofile.ExpandExisting(
+	roots, err := sandboxprofile.ExpandExisting("",
 		append(append(append([]string{}, p.Filesystem.Read...), p.Filesystem.Write...), p.Filesystem.Allow...),
 		nil)
 	if err != nil {
@@ -730,19 +742,19 @@ func defaultProfileGrantRoots() []string {
 //
 // concurrency bounds how many folders the walk reads in parallel; launch
 // passes denyScanConcurrency, the watch's throttled full pass passes less.
-func resolveDenyPaths(userDeny, baselineBasenames, overrideDeny, scanRoots, protectedDirs []string, params denyScanParams, notices io.Writer, cache *denyScanCache, concurrency int) (out []string, byName nameDeny, incomplete []rootScan, err error) {
-	out, byName, incomplete, _, err = resolveDenyScans(userDeny, baselineBasenames, overrideDeny, scanRoots, protectedDirs, params, notices, cache, concurrency)
+func resolveDenyPaths(workdir string, userDeny, baselineBasenames, overrideDeny, scanRoots, protectedDirs []string, params denyScanParams, notices io.Writer, cache *denyScanCache, concurrency int) (out []string, byName nameDeny, incomplete []rootScan, err error) {
+	out, byName, incomplete, _, err = resolveDenyScans(workdir, userDeny, baselineBasenames, overrideDeny, scanRoots, protectedDirs, params, notices, cache, concurrency)
 	return out, byName, incomplete, err
 }
 
 // resolveDenyScans is resolveDenyPaths plus the walk result of every root,
 // for callers that need the entry counts of roots that finished.
-func resolveDenyScans(userDeny, baselineBasenames, overrideDeny, scanRoots, protectedDirs []string, params denyScanParams, notices io.Writer, cache *denyScanCache, concurrency int) (out []string, byName nameDeny, incomplete, scans []rootScan, err error) {
+func resolveDenyScans(workdir string, userDeny, baselineBasenames, overrideDeny, scanRoots, protectedDirs []string, params denyScanParams, notices io.Writer, cache *denyScanCache, concurrency int) (out []string, byName nameDeny, incomplete, scans []rootScan, err error) {
 	if len(userDeny) == 0 && len(baselineBasenames) == 0 {
 		return nil, nameDeny{}, nil, nil, nil
 	}
 
-	out = pathFormDenies(userDeny, notices)
+	out = pathFormDenies(workdir, userDeny, notices)
 	globs := denyGlobs(userDeny, baselineBasenames, overrideDeny)
 	if len(globs) == 0 {
 		return out, nameDeny{}, nil, nil, nil
@@ -858,18 +870,19 @@ func literalDenies(p *sandboxprofile.Profile) []string {
 }
 
 // pathFormDenies expands the path-form (non basename-glob) entries of a
-// filesystem.deny list to absolute paths. Glob entries are skipped —
+// filesystem.deny list to absolute paths, relative ones against base (see
+// sandboxprofile.ExpandPathAt). Glob entries are skipped —
 // they need a tree walk (walkGlobMatches). Shared by ResolveGrants (the
 // child's real enforcement) and NewProtectedPathSet (the facade-side
-// coarse checker) so the two agree on what counts as an explicitly
-// denied path.
-func pathFormDenies(deny []string, notices io.Writer) []string {
+// coarse checker) so, given the same workdir as base, the two agree on
+// what counts as an explicitly denied path.
+func pathFormDenies(base string, deny []string, notices io.Writer) []string {
 	var out []string
 	for _, d := range deny {
 		if sandboxprofile.IsBasenameGlob(d) {
 			continue
 		}
-		exp, err := sandboxprofile.ExpandPath(d)
+		exp, err := sandboxprofile.ExpandPathAt(base, d)
 		if err != nil {
 			if notices != nil {
 				fmt.Fprintf(notices, "omac sandbox: notice: skipping filesystem.deny %q (%v)\n", d, err)

@@ -242,6 +242,25 @@ func envWrapperEnd(argv []string) int {
 	return i
 }
 
+// EnvPrefixMaySet reports whether a leading `env` wrapper of argv assigns one
+// of names, or has options that can change any variable.
+func EnvPrefixMaySet(argv []string, names ...string) bool {
+	end := envWrapperEnd(argv)
+	return envOption(argv) != "" || slices.ContainsFunc(argv[:end], func(tok string) bool {
+		name, _, assigned := strings.Cut(tok, "=")
+		return assigned && slices.Contains(names, name)
+	})
+}
+
+// envOption returns the option, such as -u, that follows a leading `env` wrapper
+// of argv, or "".
+func envOption(argv []string) string {
+	if end := envWrapperEnd(argv); end > 0 && end < len(argv) && strings.HasPrefix(argv[end], "-") {
+		return argv[end]
+	}
+	return ""
+}
+
 // isEnvAssignment reports whether tok is a NAME=VALUE assignment (not a flag).
 func isEnvAssignment(tok string) bool {
 	eq := strings.IndexByte(tok, '=')

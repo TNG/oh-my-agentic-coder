@@ -374,7 +374,10 @@ can and cannot access.
 | Path, variable, or port grant | Access | Why |
 |---|---|---|
 | `<workdir>` | read + write | Your project files |
-| Harness config dirs (e.g. `~/.claude`, `~/.local/share/opencode`, `~/.local/share/opentui`) | read + write | The harness stores its state and credentials here; omac pre-creates declared first-use dirs (e.g. OpenCode's `opentui` tree-sitter grammar cache) before sandbox grant resolution |
+| Harness config dirs (e.g. `~/.claude`; in the default `global` data scope also `~/.local/share/opencode`, `~/.local/share/opentui` and `~/.local/state/opencode`) | read + write | The harness stores its state and credentials here; omac pre-creates declared first-use dirs (e.g. OpenCode's `opentui` tree-sitter grammar cache) before sandbox grant resolution |
+| The workdir's data folder (`~/.local/share/omac/workdirs/<hash>/data`, below `$XDG_DATA_HOME` when set; `workdir` scope) | read + write | OpenCode's chats, logins, logs and prompt history. See [Application data](./configuration.md#application-data) |
+| Other workdirs' data folders, and the host's `opencode` and `opentui` data folders (`workdir` scope) | **not granted**; a profile grant that reaches them stops the launch | A session must not reach the chats and running tasks of another workdir. In the default `global` scope the agent uses the host's data instead, so a session can read the chats of every project |
+| The host's OpenCode state folder `~/.local/state/opencode`, and `$XDG_STATE_HOME/opencode` when that variable is set (`workdir` scope) | **blocked** (OpenCode harness), even if a profile grants it | It holds the prompts you typed in OpenCode outside omac and in other workdirs. In the default `global` scope the agent can read and change it. On Linux the folder is masked when it exists at launch |
 | omac-managed tool cache (isolated from `~/.cache`; see [Cache](./advanced/cache.md)) | read + write | Build artifacts and downloaded packages; isolated from your host caches |
 | Language toolchain binaries and managed runtimes (`~/.cargo/bin`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.rustup`, `~/.local/share/uv/python`) | read-only | So installed compilers, build tools, and uv-managed Python interpreters can run. A sandbox profile created before uv support lacks `~/.local/share/uv/python`; add it yourself (see [uv](./advanced/cache.md#uv)), omac doesn't update existing profiles |
 | pnpm home (`~/.local/share/pnpm`, `~/Library/pnpm`) | read-only | So the agent can run `pnpm` at all: the `pnpm` executables, pnpm-installed global tools, and the `pnpm` store live here. |
@@ -386,11 +389,12 @@ can and cannot access.
 | `/tmp/omac-pty-<random>` (one folder per session) | read + write + connect (OpenCode harness) | OpenCode runs the agent's shell commands through a helper program that listens on a socket in this folder. omac creates the folder at launch, points OpenCode at it, and removes it when the session ends. If you set `OPENCODE_PTY_SOCKET_DIR` yourself, omac replaces it with this folder. If omac cannot create the folder, for example because `/tmp` is not writable for you, it warns and starts OpenCode without it; shell commands are then slow. A profile that opens all of `/tmp` for socket connections, or sets the network mode to open, lets other sandboxed sessions reach this folder too |
 | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, … | **blocked** | Sensitive credentials |
 | `~/.npmrc` | **blocked**; registry addresses can be shared as a stripped copy | Usually holds an access token. See [Private package registries](./configuration.md#private-package-registries) |
-| The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses its own private `service.json` in the per-launch temp dir instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of both dirs stays read + write. On Linux the file is masked when it exists at launch |
-| `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
+| The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses a private `service.json` in its own state folder instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of `~/.config/opencode` stays read + write; for the state folder see above. On Linux the file is masked when it exists at launch |
+| `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. The only other folder omac creates this way is its own data folder (`~/.local/share/omac`, below) |
 | OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
 | `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants. Only `omac sandbox run` sets the CLI's diagnostic hint; `no-sandbox-debug` and custom launchers do not set it, so commands may report defaults if their configuration is hidden. The hint does not enforce filesystem access. |
 | `~/.local/state/omac`, `$XDG_STATE_HOME/omac` when that variable is set, and on macOS `~/Library/Logs/omac` (sandbox log, audit trail) | **blocked** | The agent must not read or change the record of what sessions did; protected in the baseline even under broader grants |
+| `~/.local/share/omac`, and `$XDG_DATA_HOME/omac` when that variable is set (the [application data](./configuration.md#application-data) of every workdir) | **blocked** in every data scope | It holds the chats and logins of all your workdirs. In the `workdir` scope the agent reaches only its own folder below it, and a profile grant that covers the whole folder stops the launch. In the default `global` scope such a grant does not stop the launch, but the folder stays hidden. Only `filesystem.override_deny` lifts the block. Linux can only hide a folder that exists, so omac creates it when a grant covers it. Linux also matches the path as written: if `~/.local/share` is a symlink and a profile grants its target, the folder is readable in the global scope |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
 | Files matching `filesystem.deny` patterns (e.g. `*.key`); an entry that contains `/`, or starts with `~` or `$`, denies that exact path | **blocked** | User-defined extra restrictions |
@@ -404,20 +408,19 @@ can and cannot access.
 ### OpenCode v2 model state
 
 OpenCode v2 saves your selected model, recent models, favorites, and the
-selected reasoning variant in `model.json` inside its state directory. omac
-gives every sandboxed session a fresh, temporary state directory, so it copies
+selected reasoning variant in `model.json` inside its state directory. `omac start`
+gives every session a fresh, temporary state directory, so it copies
 the host's file into the session before launch and copies it back after the
 session exits. It skips the copy back when the session did not change the
 file, so an untouched session cannot overwrite a newer host choice.
 `service.json` is never copied.
 
-This hand-off is a convenience, not an isolation boundary. The host state
-directory stays read + write for the sandbox (see the table above), so the
-agent can already read and change `model.json` directly. The session state
-directory is writable too, so omac treats `model.json` as untrusted: it refuses
-to follow symlinks and only reads regular files. Without that check, the agent
-could use the file as a link to make omac copy `~/.ssh/id_rsa` into the session
-state or write session data into `~/.config/omac/approvals.json`.
+This hand-off is a convenience, not an isolation boundary: a session can change
+the model that later sessions in other workdirs start with. The session state
+directory is writable for the agent, so omac treats `model.json` as untrusted:
+it refuses to follow symlinks and only reads regular files. Without that check,
+the agent could use the file as a link to make omac copy `~/.ssh/id_rsa` into
+the session state or write session data into `~/.config/omac/approvals.json`.
 
 If omac is killed before the copy back, the host file stays unchanged and only
 the session's model change is lost.
@@ -541,6 +544,7 @@ any ambient cloud tokens, before the agent starts.
 inside the sandbox.** This is unavoidable, since the harness needs them to
 function. For harnesses like claude-code, the key arrives as an environment
 variable (`ANTHROPIC_API_KEY`). For harnesses like opencode, credentials are
-stored in the harness config directory (`~/.local/share/opencode`), which is
-mounted inside the sandbox. Either way, a sufficiently capable agent could read
+stored in OpenCode's data folder (`~/.local/share/opencode` by default, the
+workdir's own data folder with `--data-scope workdir`), which is mounted inside
+the sandbox. Either way, a sufficiently capable agent could read
 them. Skill secrets are fully isolated; harness credentials are not.

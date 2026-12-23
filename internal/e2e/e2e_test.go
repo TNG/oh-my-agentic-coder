@@ -64,6 +64,8 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
@@ -1538,6 +1540,37 @@ func writeSandboxProfile(t *testing.T, home string, h harnessConfig, spec *Allow
 	}
 	t.Logf("sandbox profile written (derived from DefaultProfile) with %d allow_domain entries, %d allow_vars, open_port %v",
 		len(allowDomains), len(profile.Environment.AllowVars), profile.Network.OpenPort)
+}
+
+// setLauncherDataScope sets data.scope in the user config of home and keeps
+// the rest of that file.
+func setLauncherDataScope(t *testing.T, home, scope string) {
+	t.Helper()
+	path := filepath.Join(home, ".config", "omac", "config.yaml")
+	config := map[string]any{}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := yaml.Unmarshal(data, &config); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	dataSection, _ := config["data"].(map[string]any)
+	if dataSection == nil {
+		dataSection = map[string]any{}
+	}
+	dataSection["scope"] = scope
+	config["data"] = dataSection
+	out, err := yaml.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // extractHost parses a URL string and returns the hostname.

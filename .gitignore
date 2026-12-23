@@ -67,6 +67,10 @@ __pycache__/
 *~
 .omo
 
+# Folders that tests create in their package directory and remove again.
+/internal/cli/.launch-home-*/
+/internal/sandboxrun/.data-test-*/
+
 # Docusaurus documentation site (website/)
 /website/node_modules/
 /website/build/
