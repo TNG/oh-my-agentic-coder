@@ -81,6 +81,11 @@ type Grants struct {
 	// socket under each dir (subpath rule), for dynamic socket names.
 	UnixSocketDirs []string
 
+	// SeatbeltHeadlessBrowser (from the profile's seatbelt.headless_browser)
+	// selects the headless-browser rules in the generated macOS profile.
+	// Always false on Linux, which ignores the section.
+	SeatbeltHeadlessBrowser bool
+
 	Enforcement string // kernel|env-only
 
 	// DenialText holds the configurable marker-file content written over
@@ -330,6 +335,12 @@ func resolveGrants(p *sandboxprofile.Profile, workdir string, notices, screen io
 		OpenPorts:       dedupeInts(p.Network.OpenPort),
 		UnixSocketDirs:  dedupe(unixDirs),
 		Enforcement:     p.Network.EffectiveEnforcement(),
+	}
+
+	if p.Seatbelt.HeadlessBrowser && runtime.GOOS != "darwin" {
+		fmt.Fprintf(notices, "omac sandbox: notice: profile has seatbelt.headless_browser set; the Seatbelt section is macOS-only and has no effect on this platform\n")
+	} else {
+		g.SeatbeltHeadlessBrowser = p.Seatbelt.HeadlessBrowser
 	}
 
 	// Unix sockets: any allow-granted path that is a socket file gets
