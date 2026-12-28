@@ -98,6 +98,10 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		var reason string
 		switch res {
 		case probeFound:
+			if s.Updated > 0 && time.Since(time.UnixMilli(s.Updated)) > opencodestate.RuneServerStaleAfter {
+				fmt.Fprintf(out, "kept     %q (%s): answering, but heartbeat is stale (omac serve may have been killed while opencode is still running on that port; stop it and run cleanup again)\n", s.Name, s.URL)
+				continue
+			}
 			fmt.Fprintf(out, "kept     %q (%s): running\n", s.Name, s.URL)
 			continue
 		case probeUnclear, probeNoProject:

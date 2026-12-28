@@ -56,23 +56,21 @@ depends on the Desktop version:
 
 | Desktop | How omac lists the server | When you see it |
 |---|---|---|
-| 2.6 and later | omac's Desktop plugin (see below) | Within a few seconds |
+| 2.6.4 and later | omac's Desktop plugin (see below) | Within a few seconds |
+| 2.6.0 to 2.6.3 | Not supported: upgrade OpenCode Desktop to 2.6.4 or later | — |
 | 2.0 to 2.5 | The `drafts.sqlite` database in the data folder | After a window reload (Cmd+R, or Ctrl+R on Linux) |
 | 1.14.37 to 1.19 | The `opencode.global.dat` file in the data folder | After a window reload |
 | 1.2.16 to 1.14.35 | The `opencode.global.dat` file in the data folder | Only when the Desktop starts: start `omac serve` first |
 | Before 1.2.16 | Not supported: these versions cannot send a password | — |
 
-- **Desktop 2.6 and later** lists servers that a Desktop plugin provides.
+- **Desktop 2.6.4 and later** lists servers that a Desktop plugin provides.
   `omac serve` installs omac's plugin into the Desktop's data folder, in
   `plugins/omac`. The data folder is
   `~/Library/Application Support/rune-opencode.stable` on macOS and
   `~/.local/share/rune-opencode.stable` on Linux (`rune-opencode.beta` for
   the beta app, `rune-opencode` for development builds). After that first
   install, restart OpenCode Desktop once. It asks *Enable plugin "omac"?* and
-  lists two capabilities: `servers`, to list the servers, and `process`.
-  Desktop 2.6.0 to 2.6.3 give a plugin no other way to read its own data
-  folder, so on those versions the plugin runs `/bin/sh` to read it; later
-  versions need no process. Confirm the dialog. From then on, each running
+  lists the `servers` capability to list the servers. Confirm the dialog. From then on, each running
   `omac serve` writes its own file to the plugin's data folder
   (`plugin-data/omac/servers`), and the Desktop shows or drops the server
   within a few seconds, without a reload. If you chose *Not now*, enable the

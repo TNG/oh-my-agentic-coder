@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 )
@@ -140,5 +141,45 @@ func TestCleanupDesktopServersInDesktop26(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "2.6 and later drop the removed servers within seconds; in older versions, reload") {
 		t.Errorf("output does not limit the reload to older Desktops:\n%s", out.String())
+	}
+}
+
+func TestCleanupDesktopServersWarnsOnStaleHeartbeat(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	servers := filepath.Join(home, "Library", "Application Support", "rune-opencode", "plugin-data", plugin.DesktopPluginID, "servers")
+	if err := os.MkdirAll(servers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleUpdated := time.Now().Add(-2 * time.Minute).UnixMilli()
+	data, _ := json.Marshal(map[string]any{
+		"name":      "omac: orphan",
+		"url":       "http://127.0.0.1:4097",
+		"password":  "orphan-pw",
+		"directory": "/work/orphan",
+		"updated":   staleUpdated,
+	})
+	if err := os.WriteFile(filepath.Join(servers, "orphan.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	running := fakeOpenCode(t, 2, "orphan-pw", "")
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "127.0.0.1:4097" {
+			return running.Client.Transport.RoundTrip(r)
+		}
+		return nil, errConnRefused
+	})}
+
+	var out bytes.Buffer
+	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "heartbeat is stale") {
+		t.Errorf("output did not warn about stale heartbeat:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "orphan.json")); err != nil {
+		t.Errorf("answering server file was removed: %v", err)
 	}
 }
