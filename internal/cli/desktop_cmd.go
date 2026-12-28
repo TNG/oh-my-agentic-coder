@@ -83,9 +83,18 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		}
 		return err
 	}
-	removed := 0
-	for _, s := range servers {
+	probes := make([]projectProbe, len(servers))
+	runningURL := map[string]bool{}
+	for i, s := range servers {
 		_, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
+		probes[i] = res
+		if res == probeFound {
+			runningURL[s.URL] = true
+		}
+	}
+	removed := 0
+	for i, s := range servers {
+		res := probes[i]
 		var reason string
 		switch res {
 		case probeFound:
@@ -97,7 +106,11 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		case probeNoAnswer:
 			reason = "nothing answers there"
 		case probeNotOurs:
-			reason = "another program answers there"
+			if runningURL[s.URL] {
+				reason = "replaced by another omac serve on that port"
+			} else {
+				reason = "another program answers there"
+			}
 		}
 		if dryRun {
 			fmt.Fprintf(out, "stale    %q (%s): %s\n", s.Name, s.URL, reason)

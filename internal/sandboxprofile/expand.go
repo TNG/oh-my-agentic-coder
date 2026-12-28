@@ -36,10 +36,20 @@ func ExpandPath(p string) (string, error) {
 		homePrefix = home
 		p = filepath.Join(home, p[2:])
 	}
+	startsWithVar := strings.HasPrefix(p, "$")
+	firstVarEmpty := false
+	seenFirst := false
 	p = os.Expand(p, func(name string) string {
-		return os.Getenv(name)
+		val := os.Getenv(name)
+		if !seenFirst {
+			seenFirst = true
+			if startsWithVar && val == "" {
+				firstVarEmpty = true
+			}
+		}
+		return val
 	})
-	if p == "" || (homePrefix != "" && filepath.Clean(p) == filepath.Clean(homePrefix)) {
+	if firstVarEmpty || p == "" || (homePrefix != "" && filepath.Clean(p) == filepath.Clean(homePrefix)) {
 		return "", ErrEmptyExpansion
 	}
 	abs, err := filepath.Abs(p)

@@ -47,10 +47,12 @@ OpenCode Desktop for you:
 4. When `omac serve` stops, omac removes the server from OpenCode Desktop
    again.
 
-This works with OpenCode Desktop 1.2.16 and every later release, and with
-every OpenCode server release. Open OpenCode Desktop at least once before,
-so that its data folder exists. How omac lists the server depends on the
-Desktop version:
+This works with OpenCode Desktop 1.2.16 and every later release on macOS and
+Linux, and with every OpenCode server release. Open OpenCode Desktop at least
+once before, so that its data folder exists. (Inside WSL2, omac cannot list
+servers automatically in Windows OpenCode Desktop; set `OMAC_SERVE_PASSWORD`
+and add the server URL manually there instead.) How omac lists the server
+depends on the Desktop version:
 
 | Desktop | How omac lists the server | When you see it |
 |---|---|---|

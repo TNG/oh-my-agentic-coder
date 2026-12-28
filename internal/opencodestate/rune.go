@@ -79,8 +79,10 @@ func installFiles(base, dir string, files map[string][]byte) (bool, error) {
 	changed := false
 	for name, data := range files {
 		path := filepath.Join(dir, name)
-		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-			continue
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+			if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+				continue
+			}
 		}
 		if err := writeFileAtomic(path, data, 0o644); err != nil {
 			return changed, err

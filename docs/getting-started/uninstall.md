@@ -139,7 +139,7 @@ rm -f ~/.config/opencode/plugins/omac-multidir.ts
 
 #### OpenCode Desktop 2.6 and later
 
-`omac serve --for-opencode-desktop` installs a Desktop plugin into the Desktop's data folder: `~/Library/Application Support/rune-opencode.stable` on macOS, `~/.local/share/rune-opencode.stable` (or `$XDG_DATA_HOME/rune-opencode.stable`) on Linux. The `rune-opencode.beta` and `rune-opencode` folders of the beta app and of development builds may hold the same.
+`omac serve --for-opencode-desktop` installs a Desktop plugin into the Desktop's data folder: `~/Library/Application Support/rune-opencode.stable` on macOS, `~/.local/share/rune-opencode.stable` (or `$XDG_DATA_HOME/rune-opencode.stable`, and `~/.config/rune-opencode.stable` / `$XDG_CONFIG_HOME/rune-opencode.stable` if present) on Linux. The `rune-opencode.beta` and `rune-opencode` folders of the beta app and of development builds may hold the same.
 
 | Location in the data folder | What is in it |
 |---|---|
@@ -149,7 +149,11 @@ rm -f ~/.config/opencode/plugins/omac-multidir.ts
 Quit OpenCode Desktop, then remove both:
 
 ```bash
+# macOS (repeat for rune-opencode.beta / rune-opencode if you used them)
 rm -rf ~/Library/Application\ Support/rune-opencode.stable/plugins/omac ~/Library/Application\ Support/rune-opencode.stable/plugin-data/omac
+
+# Linux (repeat for rune-opencode.beta / rune-opencode or ~/.config/rune-opencode* if present)
+rm -rf ~/.local/share/rune-opencode.stable/plugins/omac ~/.local/share/rune-opencode.stable/plugin-data/omac
 ```
 
 #### Claude Code

@@ -24,6 +24,7 @@ func existingDesktopDirs(home string) []string {
 // folder.
 func existingDirs(home string, appIDs []string, candidates func(home, appID string) []string) []string {
 	var out []string
+	var infos []os.FileInfo
 	seen := map[string]bool{}
 	for _, appID := range appIDs {
 		for _, dir := range candidates(home, appID) {
@@ -31,9 +32,22 @@ func existingDirs(home string, appIDs []string, candidates func(home, appID stri
 				continue
 			}
 			seen[dir] = true
-			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
-				out = append(out, dir)
+			fi, err := os.Lstat(dir)
+			if err != nil || !fi.IsDir() {
+				continue
 			}
+			dup := false
+			for _, prev := range infos {
+				if os.SameFile(prev, fi) {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			infos = append(infos, fi)
+			out = append(out, dir)
 		}
 	}
 	return out

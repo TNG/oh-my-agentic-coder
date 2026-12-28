@@ -182,7 +182,8 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 			cmd := exec.CommandContext(ctx, full[0], full[1:]...)
 			cmd.Dir = workdir
 			for _, kv := range os.Environ() {
-				if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PWD=") {
+				if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PWD=") &&
+					!strings.HasPrefix(kv, "BASH_ENV=") && !strings.HasPrefix(kv, "ENV=") {
 					cmd.Env = append(cmd.Env, kv)
 				}
 			}

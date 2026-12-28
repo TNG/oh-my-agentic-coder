@@ -41,12 +41,12 @@ module.exports = plugin.defineWindow((ctx) => {
     };
 
     function open(f) {
-        markOpened(f);
         if (f.project === "global") {
             Layout.OpenProject(f.key, "Choose " + f.directory + " to list it under " + f.name);
         } else {
             Layout.OpenDraft({ serverKey: f.key, directory: f.directory });
         }
+        markOpened(f);
     }
 
     async function check(nowSeconds) {

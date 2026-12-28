@@ -57,7 +57,9 @@ func TestMain(m *testing.M) {
 	// doctor tests check doctor, not whether this host can run bubblewrap.
 	checkSandboxPlatform = func() error { return nil }
 	clearHarnessHomeEnvs()
-	os.Exit(runWithShortTMPDIR(func() int { return runWithTestPTYSocketParent(m) }))
+	os.Exit(runWithShortTMPDIR(func() int {
+		return runWithShortRuntimeDir(func() int { return runWithTestPTYSocketParent(m) })
+	}))
 }
 
 // launchSocketPathLen is the length of the longest Unix socket path a launch
@@ -90,6 +92,27 @@ func runWithShortTMPDIR(run func() int) int {
 	}
 	defer os.RemoveAll(dir)
 	os.Setenv("TMPDIR", dir)
+	return run()
+}
+
+// runWithShortRuntimeDir sets XDG_RUNTIME_DIR to a short /tmp folder on
+// Linux when it is unset or too long for the facade's Unix socket (108 bytes
+// on Linux), preventing fallback to a long $HOME/.local/state/omac/run path
+// in headless environments.
+func runWithShortRuntimeDir(run func() int) int {
+	if runtime.GOOS != "linux" {
+		return run()
+	}
+	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" && launchSocketPathLen(rt) < 108 {
+		return run()
+	}
+	dir, err := os.MkdirTemp("/tmp", "omac-rt-")
+	if err != nil {
+		return run()
+	}
+	defer os.RemoveAll(dir)
+	_ = os.Chmod(dir, 0o700)
+	os.Setenv("XDG_RUNTIME_DIR", dir)
 	return run()
 }
 
