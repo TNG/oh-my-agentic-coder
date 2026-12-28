@@ -1,6 +1,5 @@
 // Runs the Desktop plugin (assets/desktop) against fake Desktop services.
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -26,8 +25,7 @@ export function load(name, globals) {
   return require("./" + name)
 }
 
-// The two ways the plugin reads its data folder: the data-file API of
-// Desktop 2.6.4+ (contract 1.22), and /bin/sh through Process on 2.6.0-2.6.3.
+// Desktop 2.6.4+ (contract 1.22) data-file API host.
 export const hosts = {
   "data-file API": dataDir => ({
     App: {
@@ -47,16 +45,6 @@ export const hosts = {
           return null
         }
       },
-    },
-  }),
-  "shell (contract 1.21)": dataDir => ({
-    App: { PluginDataDir: () => dataDir },
-    Process: {
-      RunAsync: spec => new Promise(resolve => {
-        execFile(spec.program, spec.args, { encoding: "utf8" }, (err, stdout, stderr) => {
-          resolve({ ok: !err, code: err ? err.code : 0, stdout, stderr, timedOut: false })
-        })
-      }),
     },
   }),
 }

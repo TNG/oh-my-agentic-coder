@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { test } from "node:test"
 
@@ -115,8 +115,7 @@ for (const host of Object.keys(hosts)) {
         const failing = async () => { throw new Error("busy") }
         return {
           ...s,
-          App: { ...s.App, ListDataDirAsync: s.App.ListDataDirAsync && (rel => fail ? failing() : s.App.ListDataDirAsync(rel)) },
-          Process: s.Process && { RunAsync: spec => fail ? failing() : s.Process.RunAsync(spec) },
+          App: { ...s.App, ListDataDirAsync: rel => fail ? failing() : s.App.ListDataDirAsync(rel) },
         }
       },
     })
@@ -152,35 +151,8 @@ for (const host of Object.keys(hosts)) {
   })
 }
 
-// The data-file API confines reads itself; the shell reader has to skip a
-// link that points out of the folder.
-test("shell (contract 1.21): skips a symlinked server file", async t => {
-  const lists = await run(t, "shell (contract 1.21)", { "elsewhere.json": server() }, {
-    setup: dir => {
-      mkdirSync(join(dir, "servers"))
-      symlinkSync(join(dir, "elsewhere.json"), join(dir, "servers", "link.json"))
-    },
-  })
-  assert.deepEqual(lists, [{ ready: true, entries: [] }])
-})
-
-test("shell (contract 1.21): lists nothing when the shell fails", async t => {
-  const lists = await run(t, "shell (contract 1.21)", { "servers/a1.json": server() }, {
-    override: s => ({ ...s, Process: { RunAsync: async () => ({ ok: false, code: 1, stdout: "", stderr: "boom", timedOut: false }) } }),
-  })
-  assert.deepEqual(lists, [{ ready: true, entries: [] }])
-})
-
-test("shell (contract 1.21): a raw NUL byte in one corrupt file does not drop later servers", async t => {
-  const lists = await run(t, "shell (contract 1.21)", {
-    "servers/a1.json": '{"bad":"\0"}',
-    "servers/b2.json": server({ name: "omac: valid", url: "http://127.0.0.1:4098" }),
-  })
-  assert.deepEqual(lists, [{ ready: true, entries: [entry("b2", "omac: valid", "http://127.0.0.1:4098")] }])
-})
-
 test("the manifest asks for the capabilities the plugin uses", () => {
-  assert.match(manifest, /^capabilities = \["servers", "process"\]$/m)
-  assert.match(manifest, /^contract = "1\.21"$/m)
+  assert.match(manifest, /^capabilities = \["servers"\]$/m)
+  assert.match(manifest, /^contract = "1\.22"$/m)
   assert.match(manifest, /^app = "app\.js"$/m)
 })

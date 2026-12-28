@@ -87,7 +87,7 @@ func TestRegisterDesktopServerWritesRuneServerFile(t *testing.T) {
 		t.Errorf("ForeignDesktopServers = %v, %v; want none", foreign, err)
 	}
 	listed, err := OmacDesktopServers()
-	if err != nil || !reflect.DeepEqual(listed, []ListedServer{{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj"}}) {
+	if err != nil || !reflect.DeepEqual(listed, []ListedServer{{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: "/work/proj", Updated: 1_000}}) {
 		t.Errorf("OmacDesktopServers = %+v, %v", listed, err)
 	}
 
@@ -434,8 +434,7 @@ func TestRegisterDesktopServerDespiteABrokenStore(t *testing.T) {
 	}
 }
 
-// The server file is one line of JSON, so a person reading it, and the
-// plugin's /bin/sh reader on Desktop 2.6.0-2.6.3, see one record.
+// The server file is one line of JSON, so a person reading it sees one record.
 func TestRuneServerFileIsOneLine(t *testing.T) {
 	dataDir := runeHome(t)
 	s := testServer("/work/proj")
@@ -518,5 +517,56 @@ func TestRefreshDesktopServerAfterRemoval(t *testing.T) {
 	}
 	if files := readServerFiles(t, dataDir); len(files) != 0 {
 		t.Errorf("server files = %v, want none", files)
+	}
+}
+
+func TestRuneStorePrunesStaleSameKeyFiles(t *testing.T) {
+	dataDir := runeHome(t)
+	fixClock(t, 1_000)
+	crashed := testServer("/work/a")
+	otherFolder := testServer("/work/b")
+	otherFolder.Instance, otherFolder.URL = "inst-other", "http://127.0.0.1:4098"
+	for _, s := range []DesktopServer{crashed, otherFolder} {
+		if _, err := RegisterDesktopServer(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Registering a new run for /work/a after >45s prunes the stale /work/a file
+	// without touching /work/b.
+	fixClock(t, 100_000)
+	replacement := testServer("/work/a")
+	replacement.Instance, replacement.URL, replacement.Password = "inst-2", "http://127.0.0.1:4099", "pw2"
+	if _, err := RegisterDesktopServer(replacement); err != nil {
+		t.Fatal(err)
+	}
+	files := readServerFiles(t, dataDir)
+	if files["inst-1.json"] != nil {
+		t.Errorf("stale same-key file was not pruned on put: %v", files)
+	}
+	if files["inst-2.json"] == nil || files["inst-other.json"] == nil {
+		t.Errorf("unexpected pruning on put: %v", files)
+	}
+
+	// Removing a run also prunes a same-key file that became stale while it ran.
+	fixClock(t, 200_000)
+	first := testServer("/work/c")
+	first.Instance, first.URL, first.Password = "inst-3", "http://127.0.0.1:4100", "pw3"
+	if _, err := RegisterDesktopServer(first); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 210_000)
+	second := testServer("/work/c")
+	second.Instance, second.URL, second.Password = "inst-4", "http://127.0.0.1:4101", "pw4"
+	if _, err := RegisterDesktopServer(second); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 260_000)
+	if err := RemoveDesktopServer(second.URL, second.Password); err != nil {
+		t.Fatal(err)
+	}
+	files = readServerFiles(t, dataDir)
+	if files["inst-3.json"] != nil || files["inst-4.json"] != nil {
+		t.Errorf("stale same-key file was not pruned on remove: %v", files)
 	}
 }

@@ -10,18 +10,8 @@ const FILE = /^([A-Za-z0-9-]{1,64})\.json$/;
 const KEY = /^[A-Za-z0-9-]{1,64}$/;
 // omac serves on loopback only; anything else in a file is not omac's.
 const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})$/;
-const MAX_FILE_BYTES = 65536;
 // Three missed renewals by omac serve.
 const STALE_MS = 45000;
-
-// Prints each server file as <name> NUL <content> NUL. Symlinks are skipped,
-// and raw NUL bytes are stripped from file content so one corrupt file cannot
-// desynchronize framing for subsequent files.
-const LIST_SCRIPT =
-    'cd -- "$1" 2>/dev/null || exit 0\n' +
-    "for f in *.json; do\n" +
-    '  if [ -f "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; head -c ' + MAX_FILE_BYTES + ' -- "$f" | tr -d "\\0"; printf "\\0"; fi\n' +
-    "done\n";
 
 function isValidLoopbackURL(url) {
     const m = LOOPBACK_URL.exec(url);
@@ -69,32 +59,9 @@ async function readWithDataFiles(App) {
     return names.map((name, i) => [name, texts[i]]).filter(([, text]) => typeof text === "string");
 }
 
-// Reads the server files through /bin/sh, for Desktop 2.6.0 to 2.6.3,
-// which have no data-file API.
-async function readWithShell(App, Process) {
-    const res = await Process.RunAsync({
-        program: "/bin/sh",
-        args: ["-c", LIST_SCRIPT, "sh", App.PluginDataDir() + "/servers"],
-        timeout: 10,
-    });
-    if (!res || !res.ok) {
-        throw new Error("listing the server files failed: " + (res && (res.error || res.stderr)));
-    }
-    const parts = res.stdout.split("\0");
-    const out = [];
-    for (let i = 0; i + 1 < parts.length; i += 2) {
-        out.push([parts[i], parts[i + 1]]);
-    }
-    return out;
-}
-
-// A function reading the server files, the best way this Desktop allows.
 function reader(ctx) {
     const App = ctx.GetService("App");
-    if (typeof App.ListDataDirAsync === "function" && typeof App.ReadDataFileAsync === "function") {
-        return () => readWithDataFiles(App);
-    }
-    return () => readWithShell(App, ctx.GetService("Process"));
+    return () => readWithDataFiles(App);
 }
 
 // The servers in one read, by id: { entry, directory, project }. Of several

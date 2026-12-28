@@ -158,6 +158,9 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 	if d == nil {
 		return inner, nil
 	}
+	if err := d.checkNotAlreadyServed(); err != nil {
+		return nil, err
+	}
 	foreign, err := opencodestate.ForeignDesktopServers()
 	if err != nil {
 		fmt.Fprintln(d.env.Stderr, "omac serve: read the servers listed in OpenCode Desktop:", err)
@@ -191,6 +194,30 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 	}
 	fmt.Fprintf(d.env.Stdout, "omac serve: OpenCode server for %s on %s\n", d.dir, desktopServerURL(d.port))
 	return inner, nil
+}
+
+// checkNotAlreadyServed refuses to start a second --for-opencode-desktop
+// server for d.dir while a live omac server is already listed for that folder.
+func (d *desktopServe) checkNotAlreadyServed() error {
+	listed, err := opencodestate.OmacDesktopServers()
+	if err != nil {
+		fmt.Fprintln(d.env.Stderr, "omac serve: read the servers listed in OpenCode Desktop:", err)
+	}
+	for _, s := range listed {
+		if s.Directory == "" || !sameDir(s.Directory, d.dir) {
+			continue
+		}
+		if s.Updated > 0 && time.Since(time.UnixMilli(s.Updated)) > opencodestate.RuneServerStaleAfter {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, res := openCodeProjectID(ctx, d.client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
+		cancel()
+		if res == probeFound {
+			return fmt.Errorf("%s is already served for OpenCode Desktop at %s (%s); stop the running omac serve first, or run omac serve without --for-opencode-desktop", d.dir, s.URL, s.Name)
+		}
+	}
+	return nil
 }
 
 // reserveGivenPort checks and binds a port the user passed to the server.

@@ -156,18 +156,24 @@ func ForeignDesktopServers() (map[string]bool, error) {
 	out := map[string]bool{}
 	entries, err := listedEntries()
 	for _, entry := range entries {
-		if u := serverURL(entry); u != "" && !addedByOmac(entry) {
+		if u := serverURL(entry.raw); u != "" && !addedByOmac(entry.raw) {
 			out[u] = true
 		}
 	}
 	return out, err
 }
 
+type listedDesktopEntry struct {
+	raw       any
+	directory string
+	updated   int64
+}
+
 // listedEntries returns the server entries (see serverHTTP) of every
 // Desktop store. The error names the stores it could not read; the entries
 // of the others are still returned.
-func listedEntries() ([]any, error) {
-	var out []any
+func listedEntries() ([]listedDesktopEntry, error) {
+	var out []listedDesktopEntry
 	var errs []error
 	for _, st := range desktopStores() {
 		rec, err := st.read()
@@ -176,7 +182,12 @@ func listedEntries() ([]any, error) {
 			continue
 		}
 		list, _ := rec["list"].([]any)
-		out = append(out, list...)
+		lastProject, _ := rec["lastProject"].(map[string]any)
+		for _, item := range list {
+			addr, _ := serverHTTP(item)["url"].(string)
+			dir, _ := lastProject[addr].(string)
+			out = append(out, listedDesktopEntry{raw: item, directory: dir})
+		}
 	}
 	for _, rs := range runeStores() {
 		listed, err := rs.list()
@@ -185,10 +196,14 @@ func listedEntries() ([]any, error) {
 			continue
 		}
 		for _, l := range listed {
-			out = append(out, map[string]any{
-				"type":        "http",
-				"http":        map[string]any{"url": l.file.URL, "password": l.file.Password},
-				"displayName": l.file.Name,
+			out = append(out, listedDesktopEntry{
+				raw: map[string]any{
+					"type":        "http",
+					"http":        map[string]any{"url": l.file.URL, "password": l.file.Password},
+					"displayName": l.file.Name,
+				},
+				directory: l.file.Directory,
+				updated:   l.file.Updated,
 			})
 		}
 	}
@@ -198,9 +213,13 @@ func listedEntries() ([]any, error) {
 // ListedServer is a server entry omac added to an installed OpenCode
 // Desktop.
 type ListedServer struct {
-	URL      string // as stored, so RemoveDesktopServer matches it
-	Password string
-	Name     string
+	URL       string // as stored, so RemoveDesktopServer matches it
+	Password  string
+	Name      string
+	Directory string
+	// Updated is the Unix-millisecond heartbeat from Desktop 2.6+ stores
+	// (0 for Desktops up to 2.5).
+	Updated int64
 }
 
 // OmacDesktopServers returns the entries omac added (named with
@@ -208,16 +227,32 @@ type ListedServer struct {
 // Desktops, each URL and password once.
 func OmacDesktopServers() ([]ListedServer, error) {
 	var out []ListedServer
-	seen := map[[2]string]bool{}
+	idxByKey := map[[2]string]int{}
 	entries, err := listedEntries()
 	for _, entry := range entries {
-		addr, _ := serverHTTP(entry)["url"].(string)
-		pw := serverPassword(entry)
-		if !addedByOmac(entry) || addr == "" || pw == "" || seen[[2]string{addr, pw}] {
+		addr, _ := serverHTTP(entry.raw)["url"].(string)
+		pw := serverPassword(entry.raw)
+		if !addedByOmac(entry.raw) || addr == "" || pw == "" {
 			continue
 		}
-		seen[[2]string{addr, pw}] = true
-		out = append(out, ListedServer{URL: addr, Password: pw, Name: serverDisplayName(entry)})
+		key := [2]string{addr, pw}
+		if idx, ok := idxByKey[key]; ok {
+			if out[idx].Directory == "" && entry.directory != "" {
+				out[idx].Directory = entry.directory
+			}
+			if entry.updated > out[idx].Updated {
+				out[idx].Updated = entry.updated
+			}
+			continue
+		}
+		idxByKey[key] = len(out)
+		out = append(out, ListedServer{
+			URL:       addr,
+			Password:  pw,
+			Name:      serverDisplayName(entry.raw),
+			Directory: entry.directory,
+			Updated:   entry.updated,
+		})
 	}
 	return out, err
 }

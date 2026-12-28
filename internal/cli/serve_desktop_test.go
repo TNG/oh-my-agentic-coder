@@ -706,3 +706,40 @@ func TestDesktopServeExplainsSymlinkedDataFolder(t *testing.T) {
 		t.Errorf("stderr = %s", stderr)
 	}
 }
+
+func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode")
+	if err := os.MkdirAll(runeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	running := fakeOpenCode(t, 2, "alive-pw", "")
+	if _, err := opencodestate.RegisterDesktopServer(opencodestate.DesktopServer{
+		URL:       "http://127.0.0.1:4097",
+		Password:  "alive-pw",
+		Name:      "omac: " + filepath.Base(dir),
+		Directory: dir,
+		Instance:  "live-inst",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	alive := true
+	d, _ := listingServe(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if alive && r.URL.Host == "127.0.0.1:4097" {
+			return running.Client.Transport.RoundTrip(r)
+		}
+		return nil, errConnRefused
+	})}, dir)
+	if err := d.checkNotAlreadyServed(); err == nil || !strings.Contains(err.Error(), "already served for OpenCode Desktop") {
+		t.Fatalf("checkNotAlreadyServed() = %v; want already-served error", err)
+	}
+	// Once the previous server stops answering, launching a new one is allowed.
+	alive = false
+	if err := d.checkNotAlreadyServed(); err != nil {
+		t.Fatalf("checkNotAlreadyServed() after previous server died = %v; want nil", err)
+	}
+}
