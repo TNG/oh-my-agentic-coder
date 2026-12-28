@@ -64,6 +64,8 @@ for (const host of Object.keys(hosts)) {
     const lists = await run(t, host, {
       "servers/remote.json": server({ url: "https://example.test:4097" }),
       "servers/lan.json": server({ url: "http://192.168.1.2:4097" }),
+      "servers/port0.json": server({ url: "http://127.0.0.1:0" }),
+      "servers/port-high.json": server({ url: "http://127.0.0.1:65536" }),
       "servers/broken.json": "{",
       "servers/null.json": "null",
       "servers/bad id.json": server(),
@@ -84,10 +86,12 @@ for (const host of Object.keys(hosts)) {
       "servers/old.json": server({ name: "omac: old", updated: NOW - 46_000 }),
       "servers/new.json": server({ name: "omac: new", updated: NOW - 44_000 }),
       "servers/legacy.json": server({ name: "omac: legacy", updated: undefined }),
+      "servers/null-updated.json": server({ name: "omac: bad", updated: null }),
     })
     assert.deepEqual(lists[0].entries.map(e => [e.id, e.state, "http" in e]), [
       ["legacy", "ready", true],
       ["new", "ready", true],
+      ["null-updated", "stopped", false],
       ["old", "stopped", false],
     ])
   })
@@ -134,6 +138,14 @@ for (const host of Object.keys(hosts)) {
     ])
   })
 
+  test(`${host}: prefers the most recently updated ready file for a shared key`, async t => {
+    const lists = await run(t, host, {
+      "servers/a1.json": server({ key: "k1", name: "omac: older", url: "http://127.0.0.1:4097", updated: NOW - 10_000 }),
+      "servers/z9.json": server({ key: "k1", name: "omac: newer", url: "http://127.0.0.1:4098", updated: NOW - 1_000 }),
+    })
+    assert.deepEqual(lists[0].entries, [entry("k1", "omac: newer", "http://127.0.0.1:4098")])
+  })
+
   test(`${host}: sets the list again only when it changes`, async t => {
     const lists = await run(t, host, { "servers/a1.json": server() }, { polls: 3 })
     assert.equal(lists.length, 1)
@@ -157,6 +169,14 @@ test("shell (contract 1.21): lists nothing when the shell fails", async t => {
     override: s => ({ ...s, Process: { RunAsync: async () => ({ ok: false, code: 1, stdout: "", stderr: "boom", timedOut: false }) } }),
   })
   assert.deepEqual(lists, [{ ready: true, entries: [] }])
+})
+
+test("shell (contract 1.21): a raw NUL byte in one corrupt file does not drop later servers", async t => {
+  const lists = await run(t, "shell (contract 1.21)", {
+    "servers/a1.json": '{"bad":"\0"}',
+    "servers/b2.json": server({ name: "omac: valid", url: "http://127.0.0.1:4098" }),
+  })
+  assert.deepEqual(lists, [{ ready: true, entries: [entry("b2", "omac: valid", "http://127.0.0.1:4098")] }])
 })
 
 test("the manifest asks for the capabilities the plugin uses", () => {

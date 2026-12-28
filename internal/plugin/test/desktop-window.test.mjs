@@ -174,3 +174,41 @@ test("keeps polling when a read fails", async t => {
   for (let i = 0; i < 3; i++) await w.poll()
   assert.equal(w.drafts.length, 1)
 })
+
+test("retries opening a folder when Layout.OpenDraft throws", async t => {
+  const stores = {}
+  const dataDir = dataFolder(t, folder())
+  let calls = 0
+  const drafts = []
+  let wake = null
+  let dispose = () => {}
+  const services = {
+    System: { Now: () => NOW },
+    Servers: { Health: key => (key === "omac:a1" ? { healthy: true } : null) },
+    Layout: {
+      OpenDraft: spec => {
+        calls++
+        if (calls === 1) throw new Error("transient")
+        drafts.push(spec)
+      },
+      OpenProject: () => {},
+    },
+    Store: { Value: (name, def) => ({ Get: () => (name in stores ? stores[name] : def), Set: v => { stores[name] = v } }) },
+    ...hosts["data-file API"](dataDir),
+  }
+  const task = { spawn: f => { f() }, wait: () => new Promise(resolve => { wake = resolve }) }
+  const half = load("init.js", { task, console: { log() {}, warn() {} } })
+  half.setup({ GetService: name => services[name], Disposing: { Connect: f => { dispose = f } } })
+  const step = async () => {
+    for (let i = 0; i < 2000 && !wake; i++) await new Promise(resolve => setTimeout(resolve, 1))
+    await settle()
+  }
+  await step()
+  t.after(async () => { dispose(); if (wake) wake(0); await settle() })
+  for (let i = 0; i < 4; i++) {
+    const w = wake; wake = null; w(2); await step()
+  }
+  assert.equal(calls, 2)
+  assert.equal(drafts.length, 1)
+  assert.equal(stores.opened["omac:a1"], "/work/a")
+})

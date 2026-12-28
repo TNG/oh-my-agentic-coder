@@ -325,6 +325,54 @@ func TestExistingRuneDirs(t *testing.T) {
 	}
 }
 
+func TestInstallDesktopPluginReplacesMatchingSymlink(t *testing.T) {
+	dataDir := runeHome(t)
+	pluginDir := filepath.Join(dataDir, "plugins", plugin.DesktopPluginID)
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ext := filepath.Join(t.TempDir(), "ext_app.js")
+	if err := os.WriteFile(ext, plugin.DesktopPluginFiles()["app.js"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	appPath := filepath.Join(pluginDir, "app.js")
+	if err := os.Symlink(ext, appPath); err != nil {
+		t.Fatal(err)
+	}
+	written, err := InstallDesktopPlugin()
+	if err != nil {
+		t.Fatalf("InstallDesktopPlugin: %v", err)
+	}
+	if len(written) != 1 {
+		t.Fatalf("written = %v, want 1", written)
+	}
+	fi, err := os.Lstat(appPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.Mode().IsRegular() {
+		t.Errorf("app.js mode = %v, want regular file (symlink should be replaced)", fi.Mode())
+	}
+}
+
+func TestExistingRuneDirsDeduplicatesSymlinkedXDG(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	realShare := filepath.Join(home, ".local", "share")
+	if err := os.MkdirAll(filepath.Join(realShare, "rune-opencode.stable"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkShare := filepath.Join(t.TempDir(), "xdg-data")
+	if err := os.Symlink(realShare, linkShare); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", linkShare)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if got := existingRuneDirs(home); len(got) != 1 {
+		t.Errorf("existingRuneDirs = %v, want 1 deduplicated store", got)
+	}
+}
+
 // A machine that has had every Desktop generation gets the server in each,
 // and loses it from each when omac serve stops.
 func TestRegisterDesktopServerInEveryGeneration(t *testing.T) {

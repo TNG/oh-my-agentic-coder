@@ -100,8 +100,14 @@ func newDesktopServe(env *Env, h config.Harness, noInner bool, workdirFlag strin
 	}, nil
 }
 
-// sameDir reports whether path names the symlink-resolved directory dir.
+// sameDir reports whether path names the same directory as dir (including
+// symlink aliases and case variants on case-insensitive volumes).
 func sameDir(path, dir string) bool {
+	if fi1, err := os.Stat(path); err == nil {
+		if fi2, err := os.Stat(dir); err == nil {
+			return os.SameFile(fi1, fi2)
+		}
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return false
@@ -317,9 +323,9 @@ func (d *desktopServe) beat(ctx context.Context) {
 // register lists the server in the Desktop and reports whether a Desktop
 // 2.6+ store was written, which needs beat.
 func (d *desktopServe) register() bool {
-	installed, err := opencodestate.InstallDesktopPlugin()
-	if err != nil {
-		fmt.Fprintln(d.stderr, "omac serve: install omac's plugin in OpenCode Desktop:", err)
+	installed, installErr := opencodestate.InstallDesktopPlugin()
+	if installErr != nil {
+		fmt.Fprintln(d.stderr, "omac serve: install omac's plugin in OpenCode Desktop:", installErr)
 	}
 	for _, dir := range installed {
 		fmt.Fprintf(d.stderr, "omac serve: installed omac's plugin for OpenCode Desktop 2.6+ in %s; restart OpenCode Desktop and enable the plugin when it asks, so it lists omac's servers\n", dir)
@@ -335,6 +341,11 @@ func (d *desktopServe) register() bool {
 		return false
 	}
 	d.listed.Store(true)
+	if installErr != nil && listing.Plugin {
+		fmt.Fprintf(d.stderr, "omac serve: wrote server entry for %q (%s) with %s, but installing omac's Desktop 2.6+ plugin failed (see above), so OpenCode Desktop 2.6+ will not list it until that is fixed\n",
+			d.server.Name, d.server.URL, d.server.Directory)
+		return listing.Plugin
+	}
 	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6 and later show it within seconds once omac's plugin is enabled (Settings › Extensions › Plugins), older versions after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
 		d.server.Name, d.server.URL, d.server.Directory)
 	return listing.Plugin
@@ -345,6 +356,10 @@ func (d *desktopServe) register() bool {
 func (d *desktopServe) explainNoDesktop() {
 	if links := opencodestate.SymlinkedDesktopDirs(); len(links) > 0 {
 		fmt.Fprintf(d.stderr, "omac serve: OpenCode Desktop's data folder %s is a symbolic link, and omac does not write through links, so %s is not listed there. To list it, replace the link with the folder it points to, then restart omac serve\n", strings.Join(links, ", "), d.server.URL)
+		return
+	}
+	if os.Getenv("WSL_DISTRO_NAME") != "" {
+		fmt.Fprintf(d.stderr, "omac serve: found no Linux OpenCode Desktop data inside WSL2, and omac cannot list servers automatically in Windows OpenCode Desktop, so %s is not listed there. Restart omac serve with OMAC_SERVE_PASSWORD set and add %s manually in OpenCode Desktop\n", d.server.URL, d.server.URL)
 		return
 	}
 	fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)

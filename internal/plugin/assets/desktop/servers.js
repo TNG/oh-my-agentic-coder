@@ -9,17 +9,28 @@
 const FILE = /^([A-Za-z0-9-]{1,64})\.json$/;
 const KEY = /^[A-Za-z0-9-]{1,64}$/;
 // omac serves on loopback only; anything else in a file is not omac's.
-const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/;
+const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:([0-9]{1,5})$/;
 const MAX_FILE_BYTES = 65536;
 // Three missed renewals by omac serve.
 const STALE_MS = 45000;
 
-// Prints each server file as <name> NUL <content> NUL. Symlinks are skipped.
+// Prints each server file as <name> NUL <content> NUL. Symlinks are skipped,
+// and raw NUL bytes are stripped from file content so one corrupt file cannot
+// desynchronize framing for subsequent files.
 const LIST_SCRIPT =
     'cd -- "$1" 2>/dev/null || exit 0\n' +
     "for f in *.json; do\n" +
-    '  if [ -f "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; head -c ' + MAX_FILE_BYTES + ' -- "$f"; printf "\\0"; fi\n' +
+    '  if [ -f "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; head -c ' + MAX_FILE_BYTES + ' -- "$f" | tr -d "\\0"; printf "\\0"; fi\n' +
     "done\n";
+
+function isValidLoopbackURL(url) {
+    const m = LOOPBACK_URL.exec(url);
+    if (m === null) {
+        return false;
+    }
+    const port = Number(m[1]);
+    return port >= 1 && port <= 65535;
+}
 
 // fileId, the file's name without ".json", is the id of a file without a
 // "key", as earlier omac versions wrote them.
@@ -30,7 +41,7 @@ function parseServer(fileId, text, nowMs) {
     } catch (_) {
         return null;
     }
-    if (v === null || typeof v !== "object" || typeof v.url !== "string" || !LOOPBACK_URL.test(v.url)) {
+    if (v === null || typeof v !== "object" || typeof v.url !== "string" || !isValidLoopbackURL(v.url)) {
         return null;
     }
     const id = typeof v.key === "string" && KEY.test(v.key) ? v.key : fileId;
@@ -41,10 +52,12 @@ function parseServer(fileId, text, nowMs) {
     const name = typeof v.name === "string" && v.name !== "" ? v.name : v.url;
     const directory = typeof v.directory === "string" ? v.directory : "";
     const project = typeof v.project === "string" ? v.project : "";
-    if (typeof v.updated === "number" && nowMs - v.updated > STALE_MS) {
-        return { entry: { id, name, label: "omac", state: "stopped" }, directory, project };
+    const hasUpdated = v.updated !== undefined;
+    const updated = typeof v.updated === "number" && Number.isFinite(v.updated) ? v.updated : -Infinity;
+    if (hasUpdated && (!Number.isFinite(updated) || nowMs - updated > STALE_MS)) {
+        return { entry: { id, name, label: "omac", state: "stopped" }, directory, project, updated };
     }
-    return { entry: { id, name, label: "omac", state: "ready", http }, directory, project };
+    return { entry: { id, name, label: "omac", state: "ready", http }, directory, project, updated };
 }
 
 // Reads the server files with the data-file API of Desktop 2.6.4 and later
@@ -85,8 +98,9 @@ function reader(ctx) {
 }
 
 // The servers in one read, by id: { entry, directory, project }. Of several
-// files with one id, a running server wins over a stopped one, and else the
-// file whose name sorts first, so the choice does not change between polls.
+// files with one id, a running server wins over a stopped one; among running
+// servers, the most recently updated file wins, with filename order breaking
+// ties so the choice does not change between polls.
 function serversIn(files, nowMs) {
     const servers = {};
     const sorted = files.slice().sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -100,7 +114,11 @@ function serversIn(files, nowMs) {
             continue;
         }
         const seen = servers[server.entry.id];
-        if (seen === undefined || (seen.entry.state !== "ready" && server.entry.state === "ready")) {
+        if (
+            seen === undefined ||
+            (seen.entry.state !== "ready" && server.entry.state === "ready") ||
+            (seen.entry.state === "ready" && server.entry.state === "ready" && server.updated > seen.updated)
+        ) {
             servers[server.entry.id] = server;
         }
     }
