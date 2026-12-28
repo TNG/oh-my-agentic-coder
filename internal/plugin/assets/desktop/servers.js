@@ -1,9 +1,13 @@
 // Reads the server files that `omac serve --for-opencode-desktop` keeps in
-// this plugin's data folder, servers/<id>.json: {"name", "url", "password",
-// "directory", "project", "updated"}. omac serve renews "updated" (Unix
-// milliseconds) every 15 seconds and removes the file when it stops.
+// this plugin's data folder, one per omac serve, servers/<instance>.json:
+// {"key", "name", "url", "password", "directory", "project", "updated"}.
+// omac serve renews "updated" (Unix milliseconds) every 15 seconds and
+// removes the file when it stops. "key" is the server's id here; it follows
+// the folder, so files of one folder, such as one that a crashed omac serve
+// left, share it.
 
 const FILE = /^([A-Za-z0-9-]{1,64})\.json$/;
+const KEY = /^[A-Za-z0-9-]{1,64}$/;
 // omac serves on loopback only; anything else in a file is not omac's.
 const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/;
 const MAX_FILE_BYTES = 65536;
@@ -17,7 +21,9 @@ const LIST_SCRIPT =
     '  if [ -f "$f" ] && [ ! -L "$f" ]; then printf "%s\\0" "$f"; head -c ' + MAX_FILE_BYTES + ' -- "$f"; printf "\\0"; fi\n' +
     "done\n";
 
-function parseServer(id, text, nowMs) {
+// fileId, the file's name without ".json", is the id of a file without a
+// "key", as earlier omac versions wrote them.
+function parseServer(fileId, text, nowMs) {
     let v;
     try {
         v = JSON.parse(text);
@@ -27,6 +33,7 @@ function parseServer(id, text, nowMs) {
     if (v === null || typeof v !== "object" || typeof v.url !== "string" || !LOOPBACK_URL.test(v.url)) {
         return null;
     }
+    const id = typeof v.key === "string" && KEY.test(v.key) ? v.key : fileId;
     const http = { url: v.url };
     if (typeof v.password === "string" && v.password !== "") {
         http.password = v.password;
@@ -44,17 +51,9 @@ function parseServer(id, text, nowMs) {
 // (contract 1.22). Returns [name, text] pairs.
 async function readWithDataFiles(App) {
     const entries = (await App.ListDataDirAsync("servers")) || [];
-    const out = [];
-    for (const e of entries) {
-        if (e.isDir || !FILE.test(e.name)) {
-            continue;
-        }
-        const text = await App.ReadDataFileAsync("servers/" + e.name);
-        if (typeof text === "string") {
-            out.push([e.name, text]);
-        }
-    }
-    return out;
+    const names = entries.filter((e) => !e.isDir && FILE.test(e.name)).map((e) => e.name);
+    const texts = await Promise.all(names.map((name) => App.ReadDataFileAsync("servers/" + name)));
+    return names.map((name, i) => [name, texts[i]]).filter(([, text]) => typeof text === "string");
 }
 
 // Reads the server files through /bin/sh, for Desktop 2.6.0 to 2.6.3,
@@ -85,17 +84,24 @@ function reader(ctx) {
     return () => readWithShell(App, ctx.GetService("Process"));
 }
 
-// The servers in one read, by id: { entry, directory, project }.
+// The servers in one read, by id: { entry, directory, project }. Of several
+// files with one id, a running server wins over a stopped one, and else the
+// file whose name sorts first, so the choice does not change between polls.
 function serversIn(files, nowMs) {
     const servers = {};
-    for (const [name, text] of files) {
+    const sorted = files.slice().sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const [name, text] of sorted) {
         const m = FILE.exec(name);
-        if (m === null || servers[m[1]]) {
+        if (m === null) {
             continue;
         }
         const server = parseServer(m[1], text, nowMs);
-        if (server !== null) {
-            servers[m[1]] = server;
+        if (server === null) {
+            continue;
+        }
+        const seen = servers[server.entry.id];
+        if (seen === undefined || (seen.entry.state !== "ready" && server.entry.state === "ready")) {
+            servers[server.entry.id] = server;
         }
     }
     return servers;

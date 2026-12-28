@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
+	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 )
 
 // runeHome isolates HOME and returns a Desktop 2.6+ data dir in it.
@@ -67,14 +68,14 @@ func fixClock(t *testing.T, ms int64) {
 func TestRegisterDesktopServerWritesRuneServerFile(t *testing.T) {
 	dataDir := runeHome(t)
 	fixClock(t, 1_000)
-	written, err := RegisterDesktopServer(testServer("/work/proj"))
-	if err != nil || !reflect.DeepEqual(written, []string{runeServersDir(dataDir)}) {
-		t.Fatalf("RegisterDesktopServer = %v, %v", written, err)
+	listing, err := RegisterDesktopServer(testServer("/work/proj"))
+	if err != nil || !reflect.DeepEqual(listing, Listing{Stores: []string{runeServersDir(dataDir)}, Plugin: true}) {
+		t.Fatalf("RegisterDesktopServer = %+v, %v", listing, err)
 	}
 	files := readServerFiles(t, dataDir)
-	name := runeServerID(runeServerFile{Directory: "/work/proj"}) + ".json"
+	name := "inst-1.json"
 	// assets/desktop/servers.js reads exactly these fields.
-	want := map[string]any{"name": DesktopServerNamePrefix + "proj", "url": testURL, "password": "pw", "directory": "/work/proj", "project": "prj_1", "updated": float64(1_000)}
+	want := map[string]any{"key": runeServerKey(testServer("/work/proj")), "name": DesktopServerNamePrefix + "proj", "url": testURL, "password": "pw", "directory": "/work/proj", "project": "prj_1", "updated": float64(1_000)}
 	if !reflect.DeepEqual(files, map[string]map[string]any{name: want}) {
 		t.Fatalf("server files = %v, want %s: %v", files, name, want)
 	}
@@ -98,30 +99,136 @@ func TestRegisterDesktopServerWritesRuneServerFile(t *testing.T) {
 	}
 }
 
-// A folder keeps its file, and so its place in the Desktop, when omac
-// serves it on another port the next time.
-func TestRuneServerFileFollowsTheFolder(t *testing.T) {
-	dataDir := runeHome(t)
+// A folder keeps its key, and so its place in the Desktop, when omac
+// serves it on another port the next time; another folder gets another.
+func TestRuneServerKeyFollowsTheFolder(t *testing.T) {
 	first := testServer("/work/proj")
-	other := testServer("/work/other")
-	other.URL = "http://127.0.0.1:4098"
-	for _, s := range []DesktopServer{first, other} {
+	again := first
+	again.URL = "http://127.0.0.1:4099"
+	if runeServerKey(first) != runeServerKey(again) {
+		t.Error("the key changed with the port")
+	}
+	if runeServerKey(first) == runeServerKey(testServer("/work/other")) {
+		t.Error("two folders share a key")
+	}
+}
+
+// Each omac serve writes only its own file: a later one on the same port,
+// as after a crash or a reboot left the first one's file behind, or in the
+// same folder, neither takes over nor changes the earlier file.
+func TestRuneServerFilePerInstance(t *testing.T) {
+	dataDir := runeHome(t)
+	fixClock(t, 1_000)
+	crashed := testServer("/work/a")
+	if _, err := RegisterDesktopServer(crashed); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 2_000)
+	samePort := testServer("/work/b")
+	samePort.Instance, samePort.Password = "inst-2", "pw2"
+	sameFolder := testServer("/work/a")
+	sameFolder.Instance, sameFolder.URL = "inst-3", "http://127.0.0.1:4098"
+	for _, s := range []DesktopServer{samePort, sameFolder} {
 		if _, err := RegisterDesktopServer(s); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := RemoveDesktopServer(first.URL, first.Password); err != nil {
-		t.Fatal(err)
-	}
-	again := first
-	again.URL = "http://127.0.0.1:4099"
-	if _, err := RegisterDesktopServer(again); err != nil {
-		t.Fatal(err)
-	}
 	files := readServerFiles(t, dataDir)
-	name := runeServerID(runeServerFile{Directory: "/work/proj"}) + ".json"
-	if len(files) != 2 || files[name]["url"] != again.URL {
-		t.Errorf("server files = %v; want %s at %s beside the other folder's", files, name, again.URL)
+	if len(files) != 3 {
+		t.Fatalf("server files = %v, want one per omac serve", files)
+	}
+	if f := files["inst-1.json"]; f["directory"] != "/work/a" || f["updated"] != float64(1_000) || f["key"] != runeServerKey(crashed) {
+		t.Errorf("the first file changed: %v", f)
+	}
+	if files["inst-2.json"]["key"] == files["inst-1.json"]["key"] {
+		t.Error("two folders served on one port share a key")
+	}
+	if files["inst-3.json"]["key"] != files["inst-1.json"]["key"] {
+		t.Error("two omac serve runs in one folder got different keys")
+	}
+
+	if err := RemoveDesktopServer(samePort.URL, samePort.Password); err != nil {
+		t.Fatal(err)
+	}
+	if files := readServerFiles(t, dataDir); len(files) != 2 || files["inst-2.json"] != nil {
+		t.Errorf("server files after removing one = %v; want the others kept", files)
+	}
+}
+
+// A server file that cannot be read hides neither the other servers nor
+// stops their refresh.
+func TestRuneStoreSkipsUnreadableFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	dataDir := runeHome(t)
+	fixClock(t, 1_000)
+	s := testServer("/work/proj")
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runeServersDir(dataDir), "locked.json"), []byte("{}"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if listed, err := OmacDesktopServers(); err != nil || len(listed) != 1 {
+		t.Errorf("OmacDesktopServers = %+v, %v; want the readable server", listed, err)
+	}
+	fixClock(t, 5_000)
+	if err := RefreshDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if got := readReadableServerFiles(t, dataDir)["inst-1.json"]["updated"]; got != float64(5_000) {
+		t.Errorf("updated = %v, want 5000", got)
+	}
+}
+
+// readReadableServerFiles is readServerFiles that skips files it cannot
+// read or parse.
+func readReadableServerFiles(t *testing.T, dataDir string) map[string]map[string]any {
+	t.Helper()
+	out := map[string]map[string]any{}
+	entries, _ := os.ReadDir(runeServersDir(dataDir))
+	for _, e := range entries {
+		raw, err := os.ReadFile(filepath.Join(runeServersDir(dataDir), e.Name()))
+		if err != nil {
+			continue
+		}
+		var v map[string]any
+		if json.Unmarshal(raw, &v) == nil {
+			out[e.Name()] = v
+		}
+	}
+	return out
+}
+
+// The heartbeat takes no lock, so another omac process holding the
+// Desktop lock cannot hold up omac serve's heartbeat.
+func TestRefreshDesktopServerTakesNoLock(t *testing.T) {
+	runeHome(t)
+	s := testServer("/work/proj")
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	dir := registry.GlobalDir()
+	locked, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	go func() {
+		_ = registry.WithLockAt(dir, filepath.Join(dir, "opencode-desktop.lock"), func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	done := make(chan error, 1)
+	go func() { done <- RefreshDesktopServer(s) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RefreshDesktopServer waits for the Desktop lock")
 	}
 }
 
@@ -159,6 +266,20 @@ func TestInstallDesktopPlugin(t *testing.T) {
 	}
 	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 1 {
 		t.Errorf("InstallDesktopPlugin after an edit = %v, %v; want the plugin restored", installed, err)
+	}
+}
+
+// A plugin that could be written only in part is reported by its error,
+// not as installed and ready to enable.
+func TestInstallDesktopPluginHalfWritten(t *testing.T) {
+	dataDir := runeHome(t)
+	dir := filepath.Join(dataDir, "plugins", plugin.DesktopPluginID)
+	if err := os.MkdirAll(filepath.Join(dir, "app.js"), 0o755); err != nil {
+		t.Fatal(err) // a folder in place of a file, which no write replaces
+	}
+	installed, err := InstallDesktopPlugin()
+	if err == nil || len(installed) != 0 {
+		t.Errorf("InstallDesktopPlugin = %v, %v; want an error and nothing installed", installed, err)
 	}
 }
 
@@ -216,10 +337,10 @@ func TestRegisterDesktopServerInEveryGeneration(t *testing.T) {
 	v1File, _ := writeV1Record(t, electronDir, map[string]any{})
 	db := createStateDB(t, filepath.Join(electronDir, desktopV2Database))
 
-	written, err := RegisterDesktopServer(testServer("/work/proj"))
-	want := []string{filepath.Join(electronDir, desktopV2Database), v1File, runeServersDir(runeDir)}
-	if err != nil || !reflect.DeepEqual(written, want) {
-		t.Fatalf("RegisterDesktopServer = %v, %v; want %v", written, err, want)
+	listing, err := RegisterDesktopServer(testServer("/work/proj"))
+	want := Listing{Stores: []string{runeServersDir(runeDir), filepath.Join(electronDir, desktopV2Database), v1File}, Plugin: true}
+	if err != nil || !reflect.DeepEqual(listing, want) {
+		t.Fatalf("RegisterDesktopServer = %+v, %v; want %+v", listing, err, want)
 	}
 	rec, _ := readJSONFileRecord(t, v1File)
 	assertRegistered(t, rec, "/work/proj")
@@ -256,12 +377,12 @@ func TestRegisterDesktopServerDespiteABrokenStore(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(electronDir, desktopNamespace), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	written, err := RegisterDesktopServer(testServer("/work/proj"))
+	listing, err := RegisterDesktopServer(testServer("/work/proj"))
 	if err == nil || !strings.Contains(err.Error(), desktopNamespace) {
 		t.Errorf("error = %v, want one naming the broken store", err)
 	}
-	if !reflect.DeepEqual(written, []string{runeServersDir(runeDir)}) || len(readServerFiles(t, runeDir)) != 1 {
-		t.Errorf("written = %v; want the Desktop 2.6+ store", written)
+	if !reflect.DeepEqual(listing.Stores, []string{runeServersDir(runeDir)}) || len(readServerFiles(t, runeDir)) != 1 {
+		t.Errorf("listing = %+v; want the Desktop 2.6+ store", listing)
 	}
 }
 
@@ -281,33 +402,49 @@ func TestRuneServerFileIsOneLine(t *testing.T) {
 	}
 }
 
-// The ids name files the plugin accepts (assets/desktop/servers.js: FILE).
-func TestRuneServerIDShape(t *testing.T) {
-	for _, f := range []runeServerFile{{Directory: "/work/proj"}, {URL: testURL}, {}} {
-		id := runeServerID(f)
-		if len(id) != 16 || strings.Trim(id, "0123456789abcdef") != "" {
-			t.Errorf("runeServerID(%+v) = %q", f, id)
+// Keys and instances have the shape the plugin accepts
+// (assets/desktop/servers.js: KEY, FILE); another instance is refused, so
+// it cannot name a file outside the servers folder.
+func TestRuneServerKeyAndInstanceShape(t *testing.T) {
+	for _, s := range []DesktopServer{{Directory: "/work/proj"}, {URL: testURL}, {}} {
+		if key := runeServerKey(s); len(key) != 16 || strings.Trim(key, "0123456789abcdef") != "" {
+			t.Errorf("runeServerKey(%+v) = %q", s, key)
 		}
+	}
+	instance, err := NewDesktopInstance()
+	if err != nil || !runeInstancePattern.MatchString(instance) {
+		t.Errorf("NewDesktopInstance = %q, %v", instance, err)
+	}
+	if other, _ := NewDesktopInstance(); other == instance {
+		t.Error("NewDesktopInstance returned the same instance twice")
+	}
+	dataDir := runeHome(t)
+	for _, bad := range []string{"", "../x", "a/b", "a.b"} {
+		s := testServer("/work/proj")
+		s.Instance = bad
+		if _, err := RegisterDesktopServer(s); err == nil {
+			t.Errorf("instance %q accepted", bad)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dataDir, "plugin-data", plugin.DesktopPluginID)); len(entries) > 1 {
+		t.Errorf("wrote %v", entries)
 	}
 }
 
-// omac serve refreshes only its own entry's timestamp; another server's
-// file, and a server with another password, stay as they are.
+// omac serve refreshes only its own file's timestamp; another server's
+// file stays as it is.
 func TestRefreshDesktopServer(t *testing.T) {
 	dataDir := runeHome(t)
 	fixClock(t, 1_000)
 	other := testServer("/work/other")
-	other.URL = "http://127.0.0.1:4098"
+	other.URL, other.Instance = "http://127.0.0.1:4098", "inst-2"
 	for _, s := range []DesktopServer{testServer("/work/proj"), other} {
 		if _, err := RegisterDesktopServer(s); err != nil {
 			t.Fatal(err)
 		}
 	}
 	fixClock(t, 5_000)
-	if err := RefreshDesktopServer(testURL, "pw"); err != nil {
-		t.Fatal(err)
-	}
-	if err := RefreshDesktopServer(other.URL, "not its password"); err != nil {
+	if err := RefreshDesktopServer(testServer("/work/proj")); err != nil {
 		t.Fatal(err)
 	}
 	updated := map[string]float64{}
@@ -328,7 +465,7 @@ func TestRefreshDesktopServerAfterRemoval(t *testing.T) {
 	if err := RemoveDesktopServer(testURL, "pw"); err != nil {
 		t.Fatal(err)
 	}
-	if err := RefreshDesktopServer(testURL, "pw"); err != nil {
+	if err := RefreshDesktopServer(testServer("/work/proj")); err != nil {
 		t.Fatal(err)
 	}
 	if files := readServerFiles(t, dataDir); len(files) != 0 {

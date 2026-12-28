@@ -16,7 +16,7 @@ import (
 const testURL = "http://127.0.0.1:4097"
 
 func testServer(dir string) DesktopServer {
-	return DesktopServer{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: dir, ProjectID: "prj_1"}
+	return DesktopServer{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: dir, ProjectID: "prj_1", Instance: "inst-1"}
 }
 
 // desktopHome isolates HOME and returns the stable Desktop data dir in it.
@@ -136,9 +136,9 @@ func TestDesktopServerJSONFileStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	written, err := RegisterDesktopServer(testServer("/work/proj"))
-	if err != nil || !reflect.DeepEqual(written, []string{file}) {
-		t.Fatalf("RegisterDesktopServer = %v, %v", written, err)
+	listing, err := RegisterDesktopServer(testServer("/work/proj"))
+	if err != nil || !reflect.DeepEqual(listing, Listing{Stores: []string{file}}) {
+		t.Fatalf("RegisterDesktopServer = %+v, %v", listing, err)
 	}
 	rec, top := readJSONFileRecord(t, file)
 	assertRegistered(t, rec, "/work/proj")
@@ -249,9 +249,9 @@ func TestDesktopServerNoDesktop(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
-	written, err := RegisterDesktopServer(testServer("/work/proj"))
-	if err != nil || len(written) != 0 {
-		t.Errorf("RegisterDesktopServer = %v, %v; want nothing written", written, err)
+	listing, err := RegisterDesktopServer(testServer("/work/proj"))
+	if err != nil || len(listing.Stores) != 0 || listing.Plugin {
+		t.Errorf("RegisterDesktopServer = %+v, %v; want nothing written", listing, err)
 	}
 }
 

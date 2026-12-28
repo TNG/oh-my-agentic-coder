@@ -39,6 +39,31 @@ func existingDirs(home string, appIDs []string, candidates func(home, appID stri
 	return out
 }
 
+// SymlinkedDesktopDirs returns the Desktop data dirs (of every generation)
+// that are symlinks, which omac skips (see existingDirs), so a caller can
+// tell why it found no Desktop.
+func SymlinkedDesktopDirs() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	check := func(appIDs []string, candidates func(home, appID string) []string) {
+		for _, appID := range appIDs {
+			for _, dir := range candidates(home, appID) {
+				if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 && !seen[dir] {
+					seen[dir] = true
+					out = append(out, dir)
+				}
+			}
+		}
+	}
+	check(desktopAppIDs, desktopDataCandidates)
+	check(runeAppIDs, runeDataCandidates)
+	return out
+}
+
 // desktopDataCandidates lists where the Desktop (an Electron app) may keep
 // its data: Electron's userData, which is ~/Library/Application Support/<id>
 // on macOS and $XDG_CONFIG_HOME (~/.config)/<id> on Linux, plus the XDG data

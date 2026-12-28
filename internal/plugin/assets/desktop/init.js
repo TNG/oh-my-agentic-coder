@@ -51,10 +51,16 @@ module.exports = plugin.defineWindow((ctx) => {
 
     async function check(nowSeconds) {
         const servers = serversIn(await read(), System.Now());
+        for (const key of Object.keys(healthySince)) {
+            if (servers[key.slice("omac:".length)] === undefined) {
+                delete healthySince[key];
+            }
+        }
         for (const id of Object.keys(servers)) {
             const s = servers[id];
             const f = { key: "omac:" + id, name: s.entry.name, directory: s.directory, project: s.project };
             if (s.entry.state !== "ready" || f.directory === "" || isOpened(f)) {
+                delete healthySince[f.key];
                 continue;
             }
             const health = Servers.Health(f.key);
@@ -65,8 +71,11 @@ module.exports = plugin.defineWindow((ctx) => {
             if (healthySince[f.key] === undefined) {
                 healthySince[f.key] = nowSeconds;
             }
+            // One folder per poll: opening several at once would switch the
+            // window to each server in turn or stack Add project pickers.
             if (nowSeconds - healthySince[f.key] >= OPEN_DELAY_SECONDS) {
                 open(f);
+                return;
             }
         }
     }

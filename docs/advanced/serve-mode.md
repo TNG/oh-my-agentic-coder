@@ -70,11 +70,12 @@ Desktop version:
   lists two capabilities: `servers`, to list the servers, and `process`.
   Desktop 2.6.0 to 2.6.3 give a plugin no other way to read its own data
   folder, so on those versions the plugin runs `/bin/sh` to read it; later
-  versions need no process. Confirm the dialog. From then on, omac writes
-  each running server to the plugin's data folder
-  (`plugin-data/omac/servers`), and the Desktop shows or drops it within a
-  few seconds, without a reload. The Desktop asks again after an omac update
-  changes the plugin. To check that the plugin runs, start the Desktop with
+  versions need no process. Confirm the dialog. From then on, each running
+  `omac serve` writes its own file to the plugin's data folder
+  (`plugin-data/omac/servers`), and the Desktop shows or drops the server
+  within a few seconds, without a reload. If you chose *Not now*, enable the
+  plugin in Settings › Extensions › Plugins. The Desktop asks again after an
+  omac update changes the plugin. To check that the plugin runs, start the Desktop with
   `--plugin-index`, or look in Settings › Extensions › Plugins.
 - **The folder under the server (2.6 and later):** the Desktop lists a
   server's folder only after it was opened there, and a plugin cannot add it
@@ -90,7 +91,8 @@ Desktop version:
   From then on the Desktop lists the folder under the server, also after
   restarts and on other ports, because omac names the server after the
   folder. The plugin does this only once per folder: a folder you close in
-  the Desktop stays closed. If the folder does not appear, add it once
+  the Desktop stays closed. With several `omac serve` running, it opens one
+  folder at a time, a few seconds apart. If the folder does not appear, add it once
   through the server's Add project.
 
 - **Desktop 1.2.16 up to 2.5** keep their data in
@@ -118,8 +120,10 @@ Things to know:
   a running `omac serve` renews its entry every 15 seconds. Run
   `omac desktop cleanup` to remove every entry whose server no longer runs
   (`--dry-run` only lists them); in a Desktop up to 2.5, reload the window
-  afterwards. The next `omac serve --for-opencode-desktop` in the same folder
-  (2.6 and later) or on the same port (up to 2.5) also replaces it.
+  afterwards. In Desktop 2.6 and later, the next
+  `omac serve --for-opencode-desktop` in the same folder takes the stopped
+  entry's place in the list; in Desktop up to 2.5, the next one on the same
+  port replaces it.
 - Desktop 2.6 and later: omac's plugin checks for servers every 2 seconds. It
   drops a server only after two checks in a row miss it, so a stopped
   `omac serve` leaves the Desktop within about 4 seconds, and a single failed

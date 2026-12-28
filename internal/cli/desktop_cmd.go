@@ -111,7 +111,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		fmt.Fprintf(out, "removed  %q (%s): %s\n", s.Name, s.URL, reason)
 	}
 	if removed > 0 {
-		fmt.Fprintln(out, "Reload the OpenCode Desktop window (Cmd+R, or Ctrl+R on Linux) to see the change.")
+		fmt.Fprintln(out, "OpenCode Desktop 2.6 and later drop the removed servers within seconds; in older versions, reload the window (Cmd+R, or Ctrl+R on Linux) to see the change.")
 	}
 	return err
 }

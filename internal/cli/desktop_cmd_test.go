@@ -138,4 +138,7 @@ func TestCleanupDesktopServersInDesktop26(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(servers, "running.json")); err != nil {
 		t.Errorf("running server's file removed: %v\n%s", err, out.String())
 	}
+	if !strings.Contains(out.String(), "2.6 and later drop the removed servers within seconds; in older versions, reload") {
+		t.Errorf("output does not limit the reload to older Desktops:\n%s", out.String())
+	}
 }

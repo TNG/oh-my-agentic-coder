@@ -119,6 +119,21 @@ for (const host of Object.keys(hosts)) {
     assert.deepEqual(lists.map(l => l.entries.map(e => e.id)), [["a1"]])
   })
 
+  test(`${host}: lists a server under its key, one entry per key`, async t => {
+    const lists = await run(t, host, {
+      "servers/c3.json": server({ key: "k1", name: "omac: crashed", updated: NOW - 60_000 }),
+      "servers/d4.json": server({ key: "k1", name: "omac: running", url: "http://127.0.0.1:4098" }),
+      "servers/e5.json": server({ key: "k2", name: "omac: second" }),
+      "servers/f6.json": server({ key: "k2", name: "omac: third" }),
+      "servers/g7.json": server({ key: "not a key", name: "omac: old file" }),
+    })
+    assert.deepEqual(lists[0].entries.map(e => [e.id, e.name, e.state]), [
+      ["g7", "omac: old file", "ready"],
+      ["k1", "omac: running", "ready"],
+      ["k2", "omac: second", "ready"],
+    ])
+  })
+
   test(`${host}: sets the list again only when it changes`, async t => {
     const lists = await run(t, host, { "servers/a1.json": server() }, { polls: 3 })
     assert.equal(lists.length, 1)

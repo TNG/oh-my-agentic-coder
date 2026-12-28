@@ -364,7 +364,7 @@ func listingServe(t *testing.T, client *http.Client, dir string) (*desktopServe,
 		client:     client,
 		poll:       time.Millisecond,
 		removeWait: 10 * time.Second,
-		server:     opencodestate.DesktopServer{URL: "http://127.0.0.1:4097", Password: "pw", Name: testServerName(dir), Directory: dir},
+		server:     opencodestate.DesktopServer{URL: "http://127.0.0.1:4097", Password: "pw", Name: testServerName(dir), Directory: dir, Instance: "test-instance"},
 	}
 	return d, &stderr
 }
@@ -496,8 +496,8 @@ func TestDesktopServeStopBeforeServerAnswers(t *testing.T) {
 	d.start()
 	<-probed
 	d.stop()
-	if data := readFile(t, file); data != "{}" || d.listed {
-		t.Errorf("store changed (listed: %v): %s", d.listed, data)
+	if data := readFile(t, file); data != "{}" || d.listed.Load() {
+		t.Errorf("store changed (listed: %v): %s", d.listed.Load(), data)
 	}
 }
 
@@ -663,5 +663,46 @@ func TestDesktopServeRefreshesDesktop26Entry(t *testing.T) {
 	d.stop()
 	if got := updated(); got != 0 {
 		t.Errorf("server file still there after stop (updated %v)", got)
+	}
+}
+
+// Only a Desktop 2.6+ entry needs the heartbeat; with only older Desktops,
+// omac serve does not start it, so it never takes their lock or opens
+// their database for nothing.
+func TestDesktopServeBeatsOnlyForDesktop26(t *testing.T) {
+	desktopV1Store(t)
+	dir := t.TempDir()
+	d, stderr := listingServe(t, nil, dir)
+	if d.register() {
+		t.Errorf("register asked for a heartbeat without a Desktop 2.6+:\n%s", stderr)
+	}
+	home, _ := os.UserHomeDir()
+	if err := os.MkdirAll(filepath.Join(home, "Library", "Application Support", "rune-opencode"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !d.register() {
+		t.Errorf("register asked for no heartbeat with a Desktop 2.6+:\n%s", stderr)
+	}
+}
+
+// A Desktop data folder that is a symlink is named as the reason the
+// server is not listed, instead of asking to open the Desktop once.
+func TestDesktopServeExplainsSymlinkedDataFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	support := filepath.Join(home, "Library", "Application Support")
+	if err := os.MkdirAll(support, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(support, "rune-opencode.stable")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	d, stderr := listingServe(t, nil, t.TempDir())
+	d.register()
+	if !strings.Contains(stderr.String(), link+" is a symbolic link") || strings.Contains(stderr.String(), "open OpenCode Desktop once") {
+		t.Errorf("stderr = %s", stderr)
 	}
 }

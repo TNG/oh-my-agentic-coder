@@ -125,6 +125,34 @@ test("opens another folder served under a key it opened before", async t => {
   assert.equal(w.drafts.length, 1)
 })
 
+test("opens one folder per poll", async t => {
+  const w = await window(t, {
+    files: {
+      ...folder(),
+      "servers/b1.json": server({ name: "omac: b", directory: "/work/b", project: "prj_2", url: "http://127.0.0.1:4098" }),
+    },
+    healthy: { "omac:a1": true, "omac:b1": true },
+  })
+  await w.poll()
+  await w.poll()
+  assert.equal(w.drafts.length, 1)
+  await w.poll()
+  assert.deepEqual(w.drafts.map(d => d.directory).sort(), ["/work/a", "/work/b"])
+})
+
+test("waits again for a server that stopped and came back", async t => {
+  const w = await window(t, { files: folder(), healthy: { "omac:a1": true } })
+  await w.poll()
+  writeFileSync(join(w.dataDir, "servers", "a1.json"), server({ name: "omac: a", directory: "/work/a", project: "prj_1", updated: NOW - 60_000 }))
+  for (let i = 0; i < 3; i++) await w.poll()
+  writeFileSync(join(w.dataDir, "servers", "a1.json"), server({ name: "omac: a", directory: "/work/a", project: "prj_1" }))
+  await w.poll()
+  assert.equal(w.drafts.length, 0, "the delay restarts")
+  await w.poll()
+  await w.poll()
+  assert.equal(w.drafts.length, 1)
+})
+
 test("leaves stopped servers and servers without a folder alone", async t => {
   const w = await window(t, {
     files: {

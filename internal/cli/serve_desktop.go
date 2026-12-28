@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -67,7 +68,7 @@ type desktopServe struct {
 	held   chan os.Signal
 	cancel context.CancelFunc // ends the wait for the server
 	done   chan struct{}      // closed when the listing goroutine ends
-	listed bool               // set by the listing goroutine; read after done
+	listed atomic.Bool        // set by the listing goroutine
 	// removed is closed when the Desktop removal stop started has finished,
 	// also after stop gave up waiting for it, so a test can wait for it.
 	removed chan struct{}
@@ -171,11 +172,16 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 		d.port, d.hold = port, hold
 		inner = append(inner, h.ServerLaunch.PortFlag, strconv.Itoa(port))
 	}
+	instance, err := opencodestate.NewDesktopInstance()
+	if err != nil {
+		return nil, err
+	}
 	d.server = opencodestate.DesktopServer{
 		URL:       desktopServerURL(d.port),
 		Password:  password,
 		Name:      opencodestate.DesktopServerNamePrefix + filepath.Base(d.dir),
 		Directory: d.dir,
+		Instance:  instance,
 	}
 	fmt.Fprintf(d.env.Stdout, "omac serve: OpenCode server for %s on %s\n", d.dir, desktopServerURL(d.port))
 	return inner, nil
@@ -270,8 +276,9 @@ func (d *desktopServe) start() {
 			return
 		}
 		d.server.ProjectID = id
-		d.register()
-		d.beat(ctx)
+		if d.register() {
+			d.beat(ctx)
+		}
 	}()
 }
 
@@ -280,10 +287,11 @@ func (d *desktopServe) start() {
 // missed beats (STALE_MS in internal/plugin/assets/desktop/servers.js).
 const desktopHeartbeat = 15 * time.Second
 
-// beat marks the listed server as running every heartbeat until ctx ends,
-// so the Desktop tells a running server from one a crashed omac serve left.
+// beat marks the server as running in Desktop 2.6+ every heartbeat until
+// ctx ends, so the Desktop tells a running server from one a crashed omac
+// serve left.
 func (d *desktopServe) beat(ctx context.Context) {
-	if !d.listed || d.heartbeat <= 0 {
+	if d.heartbeat <= 0 {
 		return
 	}
 	ticker := time.NewTicker(d.heartbeat)
@@ -295,7 +303,7 @@ func (d *desktopServe) beat(ctx context.Context) {
 			return
 		case <-ticker.C:
 			msg := ""
-			if err := opencodestate.RefreshDesktopServer(d.server.URL, d.server.Password); err != nil {
+			if err := opencodestate.RefreshDesktopServer(d.server); err != nil {
 				msg = err.Error()
 			}
 			if msg != "" && msg != last {
@@ -306,7 +314,9 @@ func (d *desktopServe) beat(ctx context.Context) {
 	}
 }
 
-func (d *desktopServe) register() {
+// register lists the server in the Desktop and reports whether a Desktop
+// 2.6+ store was written, which needs beat.
+func (d *desktopServe) register() bool {
 	installed, err := opencodestate.InstallDesktopPlugin()
 	if err != nil {
 		fmt.Fprintln(d.stderr, "omac serve: install omac's plugin in OpenCode Desktop:", err)
@@ -314,28 +324,40 @@ func (d *desktopServe) register() {
 	for _, dir := range installed {
 		fmt.Fprintf(d.stderr, "omac serve: installed omac's plugin for OpenCode Desktop 2.6+ in %s; restart OpenCode Desktop and enable the plugin when it asks, so it lists omac's servers\n", dir)
 	}
-	written, err := opencodestate.RegisterDesktopServer(d.server)
+	listing, err := opencodestate.RegisterDesktopServer(d.server)
 	if err != nil {
 		fmt.Fprintln(d.stderr, "omac serve: list the server in OpenCode Desktop:", err)
 	}
-	if len(written) == 0 {
+	if len(listing.Stores) == 0 {
 		if err == nil {
-			fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)
+			d.explainNoDesktop()
 		}
+		return false
+	}
+	d.listed.Store(true)
+	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6 and later show it within seconds once omac's plugin is enabled (Settings › Extensions › Plugins), older versions after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
+		d.server.Name, d.server.URL, d.server.Directory)
+	return listing.Plugin
+}
+
+// explainNoDesktop tells why the server was not listed when omac found no
+// Desktop data folder to write to.
+func (d *desktopServe) explainNoDesktop() {
+	if links := opencodestate.SymlinkedDesktopDirs(); len(links) > 0 {
+		fmt.Fprintf(d.stderr, "omac serve: OpenCode Desktop's data folder %s is a symbolic link, and omac does not write through links, so %s is not listed there. To list it, replace the link with the folder it points to, then restart omac serve\n", strings.Join(links, ", "), d.server.URL)
 		return
 	}
-	d.listed = true
-	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6 and later show it within seconds, older versions after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
-		d.server.Name, d.server.URL, d.server.Directory)
+	fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)
 }
 
 // stop ends the wait for the server, removes it from the Desktop, and frees
 // a still-reserved port. The removal also runs when listing failed halfway,
-// e.g. after writing one of two stores. Every caller returns only once that
-// is done or removeWait has passed, so a strict-audit exit on another
-// goroutine cannot end the process mid-removal, and a stuck lock cannot
-// keep omac from exiting. Exiting during a removal is safe: both stores
-// write atomically.
+// e.g. after writing one of two stores. It waits for the listing goroutine
+// first, so a listing or heartbeat still running cannot write the entry
+// back. Every caller returns only once that is done or removeWait has
+// passed, so a strict-audit exit on another goroutine cannot end the
+// process mid-removal, and a stuck lock cannot keep omac from exiting.
+// Exiting during a removal is safe: every store writes atomically.
 func (d *desktopServe) stop() {
 	if d == nil {
 		return
@@ -351,10 +373,10 @@ func (d *desktopServe) stop() {
 		}
 		defer signal.Stop(d.held)
 		d.cancel()
-		<-d.done
 		d.removed = make(chan struct{})
 		var removeErr error
 		go func() {
+			<-d.done
 			removeErr = opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password)
 			close(d.removed)
 		}()
@@ -369,7 +391,7 @@ func (d *desktopServe) stop() {
 			fmt.Fprintf(d.stderr, "omac serve: could not remove %q from OpenCode Desktop (%v); run omac desktop cleanup later\n", d.server.Name, err)
 			return
 		}
-		if d.listed {
+		if d.listed.Load() {
 			fmt.Fprintf(d.stderr, "omac serve: removed %q from OpenCode Desktop\n", d.server.Name)
 		}
 	})
@@ -411,8 +433,9 @@ func (d *desktopServe) waitForProject(ctx context.Context) (string, error) {
 	}
 }
 
-// projectIDPattern matches OpenCode project IDs: a commit hash in 1.x,
-// "prj_…" in 2.x, "global" for folders outside a repository.
+// projectIDPattern matches OpenCode project IDs: in 1.x a commit hash, or
+// "global" for a folder outside a repository; in 2.x "prj_…" for every
+// folder.
 var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // projectProbe is what one round of openCodeProjectID found. Only

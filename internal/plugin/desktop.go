@@ -22,6 +22,9 @@ func DesktopPluginFiles() map[string][]byte {
 		panic(err) // embedded at build time
 	}
 	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
 		data, err := desktopPlugin.ReadFile("assets/desktop/" + e.Name())
 		if err != nil {
 			panic(err)

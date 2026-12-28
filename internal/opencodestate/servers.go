@@ -50,9 +50,12 @@ type DesktopServer struct {
 	// projects by ID; without one it can show only a project the server
 	// already knew. "" when unknown.
 	ProjectID string
+	// Instance names the server file of this omac serve run in Desktop 2.6+
+	// (see runeStore); unique per run, from NewDesktopInstance.
+	Instance string
 }
 
-// desktopStore is one place an installed Desktop keeps its server list.
+// desktopStore is one place a Desktop up to 2.5 keeps its server list.
 type desktopStore interface {
 	// update applies change to the "server" record and saves the record
 	// when change reports a modification. A missing record is empty; on an
@@ -66,14 +69,30 @@ type desktopStore interface {
 // URL under a name omac does not use, so the entry is someone else's.
 var ErrForeignServer = errors.New("OpenCode Desktop already lists a server at this address that omac did not add")
 
-// RegisterDesktopServer lists s in every installed OpenCode Desktop,
-// replacing an earlier omac entry with the same URL. A store that lists
-// the URL under another name is left unchanged and reported with
-// ErrForeignServer. It returns the stores it wrote; none when no Desktop
-// state exists yet.
-func RegisterDesktopServer(s DesktopServer) ([]string, error) {
-	var written []string
-	err := forEachStore(func(st desktopStore) error {
+// Listing tells where RegisterDesktopServer listed a server.
+type Listing struct {
+	Stores []string // the stores written; none when no Desktop state exists yet
+	// Plugin is set when a Desktop 2.6+ store was written, which shows the
+	// server as stopped unless RefreshDesktopServer runs.
+	Plugin bool
+}
+
+// RegisterDesktopServer lists s in every installed OpenCode Desktop. In a
+// Desktop up to 2.5 it replaces an earlier omac entry with the same URL; a
+// store that lists the URL under another name is left unchanged and
+// reported with ErrForeignServer.
+func RegisterDesktopServer(s DesktopServer) (Listing, error) {
+	var l Listing
+	var errs []error
+	for _, rs := range runeStores() {
+		if err := rs.put(s); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+			continue
+		}
+		l.Stores = append(l.Stores, rs.String())
+		l.Plugin = true
+	}
+	errs = append(errs, forEachStore(func(st desktopStore) error {
 		err := st.update(func(rec map[string]any) (bool, error) {
 			if listsForeignServer(rec, s.URL) {
 				return false, ErrForeignServer
@@ -81,11 +100,11 @@ func RegisterDesktopServer(s DesktopServer) ([]string, error) {
 			return true, addServer(rec, s)
 		})
 		if err == nil {
-			written = append(written, st.String())
+			l.Stores = append(l.Stores, st.String())
 		}
 		return err
-	})
-	return written, err
+	}))
+	return l, errors.Join(errs...)
 }
 
 // RemoveDesktopServer removes the server at addr, and the folders listed
@@ -93,17 +112,25 @@ func RegisterDesktopServer(s DesktopServer) ([]string, error) {
 // the given password is removed, so an entry someone else added at the
 // same address stays.
 func RemoveDesktopServer(addr, password string) error {
-	return forEachStore(func(st desktopStore) error {
+	var errs []error
+	for _, rs := range runeStores() {
+		if err := rs.remove(addr, password); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+		}
+	}
+	errs = append(errs, forEachStore(func(st desktopStore) error {
 		return st.update(func(rec map[string]any) (bool, error) {
 			return removeServer(rec, addr, password)
 		})
-	})
+	}))
+	return errors.Join(errs...)
 }
 
-// forEachStore runs fn on every Desktop store, holding a lock in omac's
-// config dir: the Desktop 1.x file has no lock of its own, and two omac
-// processes stopping at once (e.g. both in a closed terminal) would
-// otherwise lose one removal. Errors are joined, prefixed with the store.
+// forEachStore runs fn on every store of a Desktop up to 2.5, holding a
+// lock in omac's config dir: the Desktop 1.x file has no lock of its own,
+// and two omac processes stopping at once (e.g. both in a closed terminal)
+// would otherwise lose one removal. Errors are joined, prefixed with the
+// store.
 func forEachStore(fn func(desktopStore) error) error {
 	run := func() error {
 		var errs []error
@@ -127,6 +154,20 @@ func forEachStore(fn func(desktopStore) error) error {
 // the stores it could not read; the URLs from the others are still returned.
 func ForeignDesktopServers() (map[string]bool, error) {
 	out := map[string]bool{}
+	entries, err := listedEntries()
+	for _, entry := range entries {
+		if u := serverURL(entry); u != "" && !addedByOmac(entry) {
+			out[u] = true
+		}
+	}
+	return out, err
+}
+
+// listedEntries returns the server entries (see serverHTTP) of every
+// Desktop store. The error names the stores it could not read; the entries
+// of the others are still returned.
+func listedEntries() ([]any, error) {
+	var out []any
 	var errs []error
 	for _, st := range desktopStores() {
 		rec, err := st.read()
@@ -135,10 +176,20 @@ func ForeignDesktopServers() (map[string]bool, error) {
 			continue
 		}
 		list, _ := rec["list"].([]any)
-		for _, entry := range list {
-			if u := serverURL(entry); u != "" && !addedByOmac(entry) {
-				out[u] = true
-			}
+		out = append(out, list...)
+	}
+	for _, rs := range runeStores() {
+		listed, err := rs.list()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+			continue
+		}
+		for _, l := range listed {
+			out = append(out, map[string]any{
+				"type":        "http",
+				"http":        map[string]any{"url": l.file.URL, "password": l.file.Password},
+				"displayName": l.file.Name,
+			})
 		}
 	}
 	return out, errors.Join(errs...)
@@ -157,26 +208,18 @@ type ListedServer struct {
 // Desktops, each URL and password once.
 func OmacDesktopServers() ([]ListedServer, error) {
 	var out []ListedServer
-	var errs []error
 	seen := map[[2]string]bool{}
-	for _, st := range desktopStores() {
-		rec, err := st.read()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", st, err))
+	entries, err := listedEntries()
+	for _, entry := range entries {
+		addr, _ := serverHTTP(entry)["url"].(string)
+		pw := serverPassword(entry)
+		if !addedByOmac(entry) || addr == "" || pw == "" || seen[[2]string{addr, pw}] {
 			continue
 		}
-		list, _ := rec["list"].([]any)
-		for _, entry := range list {
-			addr, _ := serverHTTP(entry)["url"].(string)
-			pw := serverPassword(entry)
-			if !addedByOmac(entry) || addr == "" || pw == "" || seen[[2]string{addr, pw}] {
-				continue
-			}
-			seen[[2]string{addr, pw}] = true
-			out = append(out, ListedServer{URL: addr, Password: pw, Name: serverDisplayName(entry)})
-		}
+		seen[[2]string{addr, pw}] = true
+		out = append(out, ListedServer{URL: addr, Password: pw, Name: serverDisplayName(entry)})
 	}
-	return out, errors.Join(errs...)
+	return out, err
 }
 
 // addedByOmac reports whether a list entry carries the name omac gives
@@ -197,10 +240,10 @@ func listsForeignServer(rec map[string]any, addr string) bool {
 	return false
 }
 
-// desktopStores returns the server-list stores of every Desktop data
-// dir on disk. A symlink in place of a store is skipped, so a link
-// planted there cannot point omac's write at another file. A Desktop 2.6+
-// data dir always has a store, as its server folder is made on first use.
+// desktopStores returns the server-list stores of every data dir on disk
+// of a Desktop up to 2.5 (see runeStores for 2.6+). A symlink in place of a
+// store is skipped, so a link planted there cannot point omac's write at
+// another file.
 func desktopStores() []desktopStore {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -214,9 +257,6 @@ func desktopStores() []desktopStore {
 		if file := filepath.Join(dir, desktopNamespace); isRegularFile(file) {
 			out = append(out, jsonFileStore{path: file})
 		}
-	}
-	for _, dir := range existingRuneDirs(home) {
-		out = append(out, runeStore{dataDir: dir})
 	}
 	return out
 }
