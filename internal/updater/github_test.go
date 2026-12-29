@@ -6,9 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 func TestGithubReleaseSource_LatestRelease(t *testing.T) {
+	testenv.RequireLoopback(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/repos/TNG/oh-my-agentic-coder/releases/latest" {
 			http.NotFound(w, r)
@@ -38,6 +41,8 @@ func TestGithubReleaseSource_LatestRelease(t *testing.T) {
 }
 
 func TestGithubReleaseSource_NonOKStatus(t *testing.T) {
+	// Without loopback the request fails before the status is checked.
+	testenv.RequireLoopback(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))

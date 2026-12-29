@@ -64,6 +64,7 @@ func testGrants(t *testing.T) *Grants {
 }
 
 func TestIntegrationPseudoTerminal(t *testing.T) {
+	requireSeatbelt(t)
 	argv, err := BuildChildArgv(testGrants(t), []string{
 		"/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c",
 		"test -t 0 && test -t 1 && printf 'pty-ok\\n'",
@@ -85,6 +86,7 @@ func TestIntegrationPseudoTerminal(t *testing.T) {
 }
 
 func TestIntegrationWorkdirReadWrite(t *testing.T) {
+	requireSeatbelt(t)
 	g := testGrants(t)
 	f := filepath.Join(g.Workdir, "out.txt")
 	_, code := runSandboxed(t, g, "/bin/sh", "-c", fmt.Sprintf("echo hi > %s && cat %s", f, f))
@@ -94,6 +96,7 @@ func TestIntegrationWorkdirReadWrite(t *testing.T) {
 }
 
 func TestIntegrationUngrantedPathDenied(t *testing.T) {
+	requireSeatbelt(t)
 	g := testGrants(t)
 	secret := filepath.Join(t.TempDir(), "secret.txt")
 	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
@@ -105,6 +108,7 @@ func TestIntegrationUngrantedPathDenied(t *testing.T) {
 }
 
 func TestIntegrationReadOnlyGrant(t *testing.T) {
+	requireSeatbelt(t)
 	roDir := t.TempDir()
 	roFile := filepath.Join(roDir, "cfg.txt")
 	if err := os.WriteFile(roFile, []byte("cfg"), 0o644); err != nil {
@@ -129,6 +133,7 @@ func TestIntegrationReadOnlyGrant(t *testing.T) {
 }
 
 func TestIntegrationProtectedPathDeniedUnderBroadGrant(t *testing.T) {
+	requireSeatbelt(t)
 	// Grant the whole home dir read; ~/.ssh must still be denied. Stage a
 	// synthetic home so the broad grant is a small scan root: a real CI home
 	// can overflow the protected-basename scan, which now fails closed.
@@ -163,6 +168,7 @@ func TestIntegrationProtectedPathDeniedUnderBroadGrant(t *testing.T) {
 // grants_test.go only checks ProtectedPaths no longer contains the
 // entry).
 func TestIntegrationOverrideDenyGrantsAccess(t *testing.T) {
+	requireSeatbelt(t)
 	home := stagedHome(t)
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.Mkdir(sshDir, 0o700); err != nil {
@@ -198,6 +204,7 @@ func TestIntegrationOverrideDenyGrantsAccess(t *testing.T) {
 // because macOS classifies AF_UNIX connect() as a network operation
 // rather than file I/O (sbpl.go).
 func TestIntegrationAllowUnixDirGrantsSocketAccess(t *testing.T) {
+	requireSeatbelt(t)
 	sockDir, err := os.MkdirTemp("/tmp", "omac-unixdir-*")
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +242,7 @@ func TestIntegrationAllowUnixDirGrantsSocketAccess(t *testing.T) {
 // allows network-bind only with a listen or open port, so there the bind
 // fails either way, and the filtered-listen-port case checks it instead.
 func TestIntegrationProtectedFolderRefusesSocketConnect(t *testing.T) {
+	requireSeatbelt(t)
 	sockDir, err := os.MkdirTemp("/tmp", "omac-protsock-*")
 	if err != nil {
 		t.Fatal(err)
@@ -307,6 +315,7 @@ func TestIntegrationProtectedFolderRefusesSocketConnect(t *testing.T) {
 }
 
 func TestIntegrationKeychainDenied(t *testing.T) {
+	requireSeatbelt(t)
 	// The hard guarantee is layered: (a) the keychain DB files under
 	// ~/Library/Keychains are protected paths (unreadable even under a
 	// broad home grant), and (b) keychain daemons other than securityd
@@ -333,6 +342,7 @@ func TestIntegrationKeychainDenied(t *testing.T) {
 }
 
 func TestIntegrationKeychainFileOutsideKeychainsDirDenied(t *testing.T) {
+	requireSeatbelt(t)
 	// securityd is reachable, so it decrypts any unlocked keychain whose
 	// file the process can read. A keychain kept in the workdir or /tmp
 	// (e.g. a CI signing keychain) must stay unreadable by name.
@@ -347,6 +357,7 @@ func TestIntegrationKeychainFileOutsideKeychainsDirDenied(t *testing.T) {
 }
 
 func TestIntegrationSystemRootCertificatesReadable(t *testing.T) {
+	requireSeatbelt(t)
 	// TLS clients on Secure Transport (e.g. Rust native-tls) look up Apple's
 	// root certificates through securityd. When the sandbox denied that
 	// service, every HTTPS request failed with "bad certificate format"
@@ -361,6 +372,7 @@ func TestIntegrationSystemRootCertificatesReadable(t *testing.T) {
 }
 
 func TestIntegrationNetworkDenied(t *testing.T) {
+	requireSeatbelt(t)
 	// Spin up a local HTTP server; blocked-mode sandbox must not reach it.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "reachable")
@@ -374,6 +386,7 @@ func TestIntegrationNetworkDenied(t *testing.T) {
 }
 
 func TestIntegrationOpenPortReachable(t *testing.T) {
+	requireSeatbelt(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "bridge-ok")
 	}))
@@ -408,6 +421,7 @@ func TestIntegrationOpenPortReachable(t *testing.T) {
 }
 
 func TestIntegrationUnixSocketUnderNetworkDeny(t *testing.T) {
+	requireSeatbelt(t)
 	sockDir, err := os.MkdirTemp("/tmp", "omac-sock-*")
 	if err != nil {
 		t.Fatal(err)
@@ -437,6 +451,7 @@ func TestIntegrationUnixSocketUnderNetworkDeny(t *testing.T) {
 }
 
 func TestIntegrationTmpCanonicalization(t *testing.T) {
+	requireSeatbelt(t)
 	// Grant via /tmp/...; access via /private/tmp/... must work.
 	dir, err := os.MkdirTemp("/tmp", "omac-canon-*")
 	if err != nil {
@@ -464,6 +479,7 @@ func TestIntegrationTmpCanonicalization(t *testing.T) {
 }
 
 func TestIntegrationExitCodePropagation(t *testing.T) {
+	requireSeatbelt(t)
 	g := testGrants(t)
 	_, code := runSandboxed(t, g, "/bin/sh", "-c", "exit 3")
 	if code != 3 {
@@ -472,6 +488,7 @@ func TestIntegrationExitCodePropagation(t *testing.T) {
 }
 
 func TestIntegrationGrantsInheritedByChildren(t *testing.T) {
+	requireSeatbelt(t)
 	home, _ := os.UserHomeDir()
 	sshDir := filepath.Join(home, ".ssh")
 	if _, err := os.Stat(sshDir); err != nil {
@@ -486,6 +503,7 @@ func TestIntegrationGrantsInheritedByChildren(t *testing.T) {
 }
 
 func TestIntegrationDNSTimeboxSanity(t *testing.T) {
+	requireSeatbelt(t)
 	// Guard: blocked mode shouldn't hang forever on name resolution.
 	g := testGrants(t)
 	start := time.Now()
@@ -501,6 +519,7 @@ func TestIntegrationDNSTimeboxSanity(t *testing.T) {
 // from the parent dir. A file that does not exist yet cannot be created either,
 // since Seatbelt matches the path, not an inode.
 func TestIntegrationDeniedFileInGrantedDir(t *testing.T) {
+	requireSeatbelt(t)
 	for _, withFile := range []bool{true, false} {
 		name := "existing"
 		if !withFile {

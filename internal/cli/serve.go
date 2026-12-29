@@ -82,7 +82,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		ephemeralCache    = fs.Bool("ephemeral-cache", false, "Use a per-launch cache instead of the persistent cache.")
 		cacheScopeFlag    = fs.String("cache-scope", "", "Persistent cache scope: global, config, or workdir. Overrides config (default: workdir).")
 		verbose           = fs.Bool("verbose", false, "Verbose lifecycle logging.")
-		forDesktop        = fs.Bool("for-opencode-desktop", false, "Serve the current folder like 'omac start' on a free port from 4096 to 4195, list the server and folder in OpenCode Desktop, and remove them when serve stops.")
+		forDesktop        = fs.Bool("for-opencode-desktop", false, "Serve the current folder like 'omac start' on a free port from 4096 to 4195, list the server and folder in OpenCode Desktop, and remove the server when serve stops.")
 		learn             = fs.Bool("learn", false, "Learn mode: do not restrict filesystem access; record folders used and offer to add them to the sandbox profile at session end.")
 		auditLog          = fs.String("audit-log", "", "Path to the audit log (default: persistent central location). Overrides config.")
 		noAudit           = fs.Bool("no-audit", false, "Disable the security audit trail.")

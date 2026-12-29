@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // TestIntegrationWorktreeHooksRunButNotWritable is the real-Seatbelt proof of
@@ -21,6 +22,7 @@ import (
 // The repo lies under $HOME, which no baseline grants, so only the explicit
 // git grants apply.
 func TestIntegrationWorktreeHooksRunButNotWritable(t *testing.T) {
+	requireSeatbelt(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
@@ -75,6 +77,7 @@ func TestIntegrationWorktreeHooksRunButNotWritable(t *testing.T) {
 	}
 	c := exec.Command("git", "log", "-1", "--format=%B")
 	c.Dir = wt
+	c.Env = append(os.Environ(), testenv.GitEnv()...)
 	msg, err := c.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git log: %v\n%s", err, msg)

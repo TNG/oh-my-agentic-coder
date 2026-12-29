@@ -17,6 +17,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
 	"github.com/TNG/oh-my-agentic-coder/internal/session"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 	"github.com/TNG/oh-my-agentic-coder/internal/toolcache"
 )
 
@@ -427,11 +428,7 @@ func launchCacheCaptureForHarness(t *testing.T, harnessName string, noSandbox, e
 	// short enough for the kernel's Unix socket limit (104/108 bytes).
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
 	// The cache-home markers get a short base of their own.
-	markerBase, err := os.MkdirTemp("/tmp", "omac-cli-cache-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(markerBase) })
+	markerBase := testenv.ShortTmpDir(t, "omac-cli-cache-")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))

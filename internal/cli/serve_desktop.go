@@ -18,13 +18,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
-	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
 )
+
+// detectOS is replaced in tests to exercise WSL2-specific messages.
+var detectOS = osinfo.Detect
 
 // The ports `omac serve --for-opencode-desktop` picks from: OpenCode's
 // default server port 4096 and the 99 after it.
@@ -53,6 +57,8 @@ type desktopServe struct {
 	// removeWait bounds how long stop waits for the removal from the
 	// Desktop, which holds back Ctrl-C meanwhile.
 	removeWait time.Duration
+	// heartbeat is how often beat runs (desktopHeartbeat; tests shorten it).
+	heartbeat time.Duration
 
 	// mu guards hold, started and stopped: stop runs on the main goroutine
 	// and from a strict-audit failure on any goroutine.
@@ -66,7 +72,7 @@ type desktopServe struct {
 	held   chan os.Signal
 	cancel context.CancelFunc // ends the wait for the server
 	done   chan struct{}      // closed when the listing goroutine ends
-	listed bool               // set by the listing goroutine; read after done
+	listed atomic.Bool        // set by the listing goroutine
 	// removed is closed when the Desktop removal stop started has finished,
 	// also after stop gave up waiting for it, so a test can wait for it.
 	removed chan struct{}
@@ -94,17 +100,16 @@ func newDesktopServe(env *Env, h config.Harness, noInner bool, workdirFlag strin
 		poll:       500 * time.Millisecond,
 		quiet:      30 * time.Second,
 		removeWait: 10 * time.Second,
+		heartbeat:  desktopHeartbeat,
 	}, nil
 }
 
-// sameDir reports whether path names the symlink-resolved directory dir.
+// sameDir reports whether path names the same directory as dir (including
+// symlink aliases and case variants on case-insensitive volumes).
 func sameDir(path, dir string) bool {
-	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return false
-	}
-	abs, err := filepath.Abs(resolved)
-	return err == nil && pathutil.OnDiskSpelling(abs) == filepath.Clean(dir)
+	fi1, err1 := os.Stat(path)
+	fi2, err2 := os.Stat(dir)
+	return err1 == nil && err2 == nil && os.SameFile(fi1, fi2)
 }
 
 // folder returns the served folder, or "" outside desktop mode.
@@ -149,6 +154,9 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 	if d == nil {
 		return inner, nil
 	}
+	if err := d.checkNotAlreadyServed(); err != nil {
+		return nil, err
+	}
 	foreign, err := opencodestate.ForeignDesktopServers()
 	if err != nil {
 		fmt.Fprintln(d.env.Stderr, "omac serve: read the servers listed in OpenCode Desktop:", err)
@@ -169,14 +177,65 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 		d.port, d.hold = port, hold
 		inner = append(inner, h.ServerLaunch.PortFlag, strconv.Itoa(port))
 	}
+	instance, err := opencodestate.NewDesktopInstance()
+	if err != nil {
+		return nil, err
+	}
 	d.server = opencodestate.DesktopServer{
 		URL:       desktopServerURL(d.port),
 		Password:  password,
 		Name:      opencodestate.DesktopServerNamePrefix + filepath.Base(d.dir),
 		Directory: d.dir,
+		Instance:  instance,
 	}
 	fmt.Fprintf(d.env.Stdout, "omac serve: OpenCode server for %s on %s\n", d.dir, desktopServerURL(d.port))
 	return inner, nil
+}
+
+// checkNotAlreadyServed refuses to start a second --for-opencode-desktop
+// server for d.dir while a live omac server is already listed for that folder,
+// and prunes stale entries for d.dir whose server no longer answers.
+func (d *desktopServe) checkNotAlreadyServed() error {
+	// Store read errors are reported once by ForeignDesktopServers in prepareInner.
+	listed, _ := opencodestate.OmacDesktopServers()
+	for _, s := range listed {
+		if s.Directory == "" || !sameDir(s.Directory, d.dir) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, res := openCodeProjectID(ctx, d.client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
+		cancel()
+		switch res {
+		case probeFound:
+			if s.HeartbeatStale() {
+				return fmt.Errorf("OpenCode Desktop already lists a running omac server for %s at %s, but its omac serve has not renewed the entry for over 45 seconds. An OpenCode process it left behind still answers there (or the machine just woke up); stop that OpenCode process and run omac desktop cleanup, or start this one without --for-opencode-desktop", d.dir, s.URL)
+			}
+			return fmt.Errorf("OpenCode Desktop already lists a running omac server for %s at %s. Stop that omac serve first, or start this one without --for-opencode-desktop. If no omac serve runs anymore, an OpenCode process it left behind still answers there: stop that process, then run omac desktop cleanup", d.dir, s.URL)
+		case probeNoAnswer, probeNotOurs:
+			if s.HeartbeatStale() {
+				_ = opencodestate.RemoveDesktopServer(s.URL, s.Password)
+			}
+		}
+	}
+	return nil
+}
+
+// pruneDeadStaleForDir removes stale entries for d.dir whose server no longer
+// answers, so an earlier crashed run does not resurface as stopped after a
+// clean stop.
+func (d *desktopServe) pruneDeadStaleForDir() {
+	listed, _ := opencodestate.OmacDesktopServers()
+	for _, s := range listed {
+		if s.Directory == "" || !s.HeartbeatStale() || !sameDir(s.Directory, d.dir) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, res := openCodeProjectID(ctx, d.client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
+		cancel()
+		if res == probeNoAnswer || res == probeNotOurs {
+			_ = opencodestate.RemoveDesktopServer(s.URL, s.Password)
+		}
+	}
 }
 
 // reserveGivenPort checks and binds a port the user passed to the server.
@@ -268,33 +327,97 @@ func (d *desktopServe) start() {
 			return
 		}
 		d.server.ProjectID = id
-		d.register()
+		if d.register() {
+			d.beat(ctx)
+		}
 	}()
 }
 
-func (d *desktopServe) register() {
-	written, err := opencodestate.RegisterDesktopServer(d.server)
+// desktopHeartbeat is how often omac serve marks its Desktop 2.6+ entry as
+// running. omac's Desktop plugin shows the server as stopped after three
+// missed beats (STALE_MS in internal/plugin/assets/desktop/servers.js).
+const desktopHeartbeat = 15 * time.Second
+
+// beat marks the server as running in Desktop 2.6+ every heartbeat until
+// ctx ends, so the Desktop tells a running server from one a crashed omac
+// serve left.
+func (d *desktopServe) beat(ctx context.Context) {
+	if d.heartbeat <= 0 {
+		return
+	}
+	ticker := time.NewTicker(d.heartbeat)
+	defer ticker.Stop()
+	last := "" // the error reported last, so a lasting one is shown once
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			msg := ""
+			if err := opencodestate.RefreshDesktopServer(d.server); err != nil {
+				msg = err.Error()
+			}
+			if msg != "" && msg != last {
+				fmt.Fprintln(d.stderr, "omac serve: mark the server as running in OpenCode Desktop:", msg)
+			}
+			last = msg
+		}
+	}
+}
+
+// register lists the server in the Desktop and reports whether a Desktop
+// 2.6.4+ store was written, which needs beat.
+func (d *desktopServe) register() bool {
+	installed, installErr := opencodestate.InstallDesktopPlugin()
+	if installErr != nil {
+		fmt.Fprintln(d.stderr, "omac serve: install omac's plugin in OpenCode Desktop:", installErr)
+	}
+	for _, dir := range installed {
+		fmt.Fprintf(d.stderr, "omac serve: installed omac's plugin for OpenCode Desktop 2.6.4+ in %s; restart OpenCode Desktop and enable the plugin when it asks, so it lists omac's servers\n", dir)
+	}
+	listing, err := opencodestate.RegisterDesktopServer(d.server)
 	if err != nil {
 		fmt.Fprintln(d.stderr, "omac serve: list the server in OpenCode Desktop:", err)
 	}
-	if len(written) == 0 {
+	if len(listing.Stores) == 0 {
 		if err == nil {
-			fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)
+			d.explainNoDesktop()
 		}
+		return false
+	}
+	d.listed.Store(true)
+	if installErr != nil && listing.Plugin {
+		fmt.Fprintf(d.stderr, "omac serve: wrote server entry for %q (%s) with %s, but installing omac's Desktop 2.6.4+ plugin failed (see above). OpenCode Desktop 2.6.4 and later may not list it until the folder named in the error above is fixed and omac serve is restarted\n",
+			d.server.Name, d.server.URL, d.server.Directory)
+		return listing.Plugin
+	}
+	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6.4 and later show it within seconds once omac's plugin is enabled (Settings › Extensions › Plugins), versions up to 2.5 after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
+		d.server.Name, d.server.URL, d.server.Directory)
+	return listing.Plugin
+}
+
+// explainNoDesktop tells why the server was not listed when omac found no
+// Desktop data folder to write to.
+func (d *desktopServe) explainNoDesktop() {
+	if links := opencodestate.SymlinkedDesktopDirs(); len(links) > 0 {
+		fmt.Fprintf(d.stderr, "omac serve: OpenCode Desktop's data folder %s is a symbolic link, and omac does not write through links, so %s is not listed there. To list it, replace the link with the folder it points to, then restart omac serve\n", strings.Join(links, ", "), d.server.URL)
 		return
 	}
-	d.listed = true
-	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; reload its window (Cmd+R, or Ctrl+R on Linux) to see it\n",
-		d.server.Name, d.server.URL, d.server.Directory)
+	if detectOS() == osinfo.WSL {
+		fmt.Fprintf(d.stderr, "omac serve: %s is not listed in OpenCode Desktop: omac found no Linux OpenCode Desktop data inside WSL2 and cannot list servers in OpenCode Desktop for Windows. To connect, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice, then add %s in the Desktop yourself\n", d.server.URL, d.server.URL)
+		return
+	}
+	fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)
 }
 
 // stop ends the wait for the server, removes it from the Desktop, and frees
 // a still-reserved port. The removal also runs when listing failed halfway,
-// e.g. after writing one of two stores. Every caller returns only once that
-// is done or removeWait has passed, so a strict-audit exit on another
-// goroutine cannot end the process mid-removal, and a stuck lock cannot
-// keep omac from exiting. Exiting during a removal is safe: both stores
-// write atomically.
+// e.g. after writing one of two stores. It waits for the listing goroutine
+// first, so a listing or heartbeat still running cannot write the entry
+// back. Every caller returns only once that is done or removeWait has
+// passed, so a strict-audit exit on another goroutine cannot end the
+// process mid-removal, and a stuck lock cannot keep omac from exiting.
+// Exiting during a removal is safe: every store writes atomically.
 func (d *desktopServe) stop() {
 	if d == nil {
 		return
@@ -310,11 +433,12 @@ func (d *desktopServe) stop() {
 		}
 		defer signal.Stop(d.held)
 		d.cancel()
-		<-d.done
 		d.removed = make(chan struct{})
 		var removeErr error
 		go func() {
+			<-d.done
 			removeErr = opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password)
+			d.pruneDeadStaleForDir()
 			close(d.removed)
 		}()
 		var err error
@@ -328,7 +452,7 @@ func (d *desktopServe) stop() {
 			fmt.Fprintf(d.stderr, "omac serve: could not remove %q from OpenCode Desktop (%v); run omac desktop cleanup later\n", d.server.Name, err)
 			return
 		}
-		if d.listed {
+		if d.listed.Load() {
 			fmt.Fprintf(d.stderr, "omac serve: removed %q from OpenCode Desktop\n", d.server.Name)
 		}
 	})
@@ -370,8 +494,9 @@ func (d *desktopServe) waitForProject(ctx context.Context) (string, error) {
 	}
 }
 
-// projectIDPattern matches OpenCode project IDs: a commit hash in 1.x,
-// "prj_…" in 2.x, "global" for folders outside a repository.
+// projectIDPattern matches OpenCode project IDs: in 1.x a commit hash, or
+// "global" for a folder outside a repository; in 2.x "prj_…" for every
+// folder.
 var projectIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 // projectProbe is what one round of openCodeProjectID found. Only

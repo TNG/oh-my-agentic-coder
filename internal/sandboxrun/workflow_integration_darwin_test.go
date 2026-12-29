@@ -52,6 +52,7 @@ func workflowDefaultSession(t *testing.T, wd string) testSession {
 // works end-to-end under the real default profile and a real Seatbelt
 // sandbox.
 func TestIntegrationWorkflowGitBattery(t *testing.T) {
+	requireSeatbelt(t)
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -98,6 +99,7 @@ func TestIntegrationWorkflowGitBattery(t *testing.T) {
 // be caught by a future credential-protection change aimed at files
 // like ~/.git-credentials.
 func TestIntegrationWorkflowGitconfigReadable(t *testing.T) {
+	requireSeatbelt(t)
 	home := workflowTestHome(t)
 	wd := t.TempDir()
 	s := workflowDefaultSession(t, wd)
@@ -117,6 +119,7 @@ func TestIntegrationWorkflowGitconfigReadable(t *testing.T) {
 // cache needs a writable folder too: a real session gets GOCACHE pointed
 // into omac's tool cache, here it goes into the temp directory.
 func TestIntegrationWorkflowGoBuild(t *testing.T) {
+	requireSeatbelt(t)
 	home := workflowTestHome(t)
 	wd := t.TempDir()
 	s := workflowDefaultSession(t, wd)
@@ -147,6 +150,7 @@ func TestIntegrationWorkflowGoBuild(t *testing.T) {
 // behavior for whatever is installed rather than asserting a specific
 // toolchain must exist.
 func TestIntegrationWorkflowInterpretersRunnable(t *testing.T) {
+	requireSeatbelt(t)
 	workflowTestHome(t)
 	wd := t.TempDir()
 	s := workflowDefaultSession(t, wd)
@@ -179,6 +183,7 @@ func TestIntegrationWorkflowInterpretersRunnable(t *testing.T) {
 // hand-built Profile, so a change to the default profile's Network
 // stanza is exercised here too.
 func TestIntegrationWorkflowDefaultProfileOpenPort(t *testing.T) {
+	requireSeatbelt(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, "workflow-ok")
 	}))

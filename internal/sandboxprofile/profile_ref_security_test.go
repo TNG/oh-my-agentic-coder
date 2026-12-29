@@ -93,6 +93,10 @@ func TestSecurityLearnedGrantsDoNotWidenOnReexpansion(t *testing.T) {
 	if err == nil && got == filepath.Clean(home) {
 		t.Errorf("ExpandPath(\"~/$VAR\") with an unset VAR expanded to the bare home directory %q instead of erroring: a learned grant scoped to a subdirectory silently widens to the whole home directory on the next launch", got)
 	}
+
+	if got, err := ExpandPath("$OMAC_SECURITY_TEST_UNSET_VAR/rune-opencode"); err == nil {
+		t.Errorf("ExpandPath(\"$VAR/sub\") with an unset VAR expanded to %q instead of returning ErrEmptyExpansion", got)
+	}
 }
 
 // TestSecurityConfigDirIsProtected asserts that omac's own config directory
