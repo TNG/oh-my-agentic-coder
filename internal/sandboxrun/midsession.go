@@ -100,7 +100,7 @@ func WatchNewProtected(scan *ProtectedScan, p *sandboxprofile.Profile, interval 
 		return slices.Contains(scan.ByNameRoots, r) || slices.Contains(scan.Accepted, r)
 	})
 	resolve := func(scanCache *denyScanCache, concurrency int) ([]string, error) {
-		out, byName, incomplete, err := resolveDenyPaths(p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny, roots, scan.protected, params, nil, scanCache, concurrency)
+		out, byName, incomplete, err := resolveDenyPaths(scan.workdir, p.Filesystem.Deny, base.WorkdirProtected, p.Filesystem.OverrideDeny, roots, scan.protected, params, nil, scanCache, concurrency)
 		if err != nil {
 			return nil, err
 		}

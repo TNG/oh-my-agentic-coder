@@ -300,7 +300,6 @@ func TestStartPassesHostSandboxLogToLauncher(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
-	outsideBaselineCacheHome(t)
 	workdir := t.TempDir()
 	stageBuiltinLauncher(t, home)
 
@@ -340,7 +339,6 @@ func TestStartDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	outsideBaselineCacheHome(t)
 	workdir := t.TempDir()
 
 	argsPath := filepath.Join(t.TempDir(), "args")

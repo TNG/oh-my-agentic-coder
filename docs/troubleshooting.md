@@ -206,7 +206,9 @@ Fix: check where the harness resolves, and reinstall it natively inside WSL if i
 
 The harness starts but every model call fails with an authentication or missing-API-key error.
 
-Cause: the sandbox only receives environment variables on the `allow_vars` list. Two common misconfigurations:
+If OpenCode asks for a login although you logged in on the host or in another project: with the `workdir` data scope, it keeps a separate login for each project. Log in inside this session, or start with `--data-scope global` (see [Application data](./configuration.md#application-data)).
+
+Otherwise, the usual cause is that the sandbox only receives environment variables on the `allow_vars` list. Two common misconfigurations:
 
 - `allow_vars` is empty — this fails **closed** (nothing passes through), not open.
 - The harness reads its API key from an environment variable that is not allow-listed. claude-code, codex, and copilot auto-forward their provider keys automatically; the multi-provider harnesses — opencode, pi, and codewhale — do not, so you must add the variable yourself.
@@ -271,6 +273,95 @@ A `TMPPREFIX` you set yourself is kept if your profile's `allow_vars` lets
 it through and it points into a writable directory. If you cannot update,
 run `export TMPPREFIX="$TMPDIR/zsh"` inside the session.
 
+### mktemp fails with "Operation not permitted" (macOS)
+
+```
+mktemp: mkstemp failed on /var/folders/…/T/tmp.q47T1BbTwE: Operation not permitted
+```
+
+On macOS `mktemp` puts its file into your per-user temp directory and ignores
+`TMPDIR`. A session cannot write there; it has a temp folder of its own (see
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
+omac therefore puts a wrapper named `mktemp` first on the session's `PATH`,
+which makes a plain `mktemp` use `TMPDIR`. The wrapper is bypassed whenever a
+command does not find it first on `PATH`:
+
+- A script calls `/usr/bin/mktemp` by its full path, or `command -p mktemp`.
+- The command runs in a login shell (`zsh -l`, `bash -l`). A login shell
+  rebuilds `PATH` from `/etc/paths`, which moves the wrapper behind `/usr/bin`.
+- A script sets `PATH` itself.
+
+If another `mktemp` comes before `/usr/bin/mktemp` on the session's `PATH`, for
+example GNU's from Homebrew's `gnubin` folder, the wrapper runs that one
+unchanged: it follows `TMPDIR` by itself. One in a folder that the session may
+not read is skipped.
+
+Fix: call `mktemp -p ''`, which tells mktemp to use `TMPDIR`, or name the
+file yourself: `mktemp "$TMPDIR/build.XXXXXX"`. For a login shell, start the
+shell without `-l`.
+
+### Developer tools print an xcrun_db cache error (macOS)
+
+```
+git: error: couldn't create cache file '/var/folders/…/T/xcrun_db-UvNMIvOE' (errno=Operation not permitted)
+```
+
+The message is harmless: the command runs and its result is correct.
+
+`/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin`
+are small launchers. They ask macOS where the real tool is installed and
+remember the answer in the file `xcrun_db` in your per-user temp directory. A
+session may read that file but not write it. A tool that you have never run
+outside omac is not in the file yet, so the launcher looks it up on every call
+and reports that it cannot save the answer.
+
+Fix: run the tool once in a terminal outside omac, for example
+`git --version`. The running session picks the answer up without a restart.
+macOS clears the temp directory from time to time, for example at a reboot,
+so the message can come back.
+
+### swift build fails in the sandbox (macOS)
+
+```
+error: unexpected service error: build aborted due to an internal error: unable to write manifest to
+'…/XCBuildData/….xcbuilddata/manifest.json' … "Operation not permitted"
+```
+
+Swift's default build system starts one of its steps without the two
+variables that point at the session's temp and cache folder. That step then
+uses your per-user temp directory, which a session cannot write (see
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
+`swiftc` and `clang` themselves are not affected.
+
+Fix: build with `swift build --build-system native`. Swift marks that build
+system as deprecated, so treat it as a temporary workaround.
+
+You can also give sessions your whole temp and cache directory again. This
+weakens the default. The end of
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)
+says how to do it and what a session can then change.
+
+### A program cannot write to your temp or cache directory (macOS)
+
+A program fails with `Operation not permitted` on a path below
+`/var/folders/…/T/` or `/var/folders/…/C/` that is not the session's own
+folder. `osascript` is an example when its script writes to the temp
+directory.
+
+Such a program asks macOS for the temp or cache directory instead of reading
+`TMPDIR`, and it ignores the variable omac sets to redirect that question. It
+then gets your per-user directory, not the session's. This happens to a
+program signed with the hardened runtime that lacks the entitlement
+`com.apple.security.cs.allow-dyld-environment-variables`, and on some systems
+to the programs that ship with macOS (see
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos)).
+
+Fix: if the tool accepts a path, give it one below `$TMPDIR`. If it needs one
+folder in your temp or cache directory, add that folder to `filesystem.allow`
+in your sandbox profile. As a last resort grant the whole temp directory, as
+described at the end of
+[Temp and cache folders on macOS](./security.md#temp-and-cache-folders-on-macos).
+
 ### An MCP server or other harness-launched tool cannot reach its token or open its port
 
 The harness (opencode, claude-code, …) launches MCP servers **inside the sandbox**, so the MCP server is limited by the sandbox restrictions. Two things commonly need granting:
@@ -310,6 +401,19 @@ omac start: the tool cache /work/.cache/omac is inside the sandbox-writable /wor
 omac's [tool cache](./advanced/cache.md) (`~/.cache/omac`, or `$XDG_CACHE_HOME/omac`) lies in a folder the agent can write, usually the working directory. The agent could then change the caches of your other projects, so omac does not start. This also happens when you run `omac start` in your home folder.
 
 Fix: start omac in a project folder, or point `XDG_CACHE_HOME` at a folder outside the ones the sandbox can write. `--ephemeral-cache` does not help.
+
+### A grant reaches the data of every workdir
+
+```
+omac sandbox: the read grant on /home/me reaches /home/me/.local/share/omac, where omac keeps the data of every workdir; narrow the grant in /home/me/.config/omac/sandbox-profiles/default.json or choose --data-scope global
+```
+
+You chose the `workdir` data scope, and your sandbox profile grants a folder, here your home folder, that contains the [application data](./configuration.md#application-data) of all your workdirs. The agent could read the chats and logins of your other projects, so omac does not start. A grant on `~/.local/share/opencode` or `~/.local/share/opentui` stops the launch too, with a message that it `exposes the host's shared` data.
+
+Two ways out:
+
+- Narrow the grant to the folders the agent needs, for example `~/projects` instead of `~`.
+- Keep the profile and use the shared data folder: add `--data-scope global` to the command, or remove `data.scope: workdir` from `~/.config/omac/config.yaml`. The agent then sees your older chats and logins, but not the data of your workdirs.
 
 ### omac prints a `not scanning` notice at launch
 

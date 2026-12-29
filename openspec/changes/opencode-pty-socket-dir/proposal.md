@@ -297,7 +297,8 @@ Follow-up issues:
   today. (From #520.)
 - User documentation for `filesystem.allow_unix_dir`. (From #520; related to
   #416.)
-- Hiding the host's OpenCode state folder `~/.local/state/opencode` from
+- (Done since: launches in the `workdir` data scope block this folder.)
+  Hiding the host's OpenCode state folder `~/.local/state/opencode` from
   sessions whose state omac redirects. Other sessions' helper tokens and the
   host's prompt history stay readable after this change. The tokens cannot be
   used, because the sockets stay blocked.

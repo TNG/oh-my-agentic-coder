@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestDenyScanFlagsHidden(t *testing.T) {
+func TestInternalFlagsHidden(t *testing.T) {
 	outF, _ := os.CreateTemp(t.TempDir(), "out")
 	errF, _ := os.CreateTemp(t.TempDir(), "err")
 	env := &Env{Stdout: outF, Stderr: errF}
@@ -21,7 +21,9 @@ func TestDenyScanFlagsHidden(t *testing.T) {
 	if !strings.Contains(string(text), "usage: omac sandbox run") {
 		t.Fatalf("usage line missing from output: %q", text)
 	}
-	if strings.Contains(string(text), "deny-scan") {
-		t.Errorf("internal flags leaked into usage text:\n%s", text)
+	for _, flag := range []string{"--deny-scan-limit", "--deny-scan-accept-incomplete", "--private-tmp", "--private-cache"} {
+		if strings.Contains(string(text), flag) {
+			t.Errorf("internal flag %s leaked into usage text:\n%s", flag, text)
+		}
 	}
 }

@@ -8,14 +8,16 @@ Integration of the built-in sandbox with the omac launcher (`omac start` / `omac
 The launcher SHALL provide a compiled-in launch profile named `builtin` that runs the inner harness under the built-in sandbox by re-executing the current omac binary:
 
 ```
-{{self}} sandbox run --profile default --allow-file {{socket}} --read {{socket_dir}} {{tmpdir_flags}} --open-port {{tcp_port}} -- {{inner_cmd}} {{inner_args}}
+{{self}} sandbox run --profile default --allow-file {{socket}} --open-port {{tcp_port}} -- {{inner_cmd}} {{inner_args}}
 ```
+
+The launch SHALL add the session's temp directory with `--private-tmp` and, on macOS, its cache directory with `--private-cache`. The folder around the socket SHALL NOT be granted, because it also holds the sidecars' logs.
 
 `{{self}}` SHALL expand to the absolute path of the running omac executable. `builtin` SHALL be the default launch profile. The existing template mechanism and placeholders SHALL be preserved so users can configure external sandboxes (for example the `no-sandbox-debug` shell or a custom external launcher).
 
 #### Scenario: Default start uses built-in sandbox
 - **WHEN** `omac start opencode` is run with no launcher configuration
-- **THEN** the harness is launched via `omac sandbox run` with the bridge socket file, socket directory, tmpdir, and facade TCP port granted
+- **THEN** the harness is launched via `omac sandbox run` with the bridge socket file, the session's private temp directory (on macOS also its cache directory) and the facade TCP port granted, and without the folder around the socket
 
 #### Scenario: User overrides launcher
 - **WHEN** the omac config selects a custom external launcher profile
@@ -37,11 +39,11 @@ Under the default `builtin` profile, the inner harness MUST be able to reach the
 - **THEN** the request reaches the facade and the response streams back (including SSE without buffering)
 
 ### Requirement: Default sandbox profile content
-The compiled-in `default` sandbox profile SHALL provide the equivalent of today's `tng-sandbox.json` for harness state paths — readwrite workdir; `filesystem.allow` for the harness state/cache paths (`~/.local/share/opencode`, `~/.local/state/opencode`, `~/.local/share/claude`, `~/.claude`) — but SHALL NOT broad-grant the host cache roots (`~/.cache`, `~/Library/Caches`) or the whole tool homes (`~/go`, `~/.cargo`). Toolchain runtime paths (`~/.cargo/bin`, `~/.rustup`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.local/share/pnpm`, `~/Library/pnpm`, `~/.local/share/uv/python`) SHALL be granted read-only so installed compilers stay runnable, pnpm and its globally installed tools can run, and uv can discover interpreters installed on the host; `~/.rustup` is not a writable or cache grant. The rest of `~/.local/share/uv` SHALL NOT be granted, because uv can store index credentials there; uv tool environments are redirected into the cache instead. `~/.cargo/config`, `~/.cargo/credentials`, and the rest of `~/go` / `~/.cargo` SHALL NOT be reachable. The selected cache scope leaf (a `<sha256(scope)>` directory below omac's cache root, `$XDG_CACHE_HOME/omac` when the variable is set and `~/.cache/omac` otherwise, for persistent mode, or the per-launch temp cache for `--ephemeral-cache`) is granted read+write at launch time by the launcher (`--allow <scope>`), not by the profile. `filesystem.read` for config paths (`~/.config/agents/skills`, `~/.agents/skills`, `~/.gitconfig`, `~/.gitignore_global`); `network.listen_port: [4097]`; `network.allow_tcp_connect: [22]`; prompt enabled with 60 s timeout and `on_unavailable: deny`; `environment.allow_vars` unset (pass-through minus blocklist).
+The compiled-in `default` sandbox profile SHALL provide the equivalent of today's `tng-sandbox.json` for harness state paths — readwrite workdir; `filesystem.allow` for the harness state/cache paths (`~/.local/share/claude`, `~/.claude`; the launcher grants the OpenCode data folder of the chosen data scope, and `~/.local/state/opencode` only in the global scope) — but SHALL NOT broad-grant the host cache roots (`~/.cache`, `~/Library/Caches`) or the whole tool homes (`~/go`, `~/.cargo`). Toolchain runtime paths (`~/.cargo/bin`, `~/.rustup`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.local/share/pnpm`, `~/Library/pnpm`, `~/.local/share/uv/python`) SHALL be granted read-only so installed compilers stay runnable, pnpm and its globally installed tools can run, and uv can discover interpreters installed on the host; `~/.rustup` is not a writable or cache grant. The rest of `~/.local/share/uv` SHALL NOT be granted, because uv can store index credentials there; uv tool environments are redirected into the cache instead. `~/.cargo/config`, `~/.cargo/credentials`, and the rest of `~/go` / `~/.cargo` SHALL NOT be reachable. The selected cache scope leaf (a `<sha256(scope)>` directory below omac's cache root, `$XDG_CACHE_HOME/omac` when the variable is set and `~/.cache/omac` otherwise, for persistent mode, or the per-launch temp cache for `--ephemeral-cache`) is granted read+write at launch time by the launcher (`--allow <scope>`), not by the profile. `filesystem.read` for config paths (`~/.config/agents/skills`, `~/.agents/skills`, `~/.gitconfig`, `~/.gitignore_global`); `network.listen_port: [4097]`; `network.allow_tcp_connect: [22]`; prompt enabled with 60 s timeout and `on_unavailable: deny`; `environment.allow_vars` unset (pass-through minus blocklist).
 
 #### Scenario: Harness state persists
-- **WHEN** the inner harness writes session state under `~/.local/share/opencode`
-- **THEN** the write succeeds and the data is visible on the host after exit
+- **WHEN** the inner harness writes session state under its data home
+- **THEN** the write succeeds and the data is visible on the host after exit, in `~/.local/share`, or in the workdir's folder below `~/.local/share/omac/workdirs` with `--data-scope workdir`
 
 #### Scenario: Host cache roots are denied
 - **WHEN** the inner harness tries to write under `~/.cache` or `~/Library/Caches`

@@ -9,6 +9,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/approver"
 	"github.com/TNG/oh-my-agentic-coder/internal/netprompt"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // newSidecarApprover builds the Approver the facade asks for requests that
@@ -43,7 +44,7 @@ func newSidecarApprover(stderr io.Writer, prefix string, scopeFor func(namespace
 // in, user-global skills too, so all its answers use this scope.
 func projectScope(dir string) approver.Scope {
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
+		dir = pathutil.OnDiskSpelling(resolved)
 	}
 	h := sha256.Sum256([]byte(dir))
 	return approver.Scope{Key: "wd-" + hex.EncodeToString(h[:12]), Dir: dir}

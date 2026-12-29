@@ -44,7 +44,8 @@ is under "Security argument" in the design.
 
 In scope:
 
-- The scratch directory of the current launch, on every platform.
+- The scratch directory of the current launch, on every platform. On macOS
+  that includes the session's cache directory (#616).
 - `omac start` and `omac serve`, which both create and export it.
 
 Out of scope:

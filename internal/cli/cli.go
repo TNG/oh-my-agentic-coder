@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 // Exit codes are a stable contract for scripts and CI.
@@ -64,6 +65,9 @@ func Run(args []string, version string) int {
 		Stderr:  os.Stderr,
 		Stdin:   os.Stdin,
 	}
+	if len(args) > 0 && args[0] == openCodeReaderArg {
+		return runOpenCodeReader(args[1:], env)
+	}
 	// Resolve workdir. --workdir <dir> may appear anywhere before the
 	// subcommand. We parse a small top-level flag set greedily.
 	subArgs, wd, err := splitTopLevelFlags(args)
@@ -90,7 +94,7 @@ func Run(args []string, version string) int {
 		return ExitIOError
 	}
 	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+		abs = pathutil.OnDiskSpelling(resolved)
 	}
 	env.Workdir = abs
 
@@ -124,6 +128,21 @@ func Run(args []string, version string) int {
 		}
 	}
 	return cmd.Run(rest, env)
+}
+
+// checkLaunchWorkdir refuses a launch whose workdir is not an existing
+// folder: the launch runs its sandbox there, and Run leaves a workdir it
+// cannot resolve unresolved.
+func checkLaunchWorkdir(env *Env, prefix string) int {
+	info, err := os.Stat(env.Workdir)
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is not a directory", env.Workdir)
+	}
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "%s: workdir: %v\n", prefix, err)
+		return ExitIOError
+	}
+	return ExitOK
 }
 
 // splitTopLevelFlags pulls --workdir <dir> (and --workdir=<dir>) out of args

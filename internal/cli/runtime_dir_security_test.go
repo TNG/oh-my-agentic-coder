@@ -57,9 +57,9 @@ func TestSecurityRuntimeDirIsNotPredictable(t *testing.T) {
 }
 
 // TestSecurityRuntimeDirNotAdoptedFromForeignDir asserts that the runtime
-// directory is never under shared /tmp (where a confined agent has write
-// access), and that each session gets a fresh directory with only the
-// expected subdirs — no pre-existing content.
+// directory never lies directly in shared /tmp, which every user of the
+// machine can write to and a profile may grant, and that each session gets a
+// fresh directory with only the expected subdirs and no pre-existing content.
 func TestSecurityRuntimeDirNotAdoptedFromForeignDir(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	t.Setenv("HOME", t.TempDir())
@@ -71,10 +71,8 @@ func TestSecurityRuntimeDirNotAdoptedFromForeignDir(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 
-	// The directory must not be a direct descendant of bare /tmp (the shared
-	// system temp root, which the sandbox baseline may write-grant). A path
-	// under the user's home (~/.local/state/...) is acceptable even if HOME
-	// itself is redirected to a temp dir in tests.
+	// A path under the user's home (~/.local/state/...) is acceptable even if
+	// HOME itself is redirected to a temp dir in tests.
 	for _, sharedRoot := range []string{"/tmp", "/private/tmp"} {
 		rel, relErr := filepath.Rel(sharedRoot, dir)
 		if relErr == nil && len(rel) > 0 && rel[0] != '.' {

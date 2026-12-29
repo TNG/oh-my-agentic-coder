@@ -40,10 +40,13 @@ OpenCode Desktop for you:
 2. It gives the server a random password, unless you set
    `OMAC_SERVE_PASSWORD` (see below).
 3. Once the server answers, omac adds it to OpenCode Desktop as
-   `omac: my-project`, with the password and with `~/my-project` under it.
-   Desktop 2.6.4 and later show it within seconds (see below for the one-time
-   plugin setup and for how the folder gets under it). Desktops up to 2.5 show
-   it after you reload the window (Cmd+R, or Ctrl+R on Linux).
+   `omac: my-project`, with the password and with `~/my-project` under it,
+   including the sessions stored in this folder's
+   [application data](../configuration.md#application-data) (with
+   `--data-scope workdir`, that is a folder of its own, without your earlier
+   chats). Desktop 2.6.4 and later show it within seconds (see below for the
+   one-time plugin setup and for how the folder gets under it). Desktops up to
+   2.5 show it after you reload the window (Cmd+R, or Ctrl+R on Linux).
 4. When `omac serve` stops, omac removes the server from OpenCode Desktop
    again.
 

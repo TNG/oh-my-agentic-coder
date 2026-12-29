@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -280,7 +282,7 @@ func TestStartReloaderActivateNot404(t *testing.T) {
 func TestStartReloaderSessionReport(t *testing.T) {
 	r := newStartReloaderForTest(t)
 	mux := r.startTestMux()
-	if r.reportedSession() != "" {
+	if got, complete := r.reportedSessions(); len(got) != 0 || !complete {
 		t.Fatal("no session should be reported yet")
 	}
 
@@ -295,19 +297,22 @@ func TestStartReloaderSessionReport(t *testing.T) {
 	if code := post(`{"session":"ses_abc"}`); code != 200 {
 		t.Fatalf("session report status=%d, want 200", code)
 	}
-	if got := r.reportedSession(); got != "ses_abc" {
-		t.Errorf("reportedSession=%q, want ses_abc", got)
-	}
-	// Last report wins (a run may touch more than one session).
+	// A run may touch more than one session, for example a subagent's: every
+	// report is kept, once.
 	post(`{"session":"ses_def"}`)
-	if got := r.reportedSession(); got != "ses_def" {
-		t.Errorf("reportedSession=%q, want ses_def", got)
-	}
-	// An empty/malformed report must not clobber a known id.
+	post(`{"session":"ses_abc"}`)
+	// An empty/malformed report adds nothing.
 	post(`{"session":""}`)
 	post(`not json`)
-	if got := r.reportedSession(); got != "ses_def" {
-		t.Errorf("empty/bad report clobbered id: %q", got)
+	if got, complete := r.reportedSessions(); !slices.Equal(got, []string{"ses_abc", "ses_def"}) || !complete {
+		t.Errorf("reportedSessions = %q, %v; want [ses_abc ses_def], complete", got, complete)
+	}
+
+	for i := range maxReportedSessions {
+		post(fmt.Sprintf(`{"session":"ses_%d"}`, i))
+	}
+	if got, complete := r.reportedSessions(); len(got) != maxReportedSessions || complete {
+		t.Errorf("after a flood: %d ids, complete %v; want %d ids, incomplete", len(got), complete, maxReportedSessions)
 	}
 }
 

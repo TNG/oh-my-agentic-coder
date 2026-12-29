@@ -115,3 +115,51 @@ func TestIntegrationSharedPTYDirStaysHiddenWhenFilledLater(t *testing.T) {
 		t.Errorf("the session sees %q entries of %s, want 0", strings.TrimSpace(out), dir)
 	}
 }
+
+// A global-scope session with a grant on the data home: omac's data folder
+// is missing at launch, and a workdir-scope launch elsewhere creates a
+// workdir's data in it while the session runs.
+func TestIntegrationDataHomeOmacDirStaysHiddenWhenFilledLater(t *testing.T) {
+	requireBwrap(t)
+	stagedHome(t)
+	dataHome := canonicalPath(t.TempDir())
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	dir := filepath.Join(dataHome, "omac")
+	wd := t.TempDir()
+	p := &sandboxprofile.Profile{
+		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{Read: []string{dataHome}},
+		Network:    sandboxprofile.Network{Mode: sandboxprofile.ModeBlocked},
+	}
+	g, err := ResolveGrants(p, wd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := createMissingProtectedDirs(g, sandboxprofile.PlatformBaseline().CreatedToHide); len(warnings) != 0 {
+		t.Fatalf("unexpected warnings: %v", warnings)
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("%s was not created for your user only before the launch: %v", dir, err)
+	}
+
+	started := filepath.Join(wd, "started")
+	filled := filepath.Join(wd, "filled")
+	go func() {
+		for !exists(started) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		data := filepath.Join(dir, "workdirs", "other", "data", "opencode")
+		_ = os.MkdirAll(data, 0o700)
+		_ = os.WriteFile(filepath.Join(data, "auth.json"), []byte("{}"), 0o600)
+		_ = os.WriteFile(filled, nil, 0o600)
+	}()
+	script := "touch " + started + "; while [ ! -e " + filled + " ]; do sleep 0.05; done; ls -A " + dir + " | wc -l"
+	out, _, finished := runBwrappedShell(t, g, 20*time.Second, script)
+
+	if !finished {
+		t.Fatalf("the sandboxed shell did not finish:\n%s", out)
+	}
+	if strings.TrimSpace(out) != "0" {
+		t.Errorf("the session sees %q entries of %s, want 0", strings.TrimSpace(out), dir)
+	}
+}

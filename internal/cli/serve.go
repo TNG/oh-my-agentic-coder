@@ -27,6 +27,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/keychain"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandbox"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
@@ -61,6 +62,7 @@ type serveParse struct {
 	auditStrict       bool
 	roots             multiFlag
 	openPorts         []int
+	dataScope         *string
 }
 
 // parseServeArgs parses serve's harness token, flags, and trailing `--`
@@ -85,6 +87,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		auditLog          = fs.String("audit-log", "", "Path to the audit log (default: persistent central location). Overrides config.")
 		noAudit           = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict       = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
+		dataScope         = fs.String("data-scope", "", serveDataScopeUsage)
 	)
 	var roots multiFlag
 	var openPorts intMultiFlag
@@ -123,6 +126,14 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 			return serveParse{}, false
 		}
 	}
+	scope, err := dataScopeFlag(fs, *dataScope)
+	if err == nil && scope != nil && *noInner {
+		err = fmt.Errorf("--data-scope has no effect with --no-inner (omac starts no agent)")
+	}
+	if err != nil {
+		fmt.Fprintln(env.Stderr, "omac serve:", err)
+		return serveParse{}, false
+	}
 	return serveParse{
 		harness:           harness,
 		innerArgs:         append(fs.Args(), innerArgs...),
@@ -144,6 +155,7 @@ func parseServeArgs(args []string, env *Env) (serveParse, bool) {
 		auditStrict:       *auditStrict,
 		roots:             roots,
 		openPorts:         append([]int(nil), openPorts...),
+		dataScope:         scope,
 	}, true
 }
 
@@ -216,6 +228,11 @@ func runServe(args []string, env *Env) int {
 		// the Desktop connects.
 		workdir = desktop.folder()
 	}
+	if !noInner {
+		if code := checkLaunchWorkdir(env, "omac serve"); code != ExitOK {
+			return code
+		}
+	}
 
 	lc, cfgPath, err := config.LoadLauncher(env.Workdir)
 	if err != nil {
@@ -233,6 +250,29 @@ func runServe(args []string, env *Env) int {
 	}
 	profName := plan.Name
 	prof := plan.Launcher
+	profileInner := prof.InnerCmd
+	if !plan.Known {
+		profileInner = nil
+	}
+	inner := harness.ResolveInnerCmd(profileInner, innerCmdOverride)
+	// The served agent's one data source. Only the desktop service serves a
+	// single folder, so only it can keep that folder's data apart.
+	if !noInner {
+		dataIn, err := dataInput(env, lc, harness, plan, inner, parsed.dataScope, noSandbox, desktop != nil && !learn)
+		if err == nil {
+			err = prepareData(&plan, dataIn)
+		}
+		if err == nil && !noSandbox {
+			err = checkWorkdirOutsideData(plan, dataIn)
+		}
+		if err != nil {
+			fmt.Fprintln(env.Stderr, "omac serve: data scope:", err)
+			return ExitConfigInvalid
+		}
+		if plan.Data.Isolated {
+			harness = harness.WithOwnState()
+		}
+	}
 	password, passwordSource, err := desktop.resolvePassword(password)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve:", err)
@@ -252,11 +292,7 @@ func runServe(args []string, env *Env) int {
 	// inner_cmd is verified rather than the harness default the launch will
 	// not use — see checkInnerBinary.
 	if !noInner && innerCmdOverride == "" {
-		preflightInner := prof.InnerCmd
-		if !plan.Known {
-			preflightInner = nil
-		}
-		if code := checkInnerBinary(harness.ResolveInnerCmd(preflightInner, ""), "omac serve", env); code != ExitOK {
+		if code := checkInnerBinary(inner, "omac serve", env); code != ExitOK {
 			return code
 		}
 	}
@@ -323,15 +359,13 @@ func runServe(args []string, env *Env) int {
 	}
 	defer auditor.Close()
 
-	// Per-session sandbox temp dir exported as TMPDIR; the builtin profile
-	// grants RW on it via {{tmpdir_flags}} so Bun-built harnesses (opencode)
-	// can extract their embedded runtime. Removed on exit. See start.go.
-	sandboxTmp, err := os.MkdirTemp("", "omac-sandbox-tmp-")
+	scratch, err := newSessionScratch(noSandbox || noInner, plan)
 	if err != nil {
-		fmt.Fprintln(env.Stderr, "omac serve: sandbox temp dir:", err)
+		fmt.Fprintln(env.Stderr, "omac serve: private temp directory:", err)
 		return ExitIOError
 	}
-	defer os.RemoveAll(sandboxTmp)
+	defer scratch.Remove()
+	sandboxTmp := scratch.Temp
 	scope, err := resolveCacheScope(lc.Cache, cacheScopeFlag)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "omac serve: cache:", err)
@@ -340,7 +374,7 @@ func runServe(args []string, env *Env) int {
 	// The gate must see the workdir the sandbox actually gets: serve grants
 	// env.Workdir read-write (sandboxServeArgv below), while the --workdir
 	// flag only pre-activates a served folder and grants it no write.
-	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, "serve", plan.Policy, noSandbox || noInner, env.Workdir, sandboxTmp); refusal != ExitOK {
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, "serve", plan.Policy, noSandbox || noInner, env.Workdir, scratch); refusal != ExitOK {
 		return refusal
 	}
 	cacheScope, err := prepareServeCache(noSandbox, noInner, ephemeralCache, scope, workdir, env.Workdir, cfgPath, sandboxTmp)
@@ -377,7 +411,7 @@ func runServe(args []string, env *Env) int {
 		}
 		return approver.Scope{}
 	})
-	wireFacadeSandbox(f, noSandbox, learn, plan, func(format string, args ...any) {
+	wireFacadeSandbox(f, noSandbox, learn, plan, env.Workdir, func(format string, args ...any) {
 		fmt.Fprintf(env.Stderr, format+"\n", args...)
 	})
 	// Mint both per-session tokens before the listener accepts connections so
@@ -531,16 +565,6 @@ func runServe(args []string, env *Env) int {
 	// the harness default), then the harness's ServerLaunch convention is
 	// applied — e.g. OpenCode gets `serve` inserted unless a subcommand is
 	// already present, while Claude Code (no server convention) runs as-is.
-	profileInner := prof.InnerCmd
-	if !plan.Known {
-		profileInner = nil
-	}
-	// Resolve the inner command for the selected harness: --inner override
-	// wins, else the profile's inner_cmd, else the harness default.
-	inner := harness.ResolveInnerCmd(profileInner, innerCmdOverride)
-	// Apply the harness's server-launch convention (e.g. OpenCode injects
-	// `serve` when no subcommand is present). Harnesses without a server
-	// mode leave the inner command unchanged.
 	inner = harness.ApplyServerLaunch(inner, innerArgs)
 	// Inject the sandbox briefing on the same terms as `omac start` (see there).
 	briefingText, injectBriefing := briefingInjection(noSandbox, inner, harness, lc.Sandbox.Briefing, cacheScope)
@@ -604,6 +628,12 @@ func runServe(args []string, env *Env) int {
 			fmt.Fprintln(env.Stderr, "omac serve: harness runtime dirs:", err)
 			return ExitIOError
 		}
+		printNewDataNotice(env.Stderr, "omac serve", plan.Data)
+		var dataDirs []string
+		if dataDirs, err = prepareDataDirs(plan.Data, harness, env.Workdir); err != nil {
+			fmt.Fprintln(env.Stderr, "omac serve: data folder:", err)
+			return ExitIOError
+		}
 		argv, err = sandboxServeArgv(prof, sandbox.Inputs{
 			Workdir:  env.Workdir,
 			Socket:   socketPath,
@@ -615,6 +645,11 @@ func runServe(args []string, env *Env) int {
 		if err != nil {
 			fmt.Fprintln(env.Stderr, "omac serve: sandbox argv:", err)
 			return ExitConfigInvalid
+		}
+		argv = injectPrivateTemp(argv, scratch, plan)
+		argv = injectSandboxDirs(argv, dataDirs)
+		if plan.Native {
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, false, harness.StateDir != "")
 		}
 		// Checked once at launch: the sandbox cannot gain new denies later, so
 		// an approved skill edited during this serve run stays visible until
@@ -667,7 +702,7 @@ func runServe(args []string, env *Env) int {
 			warnOpenCodeAgentsAccess(env, argv, plan, ocClass)
 		}
 		if !noInner && !learn {
-			watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxTmp, sandboxrun.WatchTuning{
+			watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, scratch, sandboxrun.WatchTuning{
 				FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 				FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 			})
@@ -700,7 +735,7 @@ func runServe(args []string, env *Env) int {
 		_ = f.Close()
 		httpSrv.Close()
 		ptyDir.Close()
-		_ = os.RemoveAll(sandboxTmp)
+		scratch.Remove()
 		desktop.stop()
 		os.Exit(ExitIOError)
 	}
@@ -713,11 +748,11 @@ func runServe(args []string, env *Env) int {
 	auditor.Emit(audit.InnerExec(argv, profName, sandboxed))
 
 	// Run the inner command (opencode serve) in the sandbox, with the
-	// control plane already serving. ExecWithReady blocks until the child
-	// exits; the deferred Desktop removal and facade/supervisor/control
-	// teardown then run.
+	// control plane already serving. The exec blocks until the child exits;
+	// the deferred Desktop removal and facade/supervisor/control teardown
+	// then run.
 	desktop.releasePort()
-	code, err := sandbox.ExecWithReady(argv, extra, func() {
+	code, err := sandbox.Exec(argv, extra, env.Workdir, func(int) {
 		if verbose {
 			fmt.Fprintln(env.Stderr, "[verbose] inner command started; control plane live")
 		}
@@ -1563,7 +1598,7 @@ func (s *serveServer) activateDir(absDir string) (*dirState, error) {
 	if err != nil {
 		return nil, err
 	}
-	workdirID := keychain.WorkdirID(absDir)
+	workdirID := keychain.WorkdirID(pathutil.OnDiskSpelling(absDir))
 
 	partial := false
 	for _, ent := range discovered {
@@ -1635,7 +1670,7 @@ func (s *serveServer) rediscover(d *dirState) {
 	if err != nil {
 		return
 	}
-	workdirID := keychain.WorkdirID(absDir)
+	workdirID := keychain.WorkdirID(pathutil.OnDiskSpelling(absDir))
 
 	for _, ent := range discovered {
 		if ent.Kind != "workdir" {
@@ -1932,8 +1967,7 @@ func (s *serveServer) baseEnv() map[string]string {
 		"OMAC_FACADE_TOKEN":       s.facadeToken,
 		"OMAC_HARNESS":            s.harness.Name,
 		"OMAC_HARNESS_SKILLS_DIR": s.harness.WorkdirSkillsDir(),
-		// Sandbox-granted temp dir exported as TMPDIR (see start.go and
-		// the builtin profile's {{tmpdir_flags}} grant).
+		// Sandbox-granted temp dir exported as TMPDIR (see start.go).
 		"TMPDIR": s.sandboxTmp,
 	}
 	for k, v := range s.cacheEnv {

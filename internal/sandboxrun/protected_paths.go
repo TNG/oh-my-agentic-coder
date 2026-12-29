@@ -39,31 +39,35 @@ type ProtectedPathSet struct {
 
 // NewProtectedPathSet derives the protected set from a resolved profile.
 // It re-derives the baseline + user deny paths the same way
-// ResolveGrants does, but skips existence filtering and glob walks
-// (those need the workdir and granted trees; the facade doesn't have
-// them). Baseline and explicit path-form denies are enough to answer
-// "is this the kind of path the sandbox protects?" for the agent.
-func NewProtectedPathSet(p *sandboxprofile.Profile) *ProtectedPathSet {
+// ResolveGrants does for the same workdir, but skips existence filtering
+// and glob walks (those need the granted trees, which the facade does not
+// walk). Baseline and explicit path-form denies are enough to answer
+// "is this the kind of path the sandbox protects?" for the agent. dataDir is
+// the launch's workdir data folder, "" in the global data scope.
+func NewProtectedPathSet(p *sandboxprofile.Profile, workdir, dataDir string) *ProtectedPathSet {
 	base := sandboxprofile.PlatformBaseline()
 	protected := sandboxprofile.EffectiveProtectedPaths(base, p.Filesystem.OverrideDeny)
 
 	set := &ProtectedPathSet{}
+	add := func(path, rule string) {
+		if !liftedForData(path, dataDir) {
+			set.entries = append(set.entries, path)
+			set.rules = append(set.rules, rule)
+		}
+	}
 	for _, pp := range protected {
 		if exp, err := sandboxprofile.ExpandPath(pp); err == nil {
-			set.entries = append(set.entries, exp)
-			set.rules = append(set.rules, "baseline")
+			add(exp, "baseline")
 		}
 	}
 	// User path-form denies (globs are skipped — they need a walk). Shared
 	// with ResolveGrants via pathFormDenies so both agree on which paths
 	// count as explicitly denied.
-	for _, exp := range pathFormDenies(p.Filesystem.Deny, nil) {
-		set.entries = append(set.entries, exp)
-		set.rules = append(set.rules, "profile")
+	for _, exp := range pathFormDenies(workdir, p.Filesystem.Deny, nil) {
+		add(exp, "profile")
 	}
 	for _, lit := range literalDenies(p) {
-		set.entries = append(set.entries, lit)
-		set.rules = append(set.rules, "profile")
+		add(lit, "profile")
 	}
 	return set
 }

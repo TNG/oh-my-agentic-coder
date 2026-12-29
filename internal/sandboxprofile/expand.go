@@ -18,10 +18,18 @@ var ErrEmptyExpansion = errors.New("path expands to empty string")
 
 // ExpandPath performs ~ and $VAR / ${VAR} expansion on a single path
 // entry, evaluated in the supervisor's environment, and absolutizes
-// the result. A path whose leading segment starts with a variable and
-// expands to nothing returns ErrEmptyExpansion so it never becomes a
-// root-relative path. It does not require the path to exist.
+// the result against the current directory. A path whose leading segment
+// starts with a variable and expands to nothing returns ErrEmptyExpansion
+// so it never becomes a root-relative path. It does not require the path
+// to exist.
 func ExpandPath(p string) (string, error) {
+	return ExpandPathAt("", p)
+}
+
+// ExpandPathAt is ExpandPath for an entry relative to base instead of the
+// current directory: a relative result is joined to base, and $PWD names
+// base. An empty base behaves like ExpandPath.
+func ExpandPathAt(base, p string) (string, error) {
 	if p == "" {
 		return "", fmt.Errorf("empty path")
 	}
@@ -40,15 +48,24 @@ func ExpandPath(p string) (string, error) {
 		homePrefix = home
 		p = filepath.Join(home, p[2:])
 	}
+	expandVar := func(name string) string {
+		if name == "PWD" && base != "" {
+			return base
+		}
+		return os.Getenv(name)
+	}
 	if strings.HasPrefix(p, "$") {
 		firstSeg, _, _ := strings.Cut(p, "/")
-		if os.ExpandEnv(firstSeg) == "" {
+		if os.Expand(firstSeg, expandVar) == "" {
 			return "", ErrEmptyExpansion
 		}
 	}
-	p = os.ExpandEnv(p)
+	p = os.Expand(p, expandVar)
 	if p == "" || (homePrefix != "" && filepath.Clean(p) == filepath.Clean(homePrefix)) {
 		return "", ErrEmptyExpansion
+	}
+	if base != "" && !filepath.IsAbs(p) {
+		p = filepath.Join(base, p)
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -57,16 +74,16 @@ func ExpandPath(p string) (string, error) {
 	return abs, nil
 }
 
-// ExpandExisting expands every entry of paths and returns those that
-// exist on disk. Entries that expand but do not exist are skipped with
-// a notice on w (missing grant targets are not fatal),
-// as are entries whose variables expand to nothing (e.g. `$TMPDIR` on
-// Linux, where TMPDIR is commonly unset). Other expansion failures
-// produce an error.
-func ExpandExisting(paths []string, w io.Writer) ([]string, error) {
+// ExpandExisting expands every entry of paths relative to base (see
+// ExpandPathAt) and returns those that exist on disk. Entries that expand
+// but do not exist are skipped with a notice on w (missing grant targets
+// are not fatal), as are entries whose variables expand to nothing (e.g.
+// `$TMPDIR` on Linux, where TMPDIR is commonly unset). Other expansion
+// failures produce an error.
+func ExpandExisting(base string, paths []string, w io.Writer) ([]string, error) {
 	var out []string
 	for _, raw := range paths {
-		p, err := ExpandPath(raw)
+		p, err := ExpandPathAt(base, raw)
 		if err != nil {
 			if errors.Is(err, ErrEmptyExpansion) {
 				if w != nil {

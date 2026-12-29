@@ -129,9 +129,14 @@ type Harness struct {
 	// declared against the default config home; launch call sites grant
 	// ResolvedSandboxDirs so a HomeEnv redirect is honored.
 	SandboxDirs []string
-	// SandboxCreateDirs is the subset of SandboxDirs that omac must create
-	// before grant resolution so a dependency can populate it on first use.
-	SandboxCreateDirs []string
+	// DataDirs are the folders the harness keeps below its XDG data base. A
+	// launch that keeps the host's application data creates and grants them
+	// there; a launch with a data folder of its own grants that folder
+	// instead.
+	DataDirs []string
+	// StateDir is the folder the harness keeps below its XDG state base, also
+	// listed in SandboxDirs. See WithOwnState.
+	StateDir string
 	// SandboxDenyPaths are explicit paths (no globs) the sandbox may neither
 	// read nor write, even inside a granted SandboxDirs entry. omac passes
 	// them as --deny, so they become protected paths. Use it for files in a
@@ -180,8 +185,9 @@ const (
 	// SessionListNone means the harness has no way to list sessions; `omac
 	// resume` reports listing unsupported (continue may still work).
 	SessionListNone SessionListKind = iota
-	// SessionListOpenCodeCLI lists via `opencode session list --format json`.
-	SessionListOpenCodeCLI
+	// SessionListOpenCodeSQLite reads OpenCode's SQLite database, the one
+	// the launch's data source names.
+	SessionListOpenCodeSQLite
 	// SessionListClaudeFiles lists by reading Claude Code's per-project
 	// session store under ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl.
 	SessionListClaudeFiles
@@ -275,7 +281,6 @@ const defaultHarnessName = "opencode"
 // Order is significant only for the human-readable list in error messages
 // (canonical names are sorted there).
 func harnessRegistry() []Harness {
-	opentuiDataDir := xdgDataDir("opentui")
 	return []Harness{
 		{
 			Name:         "opencode",
@@ -294,31 +299,31 @@ func harnessRegistry() []Harness {
 			Session: &HarnessSession{
 				ContinueArgs:   []string{"--continue"},
 				ResumeByIDArgs: func(id string) []string { return []string{"--session", id} },
-				ListKind:       SessionListOpenCodeCLI,
+				ListKind:       SessionListOpenCodeSQLite,
 			},
 			// OpenCode stores configuration and runtime state under XDG dirs and ~/.opencode.
-			// Its opentui dependency caches tree-sitter grammars under the XDG data dir.
 			SandboxDirs: []string{
-				"~/.local/share/opencode",
-				opentuiDataDir,
 				"~/.local/state/opencode",
 				"~/.config/opencode",
 				"~/.opencode",
 			},
-			SandboxCreateDirs: []string{opentuiDataDir},
+			// Its opentui dependency caches tree-sitter grammars in the data base.
+			DataDirs: []string{"opencode", "opentui"},
+			StateDir: "opencode",
 			// The host's OpenCode v2 shared service keeps its configuration
 			// and registration in service.json inside two granted dirs. The
 			// sandboxed OpenCode gets a private service.json in the sandbox
 			// tmp (internal/cli/opencode_v2_service.go), so it never needs
 			// the host's copies.
 			SandboxDenyPaths: openCodeHostServiceFiles(),
-			// OpenCode authenticates primarily via auth.json (in SandboxDirs,
-			// granted read+write). It also supports several providers'
-			// env-var API keys, but omac does NOT auto-forward them: pushing
-			// every third-party key (Anthropic/OpenAI/OpenRouter/Gemini/Groq)
-			// into the sandbox regardless of which provider is configured is
-			// too broad. A user relying on env-based provider auth declares the
-			// specific key in the profile's environment.allow_vars.
+			// OpenCode authenticates primarily via auth.json in its data
+			// folder (the launch's data, granted read+write). It also
+			// supports several providers' env-var API keys, but omac does
+			// NOT auto-forward them: pushing every third-party key
+			// (Anthropic/OpenAI/OpenRouter/Gemini/Groq) into the sandbox
+			// regardless of which provider is configured is too broad. A
+			// user relying on env-based provider auth declares the specific
+			// key in the profile's environment.allow_vars.
 			NeedsPluginBootstrap: true,
 		},
 		{
@@ -763,14 +768,13 @@ func (h Harness) redirectedConfigHome() string {
 }
 
 // ResolvedCreateDirs returns the directories omac must create before grant
-// resolution, which drops missing paths: the declared SandboxCreateDirs plus,
-// under an active HomeEnv redirect, the redirected config home.
+// resolution, which drops missing paths: under an active HomeEnv redirect,
+// the redirected config home.
 func (h Harness) ResolvedCreateDirs() []string {
-	out := append([]string(nil), h.SandboxCreateDirs...)
 	if dir := h.redirectedConfigHome(); dir != "" {
-		out = append(out, dir)
+		return []string{dir}
 	}
-	return out
+	return nil
 }
 
 // DefaultGlobalSkillsDir returns GlobalSkillsDir for the default config home,
@@ -928,6 +932,25 @@ func openCodeHostServiceFiles() []string {
 	return out
 }
 
+// WithOwnState returns h for a launch that gives the harness a state base of
+// its own: the shared StateDir is blocked instead of granted, so a profile
+// cannot open it either.
+func (h Harness) WithOwnState() Harness {
+	if h.StateDir == "" {
+		return h
+	}
+	shared := []string{"~/.local/state/" + h.StateDir}
+	if dir := envJoin("XDG_STATE_HOME", h.StateDir); dir != "" && !strings.ContainsAny(dir, "*?[") {
+		shared = append(shared, dir)
+	}
+	inShared := func(p string) bool {
+		return slices.ContainsFunc(shared, func(dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") })
+	}
+	h.SandboxDirs = slices.DeleteFunc(slices.Clone(h.SandboxDirs), inShared)
+	h.SandboxDenyPaths = append(slices.DeleteFunc(slices.Clone(h.SandboxDenyPaths), inShared), shared...)
+	return h
+}
+
 // envJoin joins elem onto $name, or returns "" when name is unset or empty.
 func envJoin(name string, elem ...string) string {
 	root := os.Getenv(name)
@@ -935,15 +958,6 @@ func envJoin(name string, elem ...string) string {
 		return ""
 	}
 	return filepath.Join(append([]string{root}, elem...)...)
-}
-
-// xdgDataDir returns an application's XDG data directory while preserving the
-// compact home-relative form used in sandbox profiles for the default root.
-func xdgDataDir(name string) string {
-	if root := os.Getenv("XDG_DATA_HOME"); root != "" {
-		return filepath.Join(root, name)
-	}
-	return filepath.Join("~", ".local", "share", name)
 }
 
 // ApplyServerLaunch ensures the inner command launches this harness's server

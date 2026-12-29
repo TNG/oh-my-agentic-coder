@@ -17,10 +17,8 @@ import (
 // scopes, and the .locks directory.
 //
 // The test creates host markers under a uniquely named directory beneath
-// the real user home (not under /tmp or $TMPDIR, which the Linux baseline
-// grants WRITE — that blanket temp-write would mask the read-only/denied
-// assertions). HOME is redirected to that directory so toolcache computes
-// its cache root inside it.
+// the real user home. HOME is redirected to that directory so toolcache
+// computes its cache root inside it.
 func TestIntegrationCacheScopeIsolation(t *testing.T) {
 	requireBwrap(t)
 

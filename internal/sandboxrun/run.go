@@ -93,6 +93,15 @@ func Run(opts Options) int {
 		return 1
 	}
 
+	removePrivateTemp, err := ensurePrivateTemp(runtime.GOOS, opts.Flags)
+	if err != nil {
+		return fail("private temp directory: %v", err)
+	}
+	defer removePrivateTemp()
+	if err := checkPrivateDirs(opts.Flags); err != nil {
+		return fail("%v", err)
+	}
+
 	// WithScaffold: this is the launch path — the child the default
 	// launcher template invokes — so first run creates the user's editable
 	// default.json in sandboxprofile.ProfileDir. Every inspection
@@ -134,6 +143,14 @@ func Run(opts Options) int {
 	if err := grants.Validate(); err != nil {
 		return fail("%v", err)
 	}
+	dataDir, err := dataGrant(opts.Flags, opts.Workdir, merged.Filesystem.OverrideDeny, os.Getenv)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if dataDir != "" {
+		grants.grantData(dataDir)
+		grants.noteProfile(profile, profilePath)
+	}
 	den := resolvedDenial(merged.Denial)
 	grants.DenialText = den.MarkerFile
 	grants.DenialDirName = den.MarkerDirName
@@ -153,7 +170,20 @@ func Run(opts Options) int {
 		return fail("%v", err)
 	}
 	maps.Copy(cacheEnv, toolBinPathEnv(cacheEnv, os.Getenv))
-	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars), os.Getenv))
+	removeMktempShim, err := openPrivateTemp(runtime.GOOS, opts.Flags, grants, cacheEnv, os.Getenv)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer removeMktempShim()
+	allowVars := sandboxprofile.EffectiveAllowVars(merged.Environment.AllowVars)
+	maps.Copy(cacheEnv, zshTmpPrefixEnv(runtime.GOOS, grants, allowVars, injectedFirst(cacheEnv, os.Getenv)))
+	if grants.DataDir != "" {
+		cacheEnv["XDG_DATA_HOME"] = grants.DataDir
+		if opts.Flags.DataState {
+			cacheEnv["XDG_STATE_HOME"] = stateHome(grants.DataDir)
+		}
+		maps.Copy(cacheEnv, dataToolEnv(grants, allowVars, os.Getenv))
+	}
 
 	// Learn mode: lift filesystem restrictions (network/env filtering
 	// stay active) and record the folders the session touches. The
@@ -306,6 +336,9 @@ func Run(opts Options) int {
 		// distinct value here could not be told apart from the server's.
 		fmt.Fprintln(stderr, "omac serve:", err)
 		return 1
+	}
+	if err := validateDataEnv(opts.Flags, env); err != nil {
+		return fail("%v", err)
 	}
 	var onReady func(int)
 	if recorder != nil {

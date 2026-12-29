@@ -2,8 +2,12 @@ package sandbox
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 )
@@ -29,9 +33,6 @@ func TestExpand_Builtin(t *testing.T) {
 		self, "sandbox", "run",
 		"--profile", "default",
 		"--allow-file", "/tmp/omac-abc/bridge.sock",
-		"--read", "/tmp/omac-abc",
-		"--read", "/tmp/omac-sandbox-tmp-xyz",
-		"--write", "/tmp/omac-sandbox-tmp-xyz",
 		"--open-port", "41017",
 		"--",
 		"opencode", "--model", "opus",
@@ -41,40 +42,18 @@ func TestExpand_Builtin(t *testing.T) {
 	}
 }
 
-// TestExpand_Builtin_NoTmpDir asserts that when no TmpDir is configured, the
+// TestExpand_NoTmpDir asserts that when no TmpDir is configured, the
 // {{tmpdir_flags}} splat vanishes entirely (no `--read ""`/`--write ""`
 // with empty paths, which would hand the sandbox unusable arguments).
-func TestExpand_Builtin_NoTmpDir(t *testing.T) {
-	lc := config.DefaultLauncherConfig()
-	got, err := Expand(lc.Sandbox.Profiles["builtin"], Inputs{
-		Workdir:  "/work",
-		Socket:   "/tmp/omac-abc/bridge.sock",
-		TCPPort:  41017,
-		InnerCmd: []string{"opencode"},
-		// TmpDir intentionally empty.
-	})
+func TestExpand_NoTmpDir(t *testing.T) {
+	custom := config.SandboxProfile{Command: []string{"ext-sandbox", "{{tmpdir_flags}}", "--", "{{inner_cmd}}"}}
+
+	got, err := Expand(custom, Inputs{InnerCmd: []string{"opencode"}})
 	if err != nil {
 		t.Fatalf("Expand: %v", err)
 	}
-	for i, a := range got {
-		if a == "" {
-			t.Fatalf("argv[%d] is an empty string; tmpdir flags leaked: %#v", i, got)
-		}
-	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatalf("os.Executable: %v", err)
-	}
-	want := []string{
-		self, "sandbox", "run",
-		"--profile", "default",
-		"--allow-file", "/tmp/omac-abc/bridge.sock",
-		"--read", "/tmp/omac-abc",
-		"--open-port", "41017",
-		"--",
-		"opencode",
-	}
-	if !reflect.DeepEqual(got, want) {
+
+	if want := []string{"ext-sandbox", "--", "opencode"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("Expand mismatch\n got: %#v\nwant: %#v", got, want)
 	}
 }
@@ -197,5 +176,48 @@ func TestOmacTCPEnvValueNS(t *testing.T) {
 	}
 	if got, want := OmacTCPEnvValueNS("", "flat", 41017), "http://127.0.0.1:41017/flat"; got != want {
 		t.Errorf("OmacTCPEnvValueNS(flat) = %q, want %q", got, want)
+	}
+}
+
+// TestExecSetsDirAndPWD runs real children without a shell, which would
+// repair a stale PWD itself, and reads what they print.
+func TestExecSetsDirAndPWD(t *testing.T) {
+	workdir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	printed, err := os.CreateTemp(t.TempDir(), "stdout-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer printed.Close()
+	stdout := os.Stdout
+	os.Stdout = printed
+	ready := make(chan int, 2)
+	for _, argv := range [][]string{{"/bin/pwd", "-P"}, {"/usr/bin/env"}} {
+		if code, err := Exec(argv, map[string]string{"OMAC_TEST_EXTRA": "kept"}, workdir, func(pid int) { ready <- pid }); code != 0 || err != nil {
+			os.Stdout = stdout
+			t.Fatalf("%v: code %d, err %v", argv, code, err)
+		}
+	}
+	os.Stdout = stdout
+	data, err := os.ReadFile(printed.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	for _, want := range []string{workdir, "PWD=" + workdir, "OMAC_TEST_EXTRA=kept"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("children printed no line %q:\n%s", want, data)
+		}
+	}
+	select {
+	case pid := <-ready:
+		if pid <= 0 {
+			t.Errorf("onReady received pid %d", pid)
+		}
+	case <-time.After(time.Second):
+		t.Error("onReady was not called")
 	}
 }

@@ -33,6 +33,7 @@ omac never reads `~/.config/omac` while the variable points elsewhere. If your s
 |---|---|---|
 | `XDG_STATE_HOME` | Sandbox log and [audit trail](#audit-trail) | `~/.local/state` (audit trail on macOS: `~/Library/Logs`) |
 | `XDG_CACHE_HOME` | [Tool cache](./advanced/cache.md) | `~/.cache` |
+| `XDG_DATA_HOME` | The agent's [application data](#application-data), and the folder for each workdir's own data | `~/.local/share` |
 
 These values must be absolute paths too, as must `XDG_DATA_HOME` and, on Linux, `XDG_RUNTIME_DIR`.
 
@@ -55,6 +56,8 @@ audit:
   strict: false                     # fail-closed: abort the run if a log write fails
 cache:
   scope: workdir                    # tool cache sharing: workdir (default), config, or global; see Cache
+# data:
+#   scope: workdir                  # the agent's chats, logins and logs: global (default) or workdir; see Application data
 ```
 
 **`cache.scope`** controls how widely omac's isolated tool cache is shared between projects. It can be overridden per session with `--cache-scope`. See [Cache](./advanced/cache.md) for details.
@@ -67,11 +70,75 @@ To use different operational settings for different projects, add a project-loca
 
 **What the project file can set:** `cache.scope`, `facade.idle_timeout_secs`, `facade.max_body_bytes`. These operational settings are layered on top of your global config (or built-in defaults when no global config exists).
 
-**What only the global config (`~/.config/omac/config.yaml`) can set:** `sandbox.*` (which runtime to use, the confinement command, and the system prompt briefing), `audit.*`, and `facade.base_env_passthrough`. A project-local file cannot change any of these. This is intentional: the sandbox command runs on the host with your full environment, so its configuration must stay under your control, not the project's.
+**What only the global config (`~/.config/omac/config.yaml`) can set:** `sandbox.*` (which runtime to use, the confinement command, and the system prompt briefing), `audit.*`, `data.scope`, and `facade.base_env_passthrough`. A project-local file cannot change any of these. This is intentional: the sandbox command runs on the host with your full environment, so its configuration must stay under your control, not the project's.
 
 **Warning:** In `omac serve`, the launcher config is read once, from the folder you started the server in, so switching projects within a running server does not load a different project's file!
 
 The sandbox grants (filesystem paths, network hosts, open ports) come from the user-global sandbox profile file described below and have no per-project equivalent.
+
+## Application data
+
+OpenCode stores its chats, logins and logs in `~/.local/share/opencode`, and the prompts you typed in `~/.local/state/opencode`. By default, all workdirs share these folders, also with OpenCode outside omac. You log in once, but OpenCode in one project can read the chats and prompts of another, and two OpenCode servers can take over each other's running tasks. One exception: `omac start` gives OpenCode 2 a temporary state folder per launch, so the prompts you type there are gone when the session ends. Only [your model choice](./security.md#opencode-v2-model-state) is kept, for all workdirs.
+
+### Choosing the data scope
+
+| Scope | Where the agent keeps its data |
+|---|---|
+| `global` (default) | In the shared folder, such as `~/.local/share/opencode` |
+| `workdir` | In a folder of its own per workdir. OpenCode in one project can then neither read the chats and prompts of another project nor take over a task that is still running there |
+
+Choose with `--data-scope` for one launch, or with `data.scope` in `~/.config/omac/config.yaml` for all launches:
+
+```yaml
+data:
+  scope: workdir
+```
+
+A project config cannot set it, so a cloned repository cannot undo your choice of `workdir`.
+
+The `workdir` scope needs omac's built-in sandbox. With `--no-sandbox`, a custom launcher, `omac serve` without `--for-opencode-desktop`, or `omac serve --learn`, omac refuses to start when you ask for it.
+
+### A data folder per workdir
+
+With the `workdir` scope, the agent's data is here:
+
+```text
+~/.local/share/omac/workdirs/<hash of the workdir path>/data
+```
+
+The folder applies to every agent, but others, such as Claude Code (`~/.claude`), keep their chats and logins elsewhere, in a folder that all workdirs share.
+
+What to expect:
+
+- **The first start in a workdir has an empty history.** You also log in to your OpenCode providers once per workdir. Keys that reach the agent as environment variables, such as `ANTHROPIC_API_KEY`, keep working.
+- **Older chats stay where they were.** Reach them with `--data-scope global`, for example `omac resume --data-scope global`.
+- **The folder belongs to the path.** A moved project or a second Git worktree starts empty, and so does a folder on a Windows drive in WSL2 when you type its path in another letter case. Deleting a project does not delete its data, so a new project at the same path finds the old chats.
+- **Launches in the same workdir share their data**, for example two terminals, or a terminal and OpenCode Desktop.
+- **Other tools that keep data in `~/.local/share` start empty too**, because omac points `XDG_DATA_HOME` at the new folder. Python versions installed with `uv python install` stay usable (see [uv](./advanced/cache.md#uv)). To use tools installed with [mise](https://mise.jdx.dev), add `~/.local/share/mise` and `~/.config/mise` to `filesystem.read` in your sandbox profile.
+- **A profile that grants `~`, `~/.local` or `~/.local/share` does not start**, not even with read access, because it would open the data of every workdir. See [Troubleshooting](./troubleshooting.md#a-grant-reaches-the-data-of-every-workdir).
+- **The prompt history starts empty too**, together with other state, such as your recently used models. omac points `XDG_STATE_HOME` at the folder `state` in the data folder and blocks `~/.local/state/opencode`, even if your profile grants it. Other tools that OpenCode runs and that use `XDG_STATE_HOME` start empty as well. OpenCode 2 under `omac start` keeps its temporary state folder per launch.
+- **OpenCode's configuration stays shared.** An agent in one workdir can read and change `~/.config/opencode` and `~/.opencode`. They hold the plugins that OpenCode loads in all projects, so do not rely on this setting to keep a manipulated agent away from another project.
+- **omac does not start inside these data folders.** OpenCode 2 can create Git worktrees there. Move one out with `git worktree move` before you start omac in it. A worktree in the shared `~/.local/share/opencode` also works where it is, with `--data-scope global`.
+
+To delete the data of a single workdir or of a project that no longer exists, find its folder. A file named `workdir` in each folder holds the path it belongs to:
+
+```bash
+grep . ~/.local/share/omac/workdirs/*/workdir
+```
+
+### Choosing the OpenCode database
+
+`OPENCODE_DB` selects a different database file. It needs the `global` scope and a sandbox profile that lists `OPENCODE_DB` in `environment.allow_vars` and lets the agent read and write the file.
+
+omac cannot tell which database OpenCode uses in these cases:
+
+- `inner_cmd` pins a pre-release, such as `bunx opencode-ai@dev`, and `OPENCODE_DB` does not name its database.
+- `inner_cmd` changes the data folder, the home folder or the database with `env`, such as `env XDG_DATA_HOME=/data/client-a opencode`.
+- You set `XDG_DATA_HOME`, but the sandbox profile blocks it with `deny_vars`.
+
+In the `global` scope OpenCode then starts as usual, but `omac continue` and `omac resume` refuse: run `omac start` and choose the session in OpenCode. The `workdir` scope refuses to start.
+
+With an OpenCode you built yourself, `omac continue` and `omac resume` may miss sessions.
 
 ## Harness config home
 

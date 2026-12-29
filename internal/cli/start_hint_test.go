@@ -5,8 +5,7 @@ import (
 	"time"
 )
 
-// TestBoundedKnownIDsNeverWaitsIndefinitely is the regression guard for the
-// opencode session-list hang: the pre-exec session snapshot must never block
+// TestBoundedKnownIDsNeverWaitsIndefinitely: the pre-exec session snapshot must never block
 // the inner launch, no matter how slow (or stuck) the enumeration is. If
 // someone reintroduces an unbounded wait on this path, this test hangs the
 // package deadline instead of shipping.
