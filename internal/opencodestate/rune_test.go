@@ -249,22 +249,22 @@ func TestRuneStoreRefusesSymlinkedFolders(t *testing.T) {
 func TestInstallDesktopPlugin(t *testing.T) {
 	dataDir := runeHome(t)
 	dir := filepath.Join(dataDir, "plugins", plugin.DesktopPluginID)
-	installed, err := InstallDesktopPlugin()
+	installed, err := InstallDesktopPlugin("0.17.0")
 	if err != nil || !reflect.DeepEqual(installed, []string{dir}) {
 		t.Fatalf("InstallDesktopPlugin = %v, %v", installed, err)
 	}
-	for name, data := range plugin.DesktopPluginFiles() {
+	for name, data := range plugin.DesktopPluginFiles("0.17.0") {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, data) {
 			t.Errorf("%s: %v, content differs: %v", name, err, !bytes.Equal(got, data))
 		}
 	}
-	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 0 {
+	if installed, err := InstallDesktopPlugin("0.17.0"); err != nil || len(installed) != 0 {
 		t.Errorf("second InstallDesktopPlugin = %v, %v; want nothing written", installed, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("// edited"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 1 {
+	if installed, err := InstallDesktopPlugin("0.17.0"); err != nil || len(installed) != 1 {
 		t.Errorf("InstallDesktopPlugin after an edit = %v, %v; want the plugin restored", installed, err)
 	}
 }
@@ -277,7 +277,7 @@ func TestInstallDesktopPluginHalfWritten(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "app.js"), 0o755); err != nil {
 		t.Fatal(err) // a folder in place of a file, which no write replaces
 	}
-	installed, err := InstallDesktopPlugin()
+	installed, err := InstallDesktopPlugin("0.17.0")
 	if err == nil || len(installed) != 0 {
 		t.Errorf("InstallDesktopPlugin = %v, %v; want an error and nothing installed", installed, err)
 	}
@@ -288,7 +288,7 @@ func TestNoRuneDataDirNoWrites(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
-	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 0 {
+	if installed, err := InstallDesktopPlugin("0.17.0"); err != nil || len(installed) != 0 {
 		t.Errorf("InstallDesktopPlugin = %v, %v", installed, err)
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
@@ -332,14 +332,14 @@ func TestInstallDesktopPluginReplacesMatchingSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := filepath.Join(t.TempDir(), "ext_app.js")
-	if err := os.WriteFile(ext, plugin.DesktopPluginFiles()["app.js"], 0o644); err != nil {
+	if err := os.WriteFile(ext, plugin.DesktopPluginFiles("0.17.0")["app.js"], 0o644); err != nil {
 		t.Fatal(err)
 	}
 	appPath := filepath.Join(pluginDir, "app.js")
 	if err := os.Symlink(ext, appPath); err != nil {
 		t.Fatal(err)
 	}
-	written, err := InstallDesktopPlugin()
+	written, err := InstallDesktopPlugin("0.17.0")
 	if err != nil {
 		t.Fatalf("InstallDesktopPlugin: %v", err)
 	}

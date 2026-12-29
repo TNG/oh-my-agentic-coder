@@ -613,7 +613,7 @@ func TestDesktopServeListsInDesktop26(t *testing.T) {
 		if data := readFile(t, filepath.Join(serversDir, serverFiles()[0].Name())); !strings.Contains(data, `"password":"pw"`) || !strings.Contains(data, d.server.URL) {
 			t.Errorf("server file = %s", data)
 		}
-		if !strings.Contains(stderr.String(), "2.6 and later show it within seconds") {
+		if !strings.Contains(stderr.String(), "2.6.4 and later show it within seconds") {
 			t.Errorf("stderr = %s", stderr)
 		}
 		d.stop()

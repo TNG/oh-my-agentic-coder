@@ -43,8 +43,8 @@ OpenCode Desktop whose omac serve no longer runs, e.g. after kill -9 or a
 crash: nothing answers on its port, or another program does. A server that
 answers slowly or with an error is kept. Entries you added yourself are
 never touched. --dry-run only reports.
-OpenCode Desktop 2.6 and later drop the removed servers within seconds;
-reload the window of older versions afterwards.`)
+OpenCode Desktop 2.6.4 and later drop the removed servers within seconds;
+reload the window of versions up to 2.5 afterwards.`)
 }
 
 func runDesktopCleanup(args []string, env *Env) int {
@@ -128,7 +128,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		fmt.Fprintf(out, "removed  %q (%s): %s\n", s.Name, s.URL, reason)
 	}
 	if removed > 0 {
-		fmt.Fprintln(out, "OpenCode Desktop 2.6 and later drop the removed servers within seconds; in older versions, reload the window (Cmd+R, or Ctrl+R on Linux) to see the change.")
+		fmt.Fprintln(out, "OpenCode Desktop 2.6.4 and later drop the removed servers within seconds; in versions up to 2.5, reload the window (Cmd+R, or Ctrl+R on Linux) to see the change.")
 	}
 	return err
 }

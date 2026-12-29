@@ -350,12 +350,16 @@ func (d *desktopServe) beat(ctx context.Context) {
 // register lists the server in the Desktop and reports whether a Desktop
 // 2.6+ store was written, which needs beat.
 func (d *desktopServe) register() bool {
-	installed, installErr := opencodestate.InstallDesktopPlugin()
+	version := ""
+	if d.env != nil {
+		version = d.env.Version
+	}
+	installed, installErr := opencodestate.InstallDesktopPlugin(version)
 	if installErr != nil {
 		fmt.Fprintln(d.stderr, "omac serve: install omac's plugin in OpenCode Desktop:", installErr)
 	}
 	for _, dir := range installed {
-		fmt.Fprintf(d.stderr, "omac serve: installed omac's plugin for OpenCode Desktop 2.6+ in %s; restart OpenCode Desktop and enable the plugin when it asks, so it lists omac's servers\n", dir)
+		fmt.Fprintf(d.stderr, "omac serve: installed omac's plugin for OpenCode Desktop 2.6.4+ in %s; restart OpenCode Desktop and enable the plugin when it asks, so it lists omac's servers\n", dir)
 	}
 	listing, err := opencodestate.RegisterDesktopServer(d.server)
 	if err != nil {
@@ -369,11 +373,11 @@ func (d *desktopServe) register() bool {
 	}
 	d.listed.Store(true)
 	if installErr != nil && listing.Plugin {
-		fmt.Fprintf(d.stderr, "omac serve: wrote server entry for %q (%s) with %s, but installing omac's Desktop 2.6+ plugin failed (see above), so OpenCode Desktop 2.6+ will not list it until that is fixed\n",
+		fmt.Fprintf(d.stderr, "omac serve: wrote server entry for %q (%s) with %s, but installing omac's Desktop 2.6.4+ plugin failed (see above), so OpenCode Desktop 2.6.4+ will not list it until that is fixed\n",
 			d.server.Name, d.server.URL, d.server.Directory)
 		return listing.Plugin
 	}
-	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6 and later show it within seconds once omac's plugin is enabled (Settings › Extensions › Plugins), older versions after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
+	fmt.Fprintf(d.stderr, "omac serve: listed %q (%s) with %s in OpenCode Desktop; 2.6.4 and later show it within seconds once omac's plugin is enabled (Settings › Extensions › Plugins), versions up to 2.5 after a window reload (Cmd+R, or Ctrl+R on Linux)\n",
 		d.server.Name, d.server.URL, d.server.Directory)
 	return listing.Plugin
 }
