@@ -570,3 +570,33 @@ func TestRuneStorePrunesStaleSameKeyFiles(t *testing.T) {
 		t.Errorf("stale same-key file was not pruned on remove: %v", files)
 	}
 }
+
+func TestOmacDesktopServersKeepsNewestMetadataOnSharedURLAndPassword(t *testing.T) {
+	runeHome(t)
+	fixClock(t, 1_000)
+	stale := testServer("/work/old")
+	stale.Instance, stale.Name = "a-stale", DesktopServerNamePrefix+"old"
+	if _, err := RegisterDesktopServer(stale); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 100_000)
+	fresh := testServer("/work/new")
+	fresh.Instance, fresh.Name = "z-fresh", DesktopServerNamePrefix+"new"
+	if _, err := RegisterDesktopServer(fresh); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := OmacDesktopServers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ListedServer{{
+		URL:       testURL,
+		Password:  "pw",
+		Name:      DesktopServerNamePrefix + "new",
+		Directory: "/work/new",
+		Updated:   100_000,
+	}}
+	if !reflect.DeepEqual(listed, want) {
+		t.Errorf("OmacDesktopServers = %+v, want %+v", listed, want)
+	}
+}

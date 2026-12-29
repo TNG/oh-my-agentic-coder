@@ -237,11 +237,16 @@ func OmacDesktopServers() ([]ListedServer, error) {
 		}
 		key := [2]string{addr, pw}
 		if idx, ok := idxByKey[key]; ok {
-			if out[idx].Directory == "" && entry.directory != "" {
-				out[idx].Directory = entry.directory
-			}
 			if entry.updated > out[idx].Updated {
 				out[idx].Updated = entry.updated
+				if entry.directory != "" {
+					out[idx].Directory = entry.directory
+				}
+				if name := serverDisplayName(entry.raw); name != "" {
+					out[idx].Name = name
+				}
+			} else if out[idx].Directory == "" && entry.directory != "" {
+				out[idx].Directory = entry.directory
 			}
 			continue
 		}
