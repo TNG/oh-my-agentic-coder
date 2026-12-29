@@ -238,7 +238,7 @@ omac cache clear --all  # remove all caches not currently in use
 
 ### omac desktop
 
-Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; entries you added yourself are never touched. Desktop 2.6.4 and later drop the entries within seconds; reload the window of versions up to 2.5 afterwards.
+Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; an entry whose port still answers but has not been renewed for over 45 seconds is kept with a warning so you can stop that OpenCode process and run cleanup again. Entries you added yourself are never touched. Desktop 2.6.4 and later drop the entries within seconds; reload the window of versions up to 2.5 afterwards.
 
 ```bash
 omac desktop cleanup            # remove stale entries

@@ -96,9 +96,7 @@ func runWithShortTMPDIR(run func() int) int {
 }
 
 // runWithShortRuntimeDir sets XDG_RUNTIME_DIR to a short /tmp folder on
-// Linux when it is unset or too long for the facade's Unix socket (108 bytes
-// on Linux), preventing fallback to a long $HOME/.local/state/omac/run path
-// in headless environments.
+// Linux when the facade's Unix socket path would reach Linux's 108-byte limit.
 func runWithShortRuntimeDir(run func() int) int {
 	if runtime.GOOS != "linux" {
 		return run()

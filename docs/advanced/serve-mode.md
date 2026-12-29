@@ -49,10 +49,8 @@ OpenCode Desktop for you:
 
 This works with OpenCode Desktop 1.2.16 and every later release on macOS and
 Linux, and with every OpenCode server release. Open OpenCode Desktop at least
-once before, so that its data folder exists. (Inside WSL2, omac cannot list
-servers automatically in Windows OpenCode Desktop; set `OMAC_SERVE_PASSWORD`
-and add the server URL manually there instead.) How omac lists the server
-depends on the Desktop version:
+once before, so that its data folder exists. How omac lists the server depends
+on the Desktop version:
 
 | Desktop | How omac lists the server | When you see it |
 |---|---|---|
@@ -63,6 +61,10 @@ depends on the Desktop version:
 | 1.2.16 to 1.14.35 | The `opencode.global.dat` file in the data folder | Only when the Desktop starts: start `omac serve` first |
 | Before 1.2.16 | Not supported: these versions cannot send a password | — |
 
+Inside WSL2, omac cannot list servers automatically in Windows OpenCode
+Desktop; set `OMAC_SERVE_PASSWORD` and add the server URL manually there
+instead.
+
 - **Desktop 2.6.4 and later** lists servers that a Desktop plugin provides.
   `omac serve` installs omac's plugin into the Desktop's data folder, in
   `plugins/omac`. The data folder is
@@ -70,13 +72,14 @@ depends on the Desktop version:
   `~/.local/share/rune-opencode.stable` on Linux (`rune-opencode.beta` for
   the beta app, `rune-opencode` for development builds). After that first
   install, restart OpenCode Desktop once. It asks *Enable plugin "omac"?* and
-  lists the `servers` capability to list the servers. Confirm the dialog. From then on, each running
-  `omac serve` writes its own file to the plugin's data folder
-  (`plugin-data/omac/servers`), and the Desktop shows or drops the server
-  within a few seconds, without a reload. If you chose *Not now*, enable the
-  plugin in Settings › Extensions › Plugins. The Desktop asks again after an
-  omac update changes the plugin. To check that the plugin runs, start the Desktop with
-  `--plugin-index`, or look in Settings › Extensions › Plugins.
+  shows one capability, `servers`, which lets the plugin list the servers.
+  Confirm the dialog. From then on, each running `omac serve` writes its own
+  file to the plugin's data folder (`plugin-data/omac/servers`), and the
+  Desktop shows or drops the server within a few seconds, without a reload. If
+  you chose *Not now*, enable the plugin in Settings › Extensions › Plugins.
+  The Desktop asks again after an omac update changes the plugin. To check
+  that the plugin runs, start the Desktop with `--plugin-index`, or look in
+  Settings › Extensions › Plugins.
 - **The folder under the server (2.6.4 and later):** the Desktop lists a
   server's folder only after it was opened there, and a plugin cannot add it
   to that list directly. So the first time a folder's server answers, omac's
@@ -111,6 +114,10 @@ depends on the Desktop version:
 
 Things to know:
 
+- Only one `omac serve --for-opencode-desktop` runs per folder. Starting a
+  second one while the first still answers stops with an error naming the
+  running server; stop that server first, or run `omac serve` without
+  `--for-opencode-desktop`.
 - Desktop 1.x up to 2.5: reload the Desktop window soon after omac adds or
   removes the server. The open window keeps its own copy of the server list
   and saves it again when you change something in it, which can undo omac's
