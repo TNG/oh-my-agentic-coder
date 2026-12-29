@@ -41,8 +41,8 @@ OpenCode Desktop for you:
    `OMAC_SERVE_PASSWORD` (see below).
 3. Once the server answers, omac adds it to OpenCode Desktop as
    `omac: my-project`, with the password and with `~/my-project` under it.
-   Desktop 2.6 and later show it within seconds (see below for the one-time
-   plugin setup and for how the folder gets under it). Older Desktops show
+   Desktop 2.6.4 and later show it within seconds (see below for the one-time
+   plugin setup and for how the folder gets under it). Desktops up to 2.5 show
    it after you reload the window (Cmd+R, or Ctrl+R on Linux).
 4. When `omac serve` stops, omac removes the server from OpenCode Desktop
    again.
@@ -77,7 +77,7 @@ depends on the Desktop version:
   plugin in Settings › Extensions › Plugins. The Desktop asks again after an
   omac update changes the plugin. To check that the plugin runs, start the Desktop with
   `--plugin-index`, or look in Settings › Extensions › Plugins.
-- **The folder under the server (2.6 and later):** the Desktop lists a
+- **The folder under the server (2.6.4 and later):** the Desktop lists a
   server's folder only after it was opened there, and a plugin cannot add it
   to that list directly. So the first time a folder's server answers, omac's
   plugin opens the folder once:
@@ -116,15 +116,15 @@ Things to know:
   and saves it again when you change something in it, which can undo omac's
   change.
 - If `omac serve` is killed with `kill -9` or the machine crashes, the entry
-  stays. Desktop 2.6 and later show it as stopped after 45 seconds, because
+  stays. Desktop 2.6.4 and later show it as stopped after 45 seconds, because
   a running `omac serve` renews its entry every 15 seconds. Run
   `omac desktop cleanup` to remove every entry whose server no longer runs
   (`--dry-run` only lists them); in a Desktop up to 2.5, reload the window
-  afterwards. In Desktop 2.6 and later, the next
+  afterwards. In Desktop 2.6.4 and later, the next
   `omac serve --for-opencode-desktop` in the same folder takes the stopped
   entry's place in the list; in Desktop up to 2.5, the next one on the same
   port replaces it.
-- Desktop 2.6 and later: omac's plugin checks for servers every 2 seconds. It
+- Desktop 2.6.4 and later: omac's plugin checks for servers every 2 seconds. It
   drops a server only after two checks in a row miss it, so a stopped
   `omac serve` leaves the Desktop within about 4 seconds, and a single failed
   read does not make the Desktop forget a running server.
@@ -223,7 +223,7 @@ omac reads that `--port` value and opens the same port in the sandbox, so the se
 
 When you add the server to OpenCode Desktop yourself, start `omac serve` **before** opening OpenCode Desktop. If you open Desktop first and then start `omac serve`, Desktop fails to load configured models and must be restarted. This is a known issue ([#252](https://github.com/TNG/oh-my-agentic-coder/issues/252)).
 
-With `--for-opencode-desktop`, open Desktop first instead: Desktop 2.6 and later pick the server up on their own, and Desktop 1.14.37 to 2.5 after a window reload. Only Desktop 1.2.16 to 1.14.35 need `omac serve` started first (see above).
+With `--for-opencode-desktop`, open Desktop first instead: Desktop 2.6.4 and later pick the server up on their own, and Desktop 1.14.37 to 2.5 after a window reload. Only Desktop 1.2.16 to 1.14.35 need `omac serve` started first (see above).
 
 ## Switching projects
 

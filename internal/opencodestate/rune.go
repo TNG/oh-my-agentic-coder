@@ -48,19 +48,21 @@ func existingRuneDirs(home string) []string {
 }
 
 // InstallDesktopPlugin writes omac's plugin into every Desktop 2.6+ data
-// folder on disk, replacing a copy that differs. It returns the plugin
-// folders it wrote. The Desktop loads a new or changed plugin on its next
-// start and asks the user to enable it first.
-func InstallDesktopPlugin() ([]string, error) {
+// folder on disk, replacing a copy that differs. version is omac's SemVer
+// string written into plugin.toml (empty keeps the embedded default). It
+// returns the plugin folders it wrote. The Desktop loads a new or changed
+// plugin on its next start and asks the user to enable it first.
+func InstallDesktopPlugin(version string) ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, nil
 	}
+	files := plugin.DesktopPluginFiles(version)
 	var written []string
 	var errs []error
 	for _, dataDir := range existingRuneDirs(home) {
 		dir := filepath.Join(dataDir, "plugins", plugin.DesktopPluginID)
-		changed, err := installFiles(dataDir, dir, plugin.DesktopPluginFiles())
+		changed, err := installFiles(dataDir, dir, files)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", dir, err))
 		}
