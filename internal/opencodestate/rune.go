@@ -47,17 +47,16 @@ func existingRuneDirs(home string) []string {
 	return existingDirs(home, runeAppIDs, runeDataCandidates)
 }
 
-// InstallDesktopPlugin writes omac's plugin into every Desktop 2.6+ data
-// folder on disk, replacing a copy that differs. version is omac's SemVer
-// string written into plugin.toml (empty keeps the embedded default). It
-// returns the plugin folders it wrote. The Desktop loads a new or changed
-// plugin on its next start and asks the user to enable it first.
-func InstallDesktopPlugin(version string) ([]string, error) {
+// InstallDesktopPlugin writes omac's plugin into every Desktop 2.6.4+ data
+// folder on disk, replacing a copy that differs. It returns the plugin folders
+// it wrote. The Desktop loads a new or changed plugin on its next start and
+// asks the user to enable it first.
+func InstallDesktopPlugin() ([]string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, nil
 	}
-	files := plugin.DesktopPluginFiles(version)
+	files := plugin.DesktopPluginFiles()
 	var written []string
 	var errs []error
 	for _, dataDir := range existingRuneDirs(home) {
@@ -196,10 +195,6 @@ const RuneServerStaleAfter = 45 * time.Second
 // now is the clock for runeServerFile.Updated; tests replace it.
 var now = time.Now
 
-func isStaleRuneFile(f runeServerFile, nowMs int64) bool {
-	return f.Updated > 0 && nowMs-f.Updated > RuneServerStaleAfter.Milliseconds()
-}
-
 // runeInstancePattern is the shape of a server file's name without
 // ".json" that the plugin accepts (assets/desktop/servers.js: FILE).
 var runeInstancePattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
@@ -220,8 +215,7 @@ func (s runeStore) path(instance string) (string, error) {
 	return filepath.Join(s.dir(), instance+".json"), nil
 }
 
-// put writes the server file of sv, stamped now, and prunes stale (>45s)
-// server files that share sv's folder key.
+// put writes the server file of sv, stamped now.
 func (s runeStore) put(sv DesktopServer) error {
 	path, err := s.path(sv.Instance)
 	if err != nil {
@@ -230,43 +224,19 @@ func (s runeStore) put(sv DesktopServer) error {
 	if err := realDirs(s.dataDir, s.dir(), 0o700); err != nil {
 		return err
 	}
-	key := runeServerKey(sv)
-	nowMs := now().UnixMilli()
 	data, err := json.Marshal(runeServerFile{
-		Key:       key,
+		Key:       runeServerKey(sv),
 		Name:      sv.Name,
 		URL:       sv.URL,
 		Password:  sv.Password,
 		Directory: sv.Directory,
 		Project:   sv.ProjectID,
-		Updated:   nowMs,
+		Updated:   now().UnixMilli(),
 	})
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(path, data, 0o600); err != nil {
-		return err
-	}
-	s.pruneStaleKey(key, filepath.Base(path), nowMs)
-	return nil
-}
-
-// pruneStaleKey removes stale server files for key other than keepName.
-// Errors are ignored because pruning is best-effort hygiene.
-func (s runeStore) pruneStaleKey(key, keepName string, nowMs int64) {
-	if key == "" {
-		return
-	}
-	listed, err := s.list()
-	if err != nil {
-		return
-	}
-	for _, l := range listed {
-		if l.name == keepName || l.file.Key != key || !isStaleRuneFile(l.file, nowMs) {
-			continue
-		}
-		_ = os.Remove(filepath.Join(s.dir(), l.name))
-	}
+	return writeFileAtomic(path, data, 0o600)
 }
 
 // touch stamps the server file of sv now. A file that is gone, e.g.
@@ -328,37 +298,20 @@ func (s runeStore) list() ([]runeListed, error) {
 	return out, nil
 }
 
-// remove removes the server files for addr with the given password, and
-// prunes any stale (>45s) files sharing the removed server's folder key so
-// a crashed run does not resurface as a stopped entry after a clean stop.
+// remove removes the server files for addr with the given password.
 func (s runeStore) remove(addr, password string) error {
 	listed, err := s.list()
 	if err != nil {
 		return err
 	}
 	var errs []error
-	removedKeys := map[string]bool{}
 	for _, l := range listed {
 		if canonicalServerURL(l.file.URL) != canonicalServerURL(addr) || l.file.Password != password {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
-			continue
 		}
-		if l.file.Key != "" {
-			removedKeys[l.file.Key] = true
-		}
-	}
-	nowMs := now().UnixMilli()
-	for _, l := range listed {
-		if !removedKeys[l.file.Key] || !isStaleRuneFile(l.file, nowMs) {
-			continue
-		}
-		if canonicalServerURL(l.file.URL) == canonicalServerURL(addr) && l.file.Password == password {
-			continue
-		}
-		_ = os.Remove(filepath.Join(s.dir(), l.name))
 	}
 	return errors.Join(errs...)
 }

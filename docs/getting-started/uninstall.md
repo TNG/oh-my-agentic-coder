@@ -152,8 +152,8 @@ Quit OpenCode Desktop, then remove both:
 # macOS (repeat for rune-opencode.beta / rune-opencode if you used them)
 rm -rf ~/Library/Application\ Support/rune-opencode.stable/plugins/omac ~/Library/Application\ Support/rune-opencode.stable/plugin-data/omac
 
-# Linux (repeat for rune-opencode.beta / rune-opencode or ~/.config/rune-opencode* if present)
-rm -rf ~/.local/share/rune-opencode.stable/plugins/omac ~/.local/share/rune-opencode.stable/plugin-data/omac
+# Linux
+for d in ~/.local/share/rune-opencode* ~/.config/rune-opencode*; do rm -rf "$d/plugins/omac" "$d/plugin-data/omac"; done
 ```
 
 #### Claude Code

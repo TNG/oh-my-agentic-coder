@@ -176,10 +176,57 @@ func TestCleanupDesktopServersWarnsOnStaleHeartbeat(t *testing.T) {
 	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "heartbeat is stale") {
-		t.Errorf("output did not warn about stale heartbeat:\n%s", out.String())
+	if !strings.Contains(out.String(), "not renewed the entry for over 45 seconds") || !strings.Contains(out.String(), "stop that OpenCode process") {
+		t.Errorf("output did not warn about stale entry:\n%s", out.String())
 	}
 	if _, err := os.Stat(filepath.Join(servers, "orphan.json")); err != nil {
 		t.Errorf("answering server file was removed: %v", err)
+	}
+}
+
+func TestCleanupDesktopServersReportsReplacedSamePort(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	servers := filepath.Join(home, "Library", "Application Support", "rune-opencode", "plugin-data", plugin.DesktopPluginID, "servers")
+	if err := os.MkdirAll(servers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nowMs := time.Now().UnixMilli()
+	writeEntry := func(file, name, pw string) {
+		data, _ := json.Marshal(map[string]any{
+			"name":     name,
+			"url":      "http://127.0.0.1:4097",
+			"password": pw,
+			"updated":  nowMs,
+		})
+		if err := os.WriteFile(filepath.Join(servers, file), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEntry("old.json", "omac: old", "old-pw")
+	writeEntry("new.json", "omac: new", "new-pw")
+
+	running := fakeOpenCode(t, 2, "new-pw", "")
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "127.0.0.1:4097" {
+			return running.Client.Transport.RoundTrip(r)
+		}
+		return nil, errConnRefused
+	})}
+
+	var out bytes.Buffer
+	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "replaced by another omac serve on that port") {
+		t.Errorf("output did not report same-port replacement:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "old.json")); !os.IsNotExist(err) {
+		t.Errorf("replaced server file still exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(servers, "new.json")); err != nil {
+		t.Errorf("running server file was removed: %v", err)
 	}
 }

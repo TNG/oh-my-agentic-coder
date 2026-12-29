@@ -10,13 +10,17 @@ import (
 )
 
 // ErrEmptyExpansion marks a path whose variables expanded to nothing
-// (e.g. `$TMPDIR` when TMPDIR is unset). Callers treat it as
-// skippable rather than fatal.
+// (e.g. `$TMPDIR` when TMPDIR is unset) or whose leading variable
+// segment expanded to nothing (e.g. `$XDG_CONFIG_HOME/omac` when
+// XDG_CONFIG_HOME is unset). Callers treat it as skippable rather than
+// fatal.
 var ErrEmptyExpansion = errors.New("path expands to empty string")
 
 // ExpandPath performs ~ and $VAR / ${VAR} expansion on a single path
 // entry, evaluated in the supervisor's environment, and absolutizes
-// the result. It does not require the path to exist.
+// the result. A path whose leading segment starts with a variable and
+// expands to nothing returns ErrEmptyExpansion so it never becomes a
+// root-relative path. It does not require the path to exist.
 func ExpandPath(p string) (string, error) {
 	if p == "" {
 		return "", fmt.Errorf("empty path")
@@ -36,20 +40,14 @@ func ExpandPath(p string) (string, error) {
 		homePrefix = home
 		p = filepath.Join(home, p[2:])
 	}
-	startsWithVar := strings.HasPrefix(p, "$")
-	firstVarEmpty := false
-	seenFirst := false
-	p = os.Expand(p, func(name string) string {
-		val := os.Getenv(name)
-		if !seenFirst {
-			seenFirst = true
-			if startsWithVar && val == "" {
-				firstVarEmpty = true
-			}
+	if strings.HasPrefix(p, "$") {
+		firstSeg, _, _ := strings.Cut(p, "/")
+		if os.ExpandEnv(firstSeg) == "" {
+			return "", ErrEmptyExpansion
 		}
-		return val
-	})
-	if firstVarEmpty || p == "" || (homePrefix != "" && filepath.Clean(p) == filepath.Clean(homePrefix)) {
+	}
+	p = os.ExpandEnv(p)
+	if p == "" || (homePrefix != "" && filepath.Clean(p) == filepath.Clean(homePrefix)) {
 		return "", ErrEmptyExpansion
 	}
 	abs, err := filepath.Abs(p)

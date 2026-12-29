@@ -1,6 +1,6 @@
 id = "omac"
 name = "omac"
-version = "0.1.0-dev"
+version = "1.0.0"
 contract = "1.22"
 description = "Lists the OpenCode servers that omac serve --for-opencode-desktop runs."
 app = "app.js"

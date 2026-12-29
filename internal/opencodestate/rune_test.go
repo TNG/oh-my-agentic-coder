@@ -249,22 +249,22 @@ func TestRuneStoreRefusesSymlinkedFolders(t *testing.T) {
 func TestInstallDesktopPlugin(t *testing.T) {
 	dataDir := runeHome(t)
 	dir := filepath.Join(dataDir, "plugins", plugin.DesktopPluginID)
-	installed, err := InstallDesktopPlugin("0.17.0")
+	installed, err := InstallDesktopPlugin()
 	if err != nil || !reflect.DeepEqual(installed, []string{dir}) {
 		t.Fatalf("InstallDesktopPlugin = %v, %v", installed, err)
 	}
-	for name, data := range plugin.DesktopPluginFiles("0.17.0") {
+	for name, data := range plugin.DesktopPluginFiles() {
 		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || !bytes.Equal(got, data) {
 			t.Errorf("%s: %v, content differs: %v", name, err, !bytes.Equal(got, data))
 		}
 	}
-	if installed, err := InstallDesktopPlugin("0.17.0"); err != nil || len(installed) != 0 {
+	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 0 {
 		t.Errorf("second InstallDesktopPlugin = %v, %v; want nothing written", installed, err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "app.js"), []byte("// edited"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if installed, err := InstallDesktopPlugin("0.17.0"); err != nil || len(installed) != 1 {
+	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 1 {
 		t.Errorf("InstallDesktopPlugin after an edit = %v, %v; want the plugin restored", installed, err)
 	}
 }
@@ -277,7 +277,7 @@ func TestInstallDesktopPluginHalfWritten(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "app.js"), 0o755); err != nil {
 		t.Fatal(err) // a folder in place of a file, which no write replaces
 	}
-	installed, err := InstallDesktopPlugin("0.17.0")
+	installed, err := InstallDesktopPlugin()
 	if err == nil || len(installed) != 0 {
 		t.Errorf("InstallDesktopPlugin = %v, %v; want an error and nothing installed", installed, err)
 	}
@@ -288,7 +288,7 @@ func TestNoRuneDataDirNoWrites(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
-	if installed, err := InstallDesktopPlugin("0.17.0"); err != nil || len(installed) != 0 {
+	if installed, err := InstallDesktopPlugin(); err != nil || len(installed) != 0 {
 		t.Errorf("InstallDesktopPlugin = %v, %v", installed, err)
 	}
 	if entries, _ := os.ReadDir(home); len(entries) != 0 {
@@ -332,14 +332,14 @@ func TestInstallDesktopPluginReplacesMatchingSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := filepath.Join(t.TempDir(), "ext_app.js")
-	if err := os.WriteFile(ext, plugin.DesktopPluginFiles("0.17.0")["app.js"], 0o644); err != nil {
+	if err := os.WriteFile(ext, plugin.DesktopPluginFiles()["app.js"], 0o644); err != nil {
 		t.Fatal(err)
 	}
 	appPath := filepath.Join(pluginDir, "app.js")
 	if err := os.Symlink(ext, appPath); err != nil {
 		t.Fatal(err)
 	}
-	written, err := InstallDesktopPlugin("0.17.0")
+	written, err := InstallDesktopPlugin()
 	if err != nil {
 		t.Fatalf("InstallDesktopPlugin: %v", err)
 	}
@@ -520,54 +520,16 @@ func TestRefreshDesktopServerAfterRemoval(t *testing.T) {
 	}
 }
 
-func TestRuneStorePrunesStaleSameKeyFiles(t *testing.T) {
-	dataDir := runeHome(t)
-	fixClock(t, 1_000)
-	crashed := testServer("/work/a")
-	otherFolder := testServer("/work/b")
-	otherFolder.Instance, otherFolder.URL = "inst-other", "http://127.0.0.1:4098"
-	for _, s := range []DesktopServer{crashed, otherFolder} {
-		if _, err := RegisterDesktopServer(s); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	// Registering a new run for /work/a after >45s prunes the stale /work/a file
-	// without touching /work/b.
+func TestListedServerHeartbeatStale(t *testing.T) {
 	fixClock(t, 100_000)
-	replacement := testServer("/work/a")
-	replacement.Instance, replacement.URL, replacement.Password = "inst-2", "http://127.0.0.1:4099", "pw2"
-	if _, err := RegisterDesktopServer(replacement); err != nil {
-		t.Fatal(err)
+	if (ListedServer{Updated: 0}).HeartbeatStale() {
+		t.Error("Updated=0 (Desktop up to 2.5) should not be stale")
 	}
-	files := readServerFiles(t, dataDir)
-	if files["inst-1.json"] != nil {
-		t.Errorf("stale same-key file was not pruned on put: %v", files)
+	if (ListedServer{Updated: 100_000 - RuneServerStaleAfter.Milliseconds()}).HeartbeatStale() {
+		t.Error("entry right at RuneServerStaleAfter should not be stale")
 	}
-	if files["inst-2.json"] == nil || files["inst-other.json"] == nil {
-		t.Errorf("unexpected pruning on put: %v", files)
-	}
-
-	// Removing a run also prunes a same-key file that became stale while it ran.
-	fixClock(t, 200_000)
-	first := testServer("/work/c")
-	first.Instance, first.URL, first.Password = "inst-3", "http://127.0.0.1:4100", "pw3"
-	if _, err := RegisterDesktopServer(first); err != nil {
-		t.Fatal(err)
-	}
-	fixClock(t, 210_000)
-	second := testServer("/work/c")
-	second.Instance, second.URL, second.Password = "inst-4", "http://127.0.0.1:4101", "pw4"
-	if _, err := RegisterDesktopServer(second); err != nil {
-		t.Fatal(err)
-	}
-	fixClock(t, 260_000)
-	if err := RemoveDesktopServer(second.URL, second.Password); err != nil {
-		t.Fatal(err)
-	}
-	files = readServerFiles(t, dataDir)
-	if files["inst-3.json"] != nil || files["inst-4.json"] != nil {
-		t.Errorf("stale same-key file was not pruned on remove: %v", files)
+	if !(ListedServer{Updated: 100_000 - RuneServerStaleAfter.Milliseconds() - 1}).HeartbeatStale() {
+		t.Error("entry older than RuneServerStaleAfter should be stale")
 	}
 }
 

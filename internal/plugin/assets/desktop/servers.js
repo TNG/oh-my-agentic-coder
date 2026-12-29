@@ -50,18 +50,16 @@ function parseServer(fileId, text, nowMs) {
     return { entry: { id, name, label: "omac", state: "ready", http }, directory, project, updated };
 }
 
-// Reads the server files with the data-file API of Desktop 2.6.4 and later
-// (contract 1.22). Returns [name, text] pairs.
-async function readWithDataFiles(App) {
-    const entries = (await App.ListDataDirAsync("servers")) || [];
-    const names = entries.filter((e) => !e.isDir && FILE.test(e.name)).map((e) => e.name);
-    const texts = await Promise.all(names.map((name) => App.ReadDataFileAsync("servers/" + name)));
-    return names.map((name, i) => [name, texts[i]]).filter(([, text]) => typeof text === "string");
-}
-
+// Returns a reader for the server files using the data-file API of Desktop
+// 2.6.4 and later (contract 1.22). Each call resolves to [name, text] pairs.
 function reader(ctx) {
     const App = ctx.GetService("App");
-    return () => readWithDataFiles(App);
+    return async () => {
+        const entries = (await App.ListDataDirAsync("servers")) || [];
+        const names = entries.filter((e) => !e.isDir && FILE.test(e.name)).map((e) => e.name);
+        const texts = await Promise.all(names.map((name) => App.ReadDataFileAsync("servers/" + name)));
+        return names.map((name, i) => [name, texts[i]]).filter(([, text]) => typeof text === "string");
+    };
 }
 
 // The servers in one read, by id: { entry, directory, project }. Of several

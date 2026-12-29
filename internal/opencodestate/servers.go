@@ -217,9 +217,15 @@ type ListedServer struct {
 	Password  string
 	Name      string
 	Directory string
-	// Updated is the Unix-millisecond heartbeat from Desktop 2.6+ stores
+	// Updated is the Unix-millisecond heartbeat from Desktop 2.6.4+ stores
 	// (0 for Desktops up to 2.5).
 	Updated int64
+}
+
+// HeartbeatStale reports whether s carries a Desktop 2.6.4+ renewal timestamp
+// older than RuneServerStaleAfter.
+func (s ListedServer) HeartbeatStale() bool {
+	return s.Updated > 0 && now().UnixMilli()-s.Updated > RuneServerStaleAfter.Milliseconds()
 }
 
 // OmacDesktopServers returns the entries omac added (named with

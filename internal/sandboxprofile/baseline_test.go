@@ -1,7 +1,10 @@
 package sandboxprofile
 
 import (
+	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -31,5 +34,43 @@ func TestCreatedToHideIsLinuxOnlyAndAlwaysProtected(t *testing.T) {
 	// macOS blocks by path rule, which holds for a path that does not exist.
 	if got := darwinBaseline().CreatedToHide; len(got) != 0 {
 		t.Errorf("macOS creates %v, want nothing", got)
+	}
+}
+
+func TestEffectiveProtectedPathsSkipsUnsetXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	for name, b := range map[string]Baseline{
+		"linux":  linuxBaseline(),
+		"darwin": darwinBaseline(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, p := range EffectiveProtectedPaths(b, nil) {
+				if !filepath.IsAbs(p) {
+					t.Errorf("non-absolute protected path %q", p)
+				}
+				if strings.Contains(p, "$XDG_") {
+					t.Errorf("unexpanded XDG variable in protected path %q", p)
+				}
+				if p == "/omac" || strings.HasPrefix(p, "/rune-opencode") {
+					t.Errorf("root-relative fallback path %q should have been skipped", p)
+				}
+			}
+		})
+	}
+}
+
+func TestExpandPathFirstSegmentVariable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OMAC_TEST_UNSET", "")
+
+	if got, err := ExpandPath("$OMAC_TEST_UNSET/x"); !errors.Is(err, ErrEmptyExpansion) {
+		t.Errorf("ExpandPath($OMAC_TEST_UNSET/x) = %q, %v; want ErrEmptyExpansion", got, err)
+	}
+	got, err := ExpandPath("${OMAC_TEST_UNSET}${HOME}/cache")
+	if err != nil || got != filepath.Join(home, "cache") {
+		t.Errorf("ExpandPath(${OMAC_TEST_UNSET}${HOME}/cache) = %q, %v; want %q, nil", got, err, filepath.Join(home, "cache"))
 	}
 }

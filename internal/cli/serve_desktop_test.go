@@ -20,6 +20,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
+	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 )
@@ -716,6 +717,7 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 	if err := os.MkdirAll(runeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	oc := mustHarness(t, "opencode")
 	dir := t.TempDir()
 	running := fakeOpenCode(t, 2, "alive-pw", "")
 	if _, err := opencodestate.RegisterDesktopServer(opencodestate.DesktopServer{
@@ -728,18 +730,92 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	alive := true
-	d, _ := listingServe(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if alive && r.URL.Host == "127.0.0.1:4097" {
-			return running.Client.Transport.RoundTrip(r)
-		}
-		return nil, errConnRefused
-	})}, dir)
-	if err := d.checkNotAlreadyServed(); err == nil || !strings.Contains(err.Error(), "already served for OpenCode Desktop") {
-		t.Fatalf("checkNotAlreadyServed() = %v; want already-served error", err)
+	newServe := func() *desktopServe {
+		d, _ := listingServe(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if alive && r.URL.Host == "127.0.0.1:4097" {
+				return running.Client.Transport.RoundTrip(r)
+			}
+			return nil, errConnRefused
+		})}, dir)
+		d.env = makeEnv(dir)
+		return d
 	}
-	// Once the previous server stops answering, launching a new one is allowed.
+
+	// Fresh answering server blocks prepareInner.
+	if _, err := newServe().prepareInner([]string{"opencode", "serve"}, oc, "pw"); err == nil || !strings.Contains(err.Error(), "OpenCode Desktop already lists a running omac server") || !strings.Contains(err.Error(), "omac desktop cleanup") {
+		t.Fatalf("prepareInner() with fresh server = %v; want already-served error", err)
+	}
+
+	// Stale entry (>45s) whose OpenCode process still answers also refuses
+	// start and keeps the file so cleanup can still see it.
+	serverFile := filepath.Join(runeDir, "plugin-data", plugin.DesktopPluginID, "servers", "live-inst.json")
+	staleData, _ := json.Marshal(map[string]any{
+		"key":       "k1",
+		"name":      "omac: " + filepath.Base(dir),
+		"url":       "http://127.0.0.1:4097",
+		"password":  "alive-pw",
+		"directory": dir,
+		"updated":   time.Now().Add(-2 * time.Minute).UnixMilli(),
+	})
+	if err := os.WriteFile(serverFile, staleData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newServe().prepareInner([]string{"opencode", "serve"}, oc, "pw"); err == nil || !strings.Contains(err.Error(), "not renewed the entry for over 45 seconds") || !strings.Contains(err.Error(), "stop that OpenCode process") {
+		t.Fatalf("prepareInner() with stale answering server = %v; want stale-orphan refusal", err)
+	}
+	if _, err := os.Stat(serverFile); err != nil {
+		t.Fatalf("stale answering server file was unexpectedly pruned: %v", err)
+	}
+
+	// Once the stale server stops answering, prepareInner succeeds and prunes it.
 	alive = false
-	if err := d.checkNotAlreadyServed(); err != nil {
-		t.Fatalf("checkNotAlreadyServed() after previous server died = %v; want nil", err)
+	d := newServe()
+	if _, err := d.prepareInner([]string{"opencode", "serve"}, oc, "pw"); err != nil {
+		t.Fatalf("prepareInner() after stale server died = %v; want nil", err)
+	}
+	d.stop()
+	if _, err := os.Stat(serverFile); !os.IsNotExist(err) {
+		t.Errorf("dead stale server file still present: err = %v", err)
+	}
+}
+
+func TestDesktopServeExplainsWSL2(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	oldDetect := detectOS
+	detectOS = func() osinfo.OS { return osinfo.WSL }
+	t.Cleanup(func() { detectOS = oldDetect })
+
+	d, stderr := listingServe(t, nil, t.TempDir())
+	d.register()
+	if !strings.Contains(stderr.String(), "WSL2") || !strings.Contains(stderr.String(), "OMAC_SERVE_PASSWORD") {
+		t.Errorf("stderr = %s", stderr)
+	}
+}
+
+func TestDesktopServeReportsFailedPluginInstall(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode")
+	if err := os.MkdirAll(runeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Blocking plugins with a regular file makes InstallDesktopPlugin fail while
+	// RegisterDesktopServer still writes plugin-data/omac/servers.
+	if err := os.WriteFile(filepath.Join(runeDir, "plugins"), []byte("not a dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d, stderr := listingServe(t, nil, t.TempDir())
+	d.register()
+	if !strings.Contains(stderr.String(), "installing omac's Desktop 2.6.4+ plugin failed") {
+		t.Errorf("stderr missing plugin failure warning:\n%s", stderr)
+	}
+	if strings.Contains(stderr.String(), "2.6.4 and later show it within seconds") {
+		t.Errorf("stderr unexpectedly printed normal listing success:\n%s", stderr)
 	}
 }

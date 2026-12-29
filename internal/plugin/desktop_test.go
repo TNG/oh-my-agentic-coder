@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"regexp"
 	"slices"
@@ -9,7 +11,7 @@ import (
 )
 
 func TestDesktopPluginFiles(t *testing.T) {
-	files := DesktopPluginFiles("0.17.0")
+	files := DesktopPluginFiles()
 	names := make([]string, 0, len(files))
 	for name := range files {
 		names = append(names, name)
@@ -22,23 +24,45 @@ func TestDesktopPluginFiles(t *testing.T) {
 	if !strings.Contains(manifest, `id = "`+DesktopPluginID+`"`+"\n") {
 		t.Errorf("plugin.toml does not name the id %q omac installs it under:\n%s", DesktopPluginID, manifest)
 	}
-	if !strings.Contains(manifest, "version = \"0.17.0\"\n") {
-		t.Errorf("plugin.toml did not adopt omac version:\n%s", manifest)
-	}
-	if got := string(DesktopPluginFiles("v0.17.1-next")["plugin.toml"]); !strings.Contains(got, "version = \"0.17.1-next\"\n") {
-		t.Errorf("plugin.toml did not strip leading v:\n%s", got)
-	}
-	for _, invalid := range []string{"", "dev", "1.0\"bad"} {
-		if got := string(DesktopPluginFiles(invalid)["plugin.toml"]); !strings.Contains(got, "version = \"0.1.0-dev\"\n") {
-			t.Errorf("DesktopPluginFiles(%q) did not fall back to default version:\n%s", invalid, got)
-		}
-	}
 	// The Desktop accepts lowercase letters, digits and hyphens.
 	if !regexp.MustCompile(`^[a-z0-9-]+$`).MatchString(DesktopPluginID) {
 		t.Errorf("DesktopPluginID %q is not a valid Desktop plugin id", DesktopPluginID)
 	}
 	files["app.js"][0] ^= 1
-	if DesktopPluginFiles("0.17.0")["app.js"][0] == files["app.js"][0] {
+	if DesktopPluginFiles()["app.js"][0] == files["app.js"][0] {
 		t.Error("DesktopPluginFiles returns the embedded bytes, which a caller could change")
+	}
+}
+
+// TestDesktopPluginVersionMatchesContentHash fails whenever any embedded
+// plugin file changes without also updating the pinned version/hash pair.
+// plugin.toml keeps its own version (independent of omac's release version)
+// so Desktop only prompts to restart and re-enable the plugin when plugin
+// files actually change.
+func TestDesktopPluginVersionMatchesContentHash(t *testing.T) {
+	const (
+		wantVersion = "1.0.0"
+		wantHash    = "3cc177151600c8d625fc3881f0eea2d81f663cf2d6aa957864e140722236fa87"
+	)
+	files := DesktopPluginFiles()
+	manifest := string(files["plugin.toml"])
+	if !strings.Contains(manifest, `version = "`+wantVersion+`"`+"\n") {
+		t.Fatalf("plugin.toml version != %q:\n%s", wantVersion, manifest)
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	h := sha256.New()
+	for _, name := range names {
+		h.Write([]byte(name))
+		h.Write([]byte{0})
+		h.Write(files[name])
+		h.Write([]byte{0})
+	}
+	gotHash := hex.EncodeToString(h.Sum(nil))
+	if gotHash != wantHash {
+		t.Fatalf("Desktop plugin files changed (hash = %s, want %s); bump version in assets/desktop/plugin.toml and update wantVersion/wantHash in this test", gotHash, wantHash)
 	}
 }

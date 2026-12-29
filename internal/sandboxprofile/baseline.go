@@ -1,6 +1,7 @@
 package sandboxprofile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -275,13 +276,18 @@ func linuxBaseline() Baseline {
 
 // EffectiveProtectedPaths returns the platform protected set minus the
 // profile's override_deny holes. Comparison happens on the expanded
-// form of both lists; entries that fail to expand are kept verbatim.
+// form of both lists; entries whose variables expand to nothing
+// (ErrEmptyExpansion) are skipped, and other expansion failures are kept
+// verbatim.
 func EffectiveProtectedPaths(b Baseline, overrideDeny []string) []string {
 	overrides := BuildOverrideLookup(overrideDeny)
 	var out []string
 	for _, p := range b.ProtectedPaths {
 		exp, err := ExpandPath(p)
 		if err != nil {
+			if errors.Is(err, ErrEmptyExpansion) {
+				continue
+			}
 			out = append(out, p)
 			continue
 		}

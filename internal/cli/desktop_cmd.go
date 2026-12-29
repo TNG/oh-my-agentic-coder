@@ -41,7 +41,9 @@ Usage:
 cleanup removes the servers omac serve --for-opencode-desktop listed in
 OpenCode Desktop whose omac serve no longer runs, e.g. after kill -9 or a
 crash: nothing answers on its port, or another program does. A server that
-answers slowly or with an error is kept. Entries you added yourself are
+answers slowly or with an error is kept. A server that answers whose entry
+has not been renewed for over 45 seconds is kept with a warning: stop that
+OpenCode process, then run cleanup again. Entries you added yourself are
 never touched. --dry-run only reports.
 OpenCode Desktop 2.6.4 and later drop the removed servers within seconds;
 reload the window of versions up to 2.5 afterwards.`)
@@ -98,8 +100,8 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		var reason string
 		switch res {
 		case probeFound:
-			if s.Updated > 0 && time.Since(time.UnixMilli(s.Updated)) > opencodestate.RuneServerStaleAfter {
-				fmt.Fprintf(out, "kept     %q (%s): answering, but heartbeat is stale (omac serve may have been killed while opencode is still running on that port; stop it and run cleanup again)\n", s.Name, s.URL)
+			if s.HeartbeatStale() {
+				fmt.Fprintf(out, "kept     %q (%s): answers, but its omac serve has not renewed the entry for over 45 seconds. omac serve may have been killed while OpenCode still runs on that port; stop that OpenCode process, then run cleanup again\n", s.Name, s.URL)
 				continue
 			}
 			fmt.Fprintf(out, "kept     %q (%s): running\n", s.Name, s.URL)
