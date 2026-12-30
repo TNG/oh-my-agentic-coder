@@ -35,10 +35,11 @@ omac then serves this one folder, the way `omac start` does, and lists it in
 OpenCode Desktop for you:
 
 1. It reuses the port previously recorded for this folder in OpenCode Desktop
-   2.6.4+'s plugin data when free, or otherwise picks the first free port from
-   4096 to 4195 (avoiding ports reserved by other stopped folders when
-   possible) and starts `opencode serve` there. To pick the port yourself, pass
-   it after `--` (`-- --port 4100`).
+   2.6.4+'s plugin data when free (including a port previously passed with
+   `-- --port`), or otherwise picks the first free port from 4096 to 4195
+   (avoiding ports reserved by other stopped folders when possible) and starts
+   `opencode serve` there. To pick a different port yourself, pass it after
+   `--` (`-- --port 4100`).
 2. It gives the server a random password, unless you set
    `OMAC_SERVE_PASSWORD` (see below).
 3. Once the server answers, omac adds it to OpenCode Desktop as

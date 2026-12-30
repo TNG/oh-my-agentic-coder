@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -198,6 +199,23 @@ const RuneServerStaleAfter = 45 * time.Second
 // now is the clock for runeServerFile.Updated; tests replace it.
 var now = time.Now
 
+// runeKeyPattern is the shape of a server file key accepted by the plugin
+// (assets/desktop/servers.js: KEY), preventing path traversal when reading
+// keys from disk.
+var runeKeyPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+
+// readRegularFile reads path only when it is a regular file (never following symlinks).
+func readRegularFile(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.ReadFile(path)
+}
+
 func (s runeStore) keyPath(key string) string {
 	return filepath.Join(s.dir(), key+".json")
 }
@@ -224,20 +242,21 @@ func (s runeStore) put(sv DesktopServer) error {
 	if err := writeFileAtomic(s.keyPath(key), data, 0o600); err != nil {
 		return err
 	}
-	s.removeOtherFilesForKey(key)
+	s.removeOtherFilesForFolder(key, sv.Directory)
 	return nil
 }
 
-// removeOtherFilesForKey drops any legacy file (such as <instance>.json from
-// an earlier omac) whose key matches key, leaving <key>.json intact.
-func (s runeStore) removeOtherFilesForKey(key string) {
+// removeOtherFilesForFolder drops any earlier file for the same folder (such
+// as a legacy <instance>.json or an entry written under a different path casing
+// or symlink alias), leaving <key>.json intact.
+func (s runeStore) removeOtherFilesForFolder(key, dir string) {
 	wantName := key + ".json"
 	listed, err := s.list()
 	if err != nil {
 		return
 	}
 	for _, l := range listed {
-		if l.name != wantName && l.file.Key == key {
+		if l.name != wantName && (l.file.Key == key || runeFileMatchesDir(l.file, dir)) {
 			_ = os.Remove(filepath.Join(s.dir(), l.name))
 		}
 	}
@@ -254,7 +273,7 @@ func (s runeStore) touch(sv DesktopServer) error {
 	}
 	key := runeServerKey(sv)
 	path := s.keyPath(key)
-	raw, err := os.ReadFile(path)
+	raw, err := readRegularFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -282,7 +301,7 @@ func (s runeStore) stop(sv DesktopServer) error {
 	}
 	key := runeServerKey(sv)
 	path := s.keyPath(key)
-	raw, err := os.ReadFile(path)
+	raw, err := readRegularFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -323,8 +342,20 @@ func (s runeStore) markStopped(addr, password string) error {
 			continue
 		}
 		key := l.file.Key
-		if key == "" {
+		if !runeKeyPattern.MatchString(key) {
 			key = runeServerKey(DesktopServer{Directory: l.file.Directory, URL: l.file.URL})
+		}
+		target := s.keyPath(key)
+		if l.name != key+".json" {
+			if raw, rerr := readRegularFile(target); rerr == nil {
+				var existing runeServerFile
+				if json.Unmarshal(raw, &existing) == nil && (!existing.Stopped || existing.Updated >= l.file.Updated) {
+					if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						errs = append(errs, err)
+					}
+					continue
+				}
+			}
 		}
 		data, err := json.Marshal(runeServerFile{
 			Key:       key,
@@ -339,7 +370,7 @@ func (s runeStore) markStopped(addr, password string) error {
 			errs = append(errs, err)
 			continue
 		}
-		if err := writeFileAtomic(s.keyPath(key), data, 0o600); err != nil {
+		if err := writeFileAtomic(target, data, 0o600); err != nil {
 			errs = append(errs, err)
 			continue
 		}
@@ -504,7 +535,8 @@ func StopDesktopServer(s DesktopServer) error {
 }
 
 // MarkDesktopServerStopped rewrites a non-stopped Desktop 2.6+ entry matching
-// (addr, password) into a cleanly stopped entry without its password.
+// (addr, password) into a cleanly stopped entry without its password, and
+// removes any matching dead entry from Desktops up to 2.5.
 func MarkDesktopServerStopped(addr, password string) error {
 	var errs []error
 	for _, rs := range runeStores() {
@@ -512,6 +544,11 @@ func MarkDesktopServerStopped(addr, password string) error {
 			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
 		}
 	}
+	errs = append(errs, forEachStore(func(st desktopStore) error {
+		return st.update(func(rec map[string]any) (bool, error) {
+			return removeServer(rec, addr, password)
+		})
+	}))
 	return errors.Join(errs...)
 }
 

@@ -267,7 +267,7 @@ Subcommands:
   manifest     Render the skills manifest from activate-response JSON.
   approvals    List and revoke stored sidecar endpoint approvals (list|revoke <id>).
   cache        Manage the tool cache: omac cache clear [--all].
-  desktop      Remove stale omac servers from OpenCode Desktop: omac desktop cleanup [--dry-run].
+  desktop      Manage omac servers in OpenCode Desktop: omac desktop cleanup|remove.
   version      Print version.
 
 Harness selection (start/serve):

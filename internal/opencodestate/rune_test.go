@@ -702,3 +702,123 @@ func TestMarkDesktopServerStoppedScrubsLegacyFile(t *testing.T) {
 		t.Errorf("scrubbed file = %v", files[key+".json"])
 	}
 }
+
+func TestMarkDesktopServerStoppedRejectsTraversalKeyAndPreservesNewerAndCleansLegacyStore(t *testing.T) {
+	electronDir := desktopHome(t)
+	v1File := filepath.Join(electronDir, desktopNamespace)
+	if err := os.WriteFile(v1File, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Dir(filepath.Dir(filepath.Dir(electronDir)))
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode")
+	if err := os.MkdirAll(runeServersDir(runeDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register a dual-store entry, then simulate a crafted traversal key in a legacy file.
+	fixClock(t, 1_000)
+	s := testServer("/work/proj")
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	escapeTarget := filepath.Join(runeDir, "escaped.json")
+	crafted, _ := json.Marshal(runeServerFile{
+		Key:       "../../../escaped",
+		Name:      "omac: bad",
+		URL:       "http://127.0.0.1:4106",
+		Password:  "badpw",
+		Directory: "/work/bad",
+		Updated:   1_000,
+	})
+	if err := os.WriteFile(filepath.Join(runeServersDir(runeDir), "crafted.json"), crafted, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkDesktopServerStopped("http://127.0.0.1:4106", "badpw"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(escapeTarget); !os.IsNotExist(err) {
+		t.Fatalf("traversal key wrote outside servers dir: %v", err)
+	}
+
+	// A stale legacy file for /work/proj must not overwrite the live <key>.json.
+	key := runeServerKey(s)
+	oldLegacy, _ := json.Marshal(runeServerFile{
+		Key:       key,
+		Name:      s.Name,
+		URL:       "http://127.0.0.1:4107",
+		Password:  "stale-pw",
+		Directory: "/work/proj",
+		Updated:   500,
+	})
+	if err := os.WriteFile(filepath.Join(runeServersDir(runeDir), "stale-inst.json"), oldLegacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkDesktopServerStopped("http://127.0.0.1:4107", "stale-pw"); err != nil {
+		t.Fatal(err)
+	}
+	files := readServerFiles(t, runeDir)
+	if files[key+".json"]["url"] != s.URL || files[key+".json"]["stopped"] != nil {
+		t.Fatalf("legacy scrub overwrote live entry: %v", files[key+".json"])
+	}
+	if files["stale-inst.json"] != nil {
+		t.Errorf("stale-inst.json not removed: %v", files)
+	}
+
+	// MarkDesktopServerStopped also removes the dead entry from Desktop <=2.5.
+	if err := MarkDesktopServerStopped(s.URL, s.Password); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := readJSONFileRecord(t, v1File); len(rec["list"].([]any)) != 0 {
+		t.Errorf("Desktop <=2.5 still lists dead entry after MarkDesktopServerStopped: %v", rec["list"])
+	}
+}
+
+func TestRuneTouchAndStopRefuseSymlink(t *testing.T) {
+	dataDir := runeHome(t)
+	if err := os.MkdirAll(runeServersDir(dataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := testServer("/work/sym")
+	target := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(target, []byte(`{"url":"http://127.0.0.1:4097","password":"pw"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(runeServersDir(dataDir), runeServerKey(s)+".json")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshDesktopServer(s); err == nil {
+		t.Error("RefreshDesktopServer followed symlink; want error")
+	}
+	if err := StopDesktopServer(s); err == nil {
+		t.Error("StopDesktopServer followed symlink; want error")
+	}
+}
+
+func TestRunePutReplacesAliasFileForSameFolder(t *testing.T) {
+	dataDir := runeHome(t)
+	realDir := t.TempDir()
+	aliasDir := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(realDir, aliasDir); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 1_000)
+	s1 := testServer(realDir)
+	if _, err := RegisterDesktopServer(s1); err != nil {
+		t.Fatal(err)
+	}
+	if err := StopDesktopServer(s1); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 2_000)
+	s2 := testServer(aliasDir)
+	s2.Password = "pw2"
+	if _, err := RegisterDesktopServer(s2); err != nil {
+		t.Fatal(err)
+	}
+	files := readServerFiles(t, dataDir)
+	wantName := runeServerKey(s2) + ".json"
+	if len(files) != 1 || files[wantName] == nil {
+		t.Fatalf("files = %v, want only %s", files, wantName)
+	}
+}
