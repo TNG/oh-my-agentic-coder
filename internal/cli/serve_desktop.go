@@ -211,7 +211,11 @@ func (d *desktopServe) checkNotAlreadyServed() error {
 			return fmt.Errorf("OpenCode Desktop already lists a running omac server for %s at %s. Stop that omac serve first, or start this one without --for-opencode-desktop. If no omac serve runs anymore, an OpenCode process it left behind still answers there: stop that process, then run omac desktop cleanup", d.dir, s.URL)
 		case probeNoAnswer, probeNotOurs:
 			if s.HeartbeatStale() {
-				_ = opencodestate.RemoveDesktopServer(s.URL, s.Password)
+				if s.FromPlugin {
+					_ = opencodestate.MarkDesktopServerStopped(s.URL, s.Password)
+				} else {
+					_ = opencodestate.RemoveDesktopServer(s.URL, s.Password)
+				}
 			}
 		}
 	}

@@ -789,15 +789,24 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 		t.Fatalf("stale answering server file was unexpectedly pruned: %v", err)
 	}
 
-	// Once the stale server stops answering, prepareInner succeeds and prunes it.
+	// Once the stale server stops answering, prepareInner succeeds, scrubs
+	// the crashed entry to stopped (preserving its saved port), and reuses
+	// port 4097.
 	alive = false
 	d := newServe()
 	if _, err := d.prepareInner([]string{"opencode", "serve"}, oc, "pw"); err != nil {
 		t.Fatalf("prepareInner() after stale server died = %v; want nil", err)
 	}
+	if d.port != 4097 {
+		t.Errorf("prepareInner() after crash picked port %d; want saved port 4097", d.port)
+	}
 	d.stop()
-	if _, err := os.Stat(serverFile); !os.IsNotExist(err) {
-		t.Errorf("dead stale server file still present: err = %v", err)
+	scrubbedRaw, err := os.ReadFile(filepath.Join(serversDir, "k1.json"))
+	if err != nil {
+		t.Fatalf("scrubbed stopped file missing: %v", err)
+	}
+	if !strings.Contains(string(scrubbedRaw), `"stopped":true`) || strings.Contains(string(scrubbedRaw), `"password"`) {
+		t.Errorf("scrubbed file = %s; want stopped without password", scrubbedRaw)
 	}
 }
 
