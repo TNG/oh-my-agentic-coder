@@ -34,6 +34,11 @@ supported", as on a kernel without MPTCP, so a program that falls back to plain
 TCP in that case, as Go programs do, keeps working. A program that requires
 MPTCP cannot connect from inside the sandbox.
 
+The filter also refuses TCP Fast Open on outgoing connections, where a program
+sends data with the `MSG_FASTOPEN` flag instead of calling `connect(2)` first.
+Such a send fails with "Operation not supported", as on a system with Fast Open
+turned off, so a program that then connects the usual way keeps working.
+
 The filter only accepts system calls made through the machine's native 64-bit
 interface, because the same call has another number in the 32-bit interface and
 would pass unchecked. A 32-bit program therefore does not run in

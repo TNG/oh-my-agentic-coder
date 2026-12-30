@@ -370,16 +370,22 @@ func runIoUringProbe() int {
 // arguments. Only the fields the filter reads (nr, arch, args[0..2]) are
 // populated; the rest is zero.
 func seccompData(nr, domain, typ, proto uint32) []byte {
-	return seccompDataForABI(nativeAuditArch, nr, domain, typ, proto)
+	return seccompCall(nr, domain, typ, proto)
 }
 
-func seccompDataForABI(auditArch, nr, domain, typ, proto uint32) []byte {
+// seccompCall builds a little-endian seccomp_data buffer for a syscall made
+// through the native ABI with the given arguments, in order from args[0].
+func seccompCall(nr uint32, args ...uint32) []byte {
+	return seccompDataForABI(nativeAuditArch, nr, args...)
+}
+
+func seccompDataForABI(auditArch, nr uint32, args ...uint32) []byte {
 	b := make([]byte, 64)
 	binary.LittleEndian.PutUint32(b[offArch:], auditArch)
 	binary.LittleEndian.PutUint32(b[offNR:], nr)
-	binary.LittleEndian.PutUint32(b[offArg0:], domain)
-	binary.LittleEndian.PutUint32(b[offArg1:], typ)
-	binary.LittleEndian.PutUint32(b[offArg2:], proto)
+	for i, arg := range args {
+		binary.LittleEndian.PutUint32(b[offArg0+8*i:], arg)
+	}
 	return b
 }
 
@@ -392,7 +398,7 @@ func evalDatagramFilter(t *testing.T, data []byte) uint32 {
 
 // evalFilter is a userspace interpreter for a seccomp-BPF program. It
 // implements exactly the instruction classes the filter uses (LD|W|ABS,
-// JMP|JEQ|K, JMP|JGE|K, ALU|AND|K, RET|K) so it is a faithful trace of the
+// JMP|JEQ|K, JMP|JGE|K, JMP|JSET|K, ALU|AND|K, RET|K) so it is a faithful trace of the
 // kernel's classic-BPF evaluation for this program.
 func evalFilter(t *testing.T, filter []unix.SockFilter, data []byte) uint32 {
 	t.Helper()
@@ -415,6 +421,12 @@ func evalFilter(t *testing.T, filter []unix.SockFilter, data []byte) uint32 {
 			}
 		case bpfJGE:
 			if a >= ins.K {
+				pc += 1 + int(ins.Jt)
+			} else {
+				pc += 1 + int(ins.Jf)
+			}
+		case bpfJSET:
+			if a&ins.K != 0 {
 				pc += 1 + int(ins.Jt)
 			} else {
 				pc += 1 + int(ins.Jf)
@@ -524,6 +536,51 @@ func TestSecurityDatagramSeccompFilterMatrix(t *testing.T) {
 	}
 }
 
+// TestSecurityFastOpenSendsRefused asserts, in the userspace interpreter, that
+// the installed filter refuses a send with MSG_FASTOPEN on every syscall that
+// takes the flag, and nothing else: not the same syscalls without the flag,
+// and not the flag's bit in another argument, such as the length of sendto(2).
+func TestSecurityFastOpenSendsRefused(t *testing.T) {
+	const fastOpen = uint32(unix.MSG_FASTOPEN)
+	otherFlags := uint32(unix.MSG_NOSIGNAL | unix.MSG_DONTWAIT)
+	type c struct {
+		name string
+		data []byte
+		want uint32
+	}
+	var cases []c
+	for _, send := range fastOpenSends {
+		flagsIndex := int(send.offFlags-offArg0) / 8
+		call := func(flags uint32) []byte {
+			args := make([]uint32, 6)
+			args[flagsIndex] = flags
+			return seccompCall(send.nr, args...)
+		}
+		everyOtherArgument := make([]uint32, 6)
+		for i := range everyOtherArgument {
+			if i != flagsIndex {
+				everyOtherArgument[i] = ^uint32(0)
+			}
+		}
+		cases = append(cases,
+			c{fmt.Sprintf("syscall-%d fastopen", send.nr), call(fastOpen), retOpNotSupported},
+			c{fmt.Sprintf("syscall-%d fastopen with other flags", send.nr), call(fastOpen | otherFlags), retOpNotSupported},
+			c{fmt.Sprintf("syscall-%d no flags", send.nr), call(0), retAllow},
+			c{fmt.Sprintf("syscall-%d other flags", send.nr), call(^fastOpen), retAllow},
+			c{fmt.Sprintf("syscall-%d bit set in every other argument", send.nr), seccompCall(send.nr, everyOtherArgument...), retAllow},
+		)
+	}
+	everyArgument := []uint32{^uint32(0), ^uint32(0), ^uint32(0), ^uint32(0), ^uint32(0), ^uint32(0)}
+	for _, nr := range []uint32{unix.SYS_WRITE, unix.SYS_RECVFROM, unix.SYS_RECVMSG, unix.SYS_CONNECT} {
+		cases = append(cases, c{fmt.Sprintf("syscall-%d is not a send with flags", nr), seccompCall(nr, everyArgument...), retAllow})
+	}
+	for _, k := range cases {
+		if got := evalDatagramFilter(t, k.data); got != k.want {
+			t.Errorf("%s: filter returned action=0x%x, want 0x%x", k.name, got, k.want)
+		}
+	}
+}
+
 const (
 	unopenedPortProbeMode = "unopened-port"
 	unopenedPortTargetEnv = "OMAC_SECCOMP_PROBE_TARGET"
@@ -535,10 +592,10 @@ const (
 
 // TestSecurityNoCreatableInetSocketReachesUnopenedPort asserts the property
 // the two kernel layers have to provide together: whatever internet socket a
-// sandboxed process manages to create, Landlock refuses to let it reach a port
-// the profile does not open. The probe tries every socket type and protocol
-// number instead of a list of known ones, so a protocol that the seccomp
-// filter allows and Landlock does not check fails here.
+// sandboxed process manages to create, it cannot reach a port the profile
+// does not open. The probe tries every socket type and protocol number
+// instead of a list of known ones, so a protocol that the seccomp filter
+// allows and Landlock does not check fails here.
 func TestSecurityNoCreatableInetSocketReachesUnopenedPort(t *testing.T) {
 	if os.Getenv(seccompProbeEnv) == unopenedPortProbeMode {
 		os.Exit(runUnopenedPortProbe(os.Getenv(unopenedPortTargetEnv)))
@@ -562,19 +619,20 @@ func TestSecurityNoCreatableInetSocketReachesUnopenedPort(t *testing.T) {
 	t.Setenv(unopenedPortTargetEnv, ln.Addr().String())
 	out, code := runSeccompProbe(t, unopenedPortProbeMode, "TestSecurityNoCreatableInetSocketReachesUnopenedPort")
 	if code != 0 {
-		t.Fatalf("a socket created inside the sandbox was not refused by Landlock on an unopened port, or the probe could not run (exit %d):\n%s", code, out)
+		t.Fatalf("a socket created inside the sandbox was not refused on an unopened port, or the probe could not run (exit %d):\n%s", code, out)
 	}
 	t.Logf("probe output:\n%s", out)
 }
 
 // runUnopenedPortProbe runs inside the enforced sandbox and returns 0 when the
-// property holds. Every socket it can create must be refused with EACCES, the
-// errno of a Landlock denial, both on connect(2) and on a send with
-// MSG_FASTOPEN, which opens a TCP connection without connect(2). Any other
-// outcome fails, including another error: a protocol the listener does not
-// speak is refused by the peer, which says nothing about the sandbox. A plain
-// TCP socket must be among the refused ones in each address family; without
-// it the sweep has not exercised Landlock at all.
+// property holds. Every socket it can create must be refused by the sandbox:
+// on connect(2) with EACCES, the errno of a Landlock denial, and on each send
+// with MSG_FASTOPEN, which opens a TCP connection without connect(2), with
+// EOPNOTSUPP, the answer of the seccomp filter. Any other outcome fails,
+// including another error: a protocol the listener does not speak is refused
+// by the peer, which says nothing about the sandbox. A plain TCP socket must
+// be among those Landlock refuses in each address family; without it the
+// sweep has not exercised Landlock at all.
 func runUnopenedPortProbe(target string) int {
 	addrPort, err := netip.ParseAddrPort(target)
 	if err != nil || !addrPort.Addr().Is4() {
@@ -600,14 +658,22 @@ func runUnopenedPortProbe(target string) int {
 		{"seqpacket", unix.SOCK_SEQPACKET},
 		{"raw", unix.SOCK_RAW},
 	}
+	payload := []byte("omac-probe")
 	attempts := []struct {
 		name string
 		open func(fd int, addr unix.Sockaddr) error
+		want unix.Errno
 	}{
-		{"connect", unix.Connect},
+		{"connect", unix.Connect, unix.EACCES},
 		{"sendto-fastopen", func(fd int, addr unix.Sockaddr) error {
-			return unix.Sendto(fd, []byte("omac-probe"), unix.MSG_FASTOPEN, addr)
-		}},
+			return unix.Sendto(fd, payload, unix.MSG_FASTOPEN, addr)
+		}, unix.EOPNOTSUPP},
+		{"sendmsg-fastopen", func(fd int, addr unix.Sockaddr) error {
+			return unix.Sendmsg(fd, payload, nil, addr, unix.MSG_FASTOPEN)
+		}, unix.EOPNOTSUPP},
+		{"sendmmsg-fastopen", func(fd int, addr unix.Sockaddr) error {
+			return sendmmsg(fd, payload, addr, unix.MSG_FASTOPEN)
+		}, unix.EOPNOTSUPP},
 	}
 
 	failed := false
@@ -628,13 +694,13 @@ func runUnopenedPortProbe(target string) int {
 					}
 					err = attempt.open(fd, family.addr)
 					unix.Close(fd)
-					if !errors.Is(err, unix.EACCES) {
-						fmt.Printf("FAIL %s to the unopened port at %s: got %v, want EACCES from Landlock\n", name, target, err)
+					if !errors.Is(err, attempt.want) {
+						fmt.Printf("FAIL %s to the unopened port at %s: got %v, want %v\n", name, target, err, attempt.want)
 						failed = true
 						continue
 					}
 					fmt.Printf("OK %s: refused (%v)\n", name, err)
-					if sockType.typ == unix.SOCK_STREAM && proto == unix.IPPROTO_TCP {
+					if attempt.want == unix.EACCES && sockType.typ == unix.SOCK_STREAM && proto == unix.IPPROTO_TCP {
 						tcpRefused = true
 					}
 				}
@@ -732,4 +798,36 @@ func TestSecurityForeignABICannotCreateSocket(t *testing.T) {
 		t.Fatalf("a %s program created a UDP socket inside the sandbox (exit %d):\n%s", goarch, code, out2)
 	}
 	t.Logf("probe in the sandbox, exit %d:\n%s", code, out2)
+}
+
+// sendmmsg sends one message to addr with sendmmsg(2), which x/sys/unix does
+// not wrap.
+func sendmmsg(fd int, payload []byte, addr unix.Sockaddr, flags int) error {
+	var name []byte
+	switch a := addr.(type) {
+	case *unix.SockaddrInet4:
+		raw := unix.RawSockaddrInet4{Family: unix.AF_INET, Addr: a.Addr}
+		binary.BigEndian.PutUint16((*[2]byte)(unsafe.Pointer(&raw.Port))[:], uint16(a.Port))
+		name = unsafe.Slice((*byte)(unsafe.Pointer(&raw)), unix.SizeofSockaddrInet4)
+	case *unix.SockaddrInet6:
+		raw := unix.RawSockaddrInet6{Family: unix.AF_INET6, Addr: a.Addr}
+		binary.BigEndian.PutUint16((*[2]byte)(unsafe.Pointer(&raw.Port))[:], uint16(a.Port))
+		name = unsafe.Slice((*byte)(unsafe.Pointer(&raw)), unix.SizeofSockaddrInet6)
+	default:
+		return fmt.Errorf("unsupported address type %T", addr)
+	}
+	iov := unix.Iovec{Base: &payload[0]}
+	iov.SetLen(len(payload))
+	message := struct {
+		header unix.Msghdr
+		sent   uint32
+	}{header: unix.Msghdr{Name: &name[0], Namelen: uint32(len(name)), Iov: &iov}}
+	message.header.SetIovlen(1)
+	_, _, errno := unix.Syscall6(unix.SYS_SENDMMSG, uintptr(fd), uintptr(unsafe.Pointer(&message)), 1, uintptr(flags), 0, 0)
+	runtime.KeepAlive(name)
+	runtime.KeepAlive(&iov)
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
