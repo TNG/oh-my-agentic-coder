@@ -651,12 +651,25 @@ func TestSavedDesktopServerPortAcrossChannels(t *testing.T) {
 	if ports[4101] != dir || ports[4102] != dir {
 		t.Errorf("SavedDesktopServerPorts = %v", ports)
 	}
-	removed, err := RemoveDesktopServerByDir(dir)
+	removed, err := RemoveStoppedDesktopServerByDir(dir)
 	if err != nil || !removed {
-		t.Fatalf("RemoveDesktopServerByDir = %v, %v; want true, nil", removed, err)
+		t.Fatalf("RemoveStoppedDesktopServerByDir = %v, %v; want true, nil", removed, err)
 	}
 	if _, ok := SavedDesktopServerPort(dir); ok {
-		t.Error("SavedDesktopServerPort still found a port after RemoveDesktopServerByDir")
+		t.Error("SavedDesktopServerPort still found a port after RemoveStoppedDesktopServerByDir")
+	}
+
+	// A live (non-stopped) entry for the same dir must not be removed.
+	live := DesktopServer{URL: "http://127.0.0.1:4103", Password: "pw", Name: DesktopServerNamePrefix + "p", Directory: dir}
+	if _, err := RegisterDesktopServer(live); err != nil {
+		t.Fatalf("RegisterDesktopServer: %v", err)
+	}
+	removed, err = RemoveStoppedDesktopServerByDir(dir)
+	if err != nil || removed {
+		t.Fatalf("RemoveStoppedDesktopServerByDir on live entry = %v, %v; want false, nil", removed, err)
+	}
+	if port, ok := SavedDesktopServerPort(dir); !ok || port != 4103 {
+		t.Errorf("live entry lost after RemoveStoppedDesktopServerByDir: %d, %v", port, ok)
 	}
 }
 

@@ -408,9 +408,9 @@ func (s runeStore) remove(addr, password string) error {
 	return errors.Join(errs...)
 }
 
-// removeByDir removes every server file in s for dir, reporting whether any
-// file was removed.
-func (s runeStore) removeByDir(dir string) (bool, error) {
+// removeStoppedByDir removes every stopped server file in s for dir,
+// leaving live (non-stopped) entries untouched.
+func (s runeStore) removeStoppedByDir(dir string) (bool, error) {
 	listed, err := s.list()
 	if err != nil {
 		return false, err
@@ -418,7 +418,7 @@ func (s runeStore) removeByDir(dir string) (bool, error) {
 	removed := false
 	var errs []error
 	for _, l := range listed {
-		if !runeFileMatchesDir(l.file, dir) {
+		if !l.file.Stopped || !runeFileMatchesDir(l.file, dir) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -515,13 +515,13 @@ func MarkDesktopServerStopped(addr, password string) error {
 	return errors.Join(errs...)
 }
 
-// RemoveDesktopServerByDir removes the Desktop 2.6+ server file for dir from
-// every installed Rune channel, reporting whether any entry was removed.
-func RemoveDesktopServerByDir(dir string) (bool, error) {
+// RemoveStoppedDesktopServerByDir removes stopped Desktop 2.6+ server files
+// for dir from every installed Rune channel, leaving live entries untouched.
+func RemoveStoppedDesktopServerByDir(dir string) (bool, error) {
 	removed := false
 	var errs []error
 	for _, rs := range runeStores() {
-		r, err := rs.removeByDir(dir)
+		r, err := rs.removeStoppedByDir(dir)
 		if r {
 			removed = true
 		}

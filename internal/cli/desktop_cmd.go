@@ -141,7 +141,7 @@ func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir str
 			return fmt.Errorf("an omac server for %s is still running at %s; stop that omac serve first", dir, s.URL)
 		}
 	}
-	removed, err := opencodestate.RemoveDesktopServerByDir(dir)
+	removed, err := opencodestate.RemoveStoppedDesktopServerByDir(dir)
 	if err != nil {
 		return err
 	}
@@ -195,13 +195,18 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun, all
 				continue
 			}
 			var rerr error
+			removedNow := true
 			if s.Directory != "" {
-				_, rerr = opencodestate.RemoveDesktopServerByDir(s.Directory)
+				removedNow, rerr = opencodestate.RemoveStoppedDesktopServerByDir(s.Directory)
 			} else {
 				rerr = opencodestate.RemoveDesktopServer(s.URL, s.Password)
 			}
 			if rerr != nil {
 				err = errors.Join(err, rerr)
+				continue
+			}
+			if !removedNow {
+				fmt.Fprintf(out, "kept     %q (%s): restarted meanwhile\n", s.Name, s.URL)
 				continue
 			}
 			removed++
