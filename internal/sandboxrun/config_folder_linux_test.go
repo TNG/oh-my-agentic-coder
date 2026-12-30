@@ -10,9 +10,10 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
 )
 
-// Both texts tell the user which profile file to edit on a kernel too old to
-// enforce the network policy. CI kernels are newer, so the texts are built
-// here with made-up kernel facts.
+// The texts tell the user which profile file to edit on a machine that cannot
+// enforce the network policy: a kernel that is too old, or a processor
+// architecture without a seccomp filter. CI machines can enforce it, so the
+// texts are built here with made-up facts.
 func TestOldKernelAdviceNamesTheSandboxProfileInUse(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	xdg := t.TempDir()
@@ -22,6 +23,9 @@ func TestOldKernelAdviceNamesTheSandboxProfileInUse(t *testing.T) {
 	texts := map[string]string{
 		"launch refusal": oldKernelRefusal("6.1.0", 3).Error(),
 		"doctor notes":   strings.Join(oldKernelNotes(3, "6.1.0", osinfo.Detect()), "\n"),
+
+		"launch refusal on an unsupported architecture": unsupportedArchRefusal("riscv64").Error(),
+		"doctor notes on an unsupported architecture":   strings.Join(unsupportedArchNotes("riscv64"), "\n"),
 	}
 	for name, text := range texts {
 		if !strings.Contains(text, want) {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,10 +233,14 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 		return nil, err
 	}
 	// Both filtered (kernel enforcement) and blocked mode apply a
-	// Landlock TCP ruleset in stage2; gate on ABI v4 up front so the
-	// failure is a clear pre-launch error, not a stage2 crash.
+	// Landlock TCP ruleset and the seccomp socket filter in stage2; gate
+	// on both up front so the failure is a clear pre-launch error, not a
+	// stage2 crash.
 	needsLandlock := (g.NetworkMode == sandboxprofile.ModeFiltered && g.Enforcement == sandboxprofile.EnforceKernel) ||
 		g.NetworkMode == sandboxprofile.ModeBlocked
+	if needsLandlock && !socketFilterSupported() {
+		return nil, unsupportedArchRefusal(runtime.GOARCH)
+	}
 	if needsLandlock && !LandlockNetSupported() {
 		return nil, oldKernelRefusal(kernelVersionString(), LandlockABI())
 	}
@@ -300,6 +305,26 @@ func BuildChildArgv(g *Grants, innerArgv []string) ([]string, error) {
 		return nil, symlinkDestError(dests, gz.ProtectedPaths)
 	}
 	return argv, nil
+}
+
+// unsupportedArchRefusal is the launch error on a processor architecture omac
+// has no seccomp socket filter for.
+func unsupportedArchRefusal(goarch string) error {
+	//lint:ignore ST1005 multi-paragraph user-facing message, punctuation is intentional
+	return fmt.Errorf(
+		"omac can't enforce network filtering on %s processors, so it won't start.\n"+
+			"\n"+
+			"The kernel-level network block of omac exists for x86-64 (amd64) and\n"+
+			"arm64 only.\n"+
+			"\n"+
+			"With network.mode \"filtered\" you can switch to \"env-only\" mode (advisory\n"+
+			"filtering): omac still runs its proxy and sets HTTP_PROXY/HTTPS_PROXY\n"+
+			"inside the sandbox, but nothing at the kernel level stops a program that\n"+
+			"ignores them. To use it, set network.enforcement to \"env-only\" in your\n"+
+			"sandbox profile at %s, e.g.:\n"+
+			"    {\"network\": {\"enforcement\": \"env-only\"}}\n"+
+			"then re-run your command.",
+		goarch, pathutil.SandboxProfileHint("default.json"))
 }
 
 // oldKernelRefusal is the launch error for a kernel that cannot enforce the

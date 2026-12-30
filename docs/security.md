@@ -28,6 +28,26 @@ sockets (via a protocol-aware allowlist covering domain, type and protocol) and
 the `io_uring` syscalls that could create a socket without going through
 `socket(2)`; on macOS and in env-only mode, those protocols are not intercepted.
 
+The same filter refuses Multipath TCP (MPTCP) sockets, because Landlock's port
+rules apply to plain TCP sockets only. Creating one fails with "Protocol not
+supported", as on a kernel without MPTCP, so a program that falls back to plain
+TCP in that case, as Go programs do, keeps working. A program that requires
+MPTCP cannot connect from inside the sandbox.
+
+The filter also refuses TCP Fast Open on outgoing connections, where a program
+sends data with the `MSG_FASTOPEN` flag instead of calling `connect(2)` first.
+Such a send fails with "Operation not supported", as on a system with Fast Open
+turned off, so a program that then connects the usual way keeps working.
+
+The filter only accepts system calls made through the machine's native 64-bit
+interface, because the same call has another number in the 32-bit interface and
+would pass unchecked. A 32-bit program therefore does not run on Linux while
+the filter is active, that is with `network.mode` `filtered` (kernel-enforced)
+or `blocked`: the kernel stops it at its first system call, which a shell
+reports as "Bad system call". Use a 64-bit build of the program. For the same
+reason these two modes exist on x86-64 and arm64 only; on another processor
+architecture omac refuses to start with them.
+
 One port is pre-approved in the default profile: port 22 (SSH), to allow
 standard git-over-SSH operations. Traffic to port 22 on any host bypasses the
 proxy and is not subject to the domain allow/deny list.
