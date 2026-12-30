@@ -91,3 +91,21 @@ func TestExpandPathFirstSegmentVariable(t *testing.T) {
 		t.Errorf("ExpandPath(${OMAC_TEST_UNSET}${HOME}/cache) = %q, %v; want %q, nil", got, err, filepath.Join(home, "cache"))
 	}
 }
+
+// The human's IDE reads .idea/ and .vscode/ and runs tasks from them when the
+// project is opened, so the workdir grant must carve them out, like .git/hooks
+// (TNG/oh-my-agentic-coder#589).
+func TestIDEProjectConfigIsWorkdirProtected(t *testing.T) {
+	protected := map[string]bool{}
+	for _, name := range workdirProtectedCommon() {
+		protected[name] = true
+	}
+	for _, name := range []string{".idea", ".vscode"} {
+		if !protected[name] {
+			t.Errorf("%s is not in the workdir-protected basenames", name)
+		}
+	}
+	if protected["src"] {
+		t.Errorf("src must not be protected: it is ordinary project content")
+	}
+}
