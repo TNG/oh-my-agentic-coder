@@ -41,9 +41,12 @@ turned off, so a program that then connects the usual way keeps working.
 
 The filter only accepts system calls made through the machine's native 64-bit
 interface, because the same call has another number in the 32-bit interface and
-would pass unchecked. A 32-bit program therefore does not run in
-kernel-enforced mode on Linux: the kernel stops it at its first system call,
-which a shell reports as "Bad system call".
+would pass unchecked. A 32-bit program therefore does not run on Linux while
+the filter is active, that is with `network.mode` `filtered` (kernel-enforced)
+or `blocked`: the kernel stops it at its first system call, which a shell
+reports as "Bad system call". Use a 64-bit build of the program. For the same
+reason these two modes exist on x86-64 and arm64 only; on another processor
+architecture omac refuses to start with them.
 
 One port is pre-approved in the default profile: port 22 (SSH), to allow
 standard git-over-SSH operations. Traffic to port 22 on any host bypasses the

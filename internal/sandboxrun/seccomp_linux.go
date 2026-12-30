@@ -25,7 +25,7 @@ import (
 // only on sockets whose protocol is IPPROTO_TCP, so an MPTCP socket would
 // reach any host and port; EPROTONOSUPPORT is what a kernel without MPTCP
 // answers, and programs fall back to plain TCP on it. The three
-// io_uring syscalls are denied at the head of the program so a socket
+// io_uring syscalls are denied before the socket(2) check so a socket
 // cannot be created via IORING_OP_SOCKET, which never reaches socket(2).
 //
 // In front of the allowlist, sendto(2), sendmsg(2) and sendmmsg(2) with
@@ -215,8 +215,14 @@ func socketAllowlistProgram() []unix.SockFilter {
 	return filter
 }
 
+// socketFilterSupported reports whether omac has a seccomp filter for the
+// architecture it is built for.
+func socketFilterSupported() bool {
+	return nativeAuditArch != 0
+}
+
 func applyDatagramSeccomp() error {
-	if nativeAuditArch == 0 {
+	if !socketFilterSupported() {
 		return fmt.Errorf("seccomp: no socket filter for architecture %s", runtime.GOARCH)
 	}
 	filter := datagramSeccompFilter()

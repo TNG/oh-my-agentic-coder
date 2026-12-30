@@ -2,8 +2,8 @@
 
 package sandboxrun
 
-// Zero makes applyDatagramSeccomp refuse to install a filter it cannot bind
-// to one ABI.
+// Zero means omac has no seccomp filter for this architecture; see
+// socketFilterSupported.
 const (
 	nativeAuditArch = 0
 	nativeHasX32ABI = false

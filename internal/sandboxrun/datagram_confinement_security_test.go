@@ -21,6 +21,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -195,10 +196,6 @@ const seccompProbeTimeout = time.Minute
 // which detects the env and runs the matching probe.
 func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	t.Helper()
-	requireWorkingBwrap(t)
-	if !LandlockNetSupported() {
-		t.Fatalf("Landlock network rules unavailable (ABI %d < 4): kernel-enforced filtered mode is not enforced here, so this test cannot tell a filter gap from an unconfigured host", LandlockABI())
-	}
 	testBin, err := os.Executable()
 	if err != nil {
 		t.Fatalf("locate test binary: %v", err)
@@ -211,6 +208,10 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 // the combined output and the exit code.
 func runInEnforcedSandbox(t *testing.T, env []string, program string, args ...string) (string, int) {
 	t.Helper()
+	requireWorkingBwrap(t)
+	if !LandlockNetSupported() {
+		t.Fatalf("Landlock network rules unavailable (ABI %d < 4): kernel-enforced filtered mode is not enforced here, so this test cannot tell a filter gap from an unconfigured host", LandlockABI())
+	}
 	omac := testbuild.Omac(t)
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
@@ -461,7 +462,7 @@ func TestSecurityDatagramSeccompFilterMatrix(t *testing.T) {
 	}
 	socket := uint32(unix.SYS_SOCKET)
 	cases := []c{
-		// io_uring family — denied at the head of the program.
+		// io_uring family — denied whatever the arguments.
 		{"iouring-setup", unix.SYS_IO_URING_SETUP, 0, 0, 0, false},
 		{"iouring-enter", unix.SYS_IO_URING_ENTER, 0, 0, 0, false},
 		{"iouring-register", unix.SYS_IO_URING_REGISTER, 0, 0, 0, false},
@@ -763,6 +764,23 @@ func TestSecurityForeignABIGuard(t *testing.T) {
 	if got := evalDatagramFilter(t, seccompDataForABI(unix.AUDIT_ARCH_I386, i386Socket, syscall.AF_INET, syscall.SOCK_DGRAM, 0)); got != retKillProcess {
 		t.Errorf("the installed filter returned 0x%x for a 32-bit socket call, want 0x%x", got, uint32(retKillProcess))
 	}
+	// The guard is only as good as the two facts the installed filter is
+	// built with.
+	for _, v := range variants {
+		if v.name != runtime.GOARCH {
+			continue
+		}
+		if nativeAuditArch != v.native || nativeHasX32ABI != v.hasX32ABI {
+			t.Errorf("the installed filter is built for arch 0x%x, x32 %v; %s needs 0x%x, x32 %v", uint32(nativeAuditArch), nativeHasX32ABI, v.name, v.native, v.hasX32ABI)
+		}
+		if !v.hasX32ABI {
+			continue
+		}
+		x32Socket := seccompCall(x32SyscallBit|amd64Socket, syscall.AF_INET, syscall.SOCK_DGRAM, 0)
+		if got := evalDatagramFilter(t, x32Socket); got != retNoSuchSyscall {
+			t.Errorf("the installed filter returned 0x%x for an x32 socket call, want 0x%x", got, uint32(retNoSuchSyscall))
+		}
+	}
 }
 
 // foreignGOARCH names the 32-bit ABI a kernel of the given architecture can
@@ -770,9 +788,11 @@ func TestSecurityForeignABIGuard(t *testing.T) {
 var foreignGOARCH = map[string]string{"amd64": "386", "arm64": "arm"}
 
 // TestSecurityForeignABICannotCreateSocket runs a program built for the
-// machine's 32-bit ABI inside the enforced sandbox and asserts it cannot
-// create a UDP socket. A syscall made through that ABI carries another number
-// than the native one, so a filter that only compares numbers lets it pass.
+// machine's 32-bit ABI inside the enforced sandbox and asserts the kernel
+// stops it before it can create a UDP socket. A syscall made through that ABI
+// carries another number than the native one, so a filter that only compares
+// numbers lets it pass. On a machine that cannot run 32-bit programs there is
+// nothing to confine; the x86-64 CI runners can, and must keep doing so.
 func TestSecurityForeignABICannotCreateSocket(t *testing.T) {
 	goarch, ok := foreignGOARCH[runtime.GOARCH]
 	if !ok {
@@ -786,18 +806,23 @@ func TestSecurityForeignABICannotCreateSocket(t *testing.T) {
 
 	out, err := exec.Command(probe).CombinedOutput()
 	if errors.Is(err, syscall.ENOEXEC) {
-		t.Logf("this machine cannot run %s programs, so there is no foreign ABI to confine", goarch)
-		return
+		const reason = "this machine cannot run %s programs, so there is no foreign ABI to confine"
+		if runtime.GOARCH == "amd64" {
+			testenv.SkipOrFailCI(t, reason, goarch)
+		}
+		t.Skipf(reason, goarch)
 	}
 	if err != nil || !strings.Contains(string(out), "FOREIGN-ABI-SOCKET created") {
 		t.Fatalf("outside the sandbox the %s probe did not create a socket (%v): the in-sandbox result would prove nothing\n%s", goarch, err, out)
 	}
 
 	out2, code := runInEnforcedSandbox(t, nil, probe)
-	if strings.Contains(out2, "FOREIGN-ABI-SOCKET created") || code == 0 {
+	if strings.Contains(out2, "FOREIGN-ABI-SOCKET created") {
 		t.Fatalf("a %s program created a UDP socket inside the sandbox (exit %d):\n%s", goarch, code, out2)
 	}
-	t.Logf("probe in the sandbox, exit %d:\n%s", code, out2)
+	if killedBySeccomp := 128 + int(syscall.SIGSYS); code != killedBySeccomp {
+		t.Fatalf("the %s program was not stopped by the seccomp filter: exit %d, want %d (SIGSYS):\n%s", goarch, code, killedBySeccomp, out2)
+	}
 }
 
 // sendmmsg sends one message to addr with sendmmsg(2), which x/sys/unix does

@@ -4,6 +4,7 @@ package sandboxrun
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
@@ -12,6 +13,9 @@ import (
 
 // DoctorNotes returns extra platform diagnostics for `omac doctor`.
 func DoctorNotes() []string {
+	if !socketFilterSupported() {
+		return unsupportedArchNotes(runtime.GOARCH)
+	}
 	abi := LandlockABI()
 	if abi >= landlockNetABI {
 		notes := []string{fmt.Sprintf("[ok] Landlock ABI %d (TCP network rules supported; datagram blocked via seccomp)", abi)}
@@ -38,6 +42,18 @@ func DoctorNotes() []string {
 			abi, landlockNetABI)}
 	}
 	return oldKernelNotes(abi, kernelVersionString(), osinfo.Detect())
+}
+
+// unsupportedArchNotes is doctor's advice on a processor architecture omac has
+// no seccomp socket filter for.
+func unsupportedArchNotes(goarch string) []string {
+	return []string{
+		fmt.Sprintf("[warn] %s: kernel-level network enforcement exists for x86-64 (amd64) and arm64 only;"+
+			" omac start will fail with the default profile.", goarch),
+		"       Fix: set enforcement to env-only in " + pathutil.SandboxProfileHint("default.json") + ":",
+		`         {"network": {"enforcement": "env-only"}}`,
+		"       (env-only: filtering via the omac proxy, not the kernel — advisory only)",
+	}
 }
 
 // oldKernelNotes is doctor's advice for a kernel that cannot enforce the
