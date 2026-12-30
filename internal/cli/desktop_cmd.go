@@ -132,20 +132,33 @@ func dirExists(path string) bool {
 
 func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir string, out io.Writer) error {
 	listed, _ := opencodestate.OmacDesktopServers()
+	var dead []opencodestate.ListedServer
 	for _, s := range listed {
 		if s.Stopped || s.Directory == "" || !sameDir(s.Directory, dir) {
 			continue
 		}
 		_, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
-		if res == probeFound {
+		switch res {
+		case probeFound:
 			return fmt.Errorf("an omac server for %s is still running at %s; stop that omac serve first", dir, s.URL)
+		case probeUnclear, probeNoProject:
+			return fmt.Errorf("something answers for %s at %s, but not clearly enough to tell whether it is omac's server; stop that server or try again later", dir, s.URL)
+		case probeNoAnswer, probeNotOurs:
+			dead = append(dead, s)
 		}
 	}
-	removed, err := opencodestate.RemoveStoppedDesktopServerByDir(dir)
+	removed := false
+	for _, s := range dead {
+		if err := opencodestate.RemoveDesktopServer(s.URL, s.Password); err != nil {
+			return err
+		}
+		removed = true
+	}
+	stoppedRemoved, err := opencodestate.RemoveStoppedDesktopServerByDir(dir)
 	if err != nil {
 		return err
 	}
-	if !removed {
+	if !removed && !stoppedRemoved {
 		fmt.Fprintf(out, "No OpenCode Desktop 2.6.4+ entry found for %s.\n", dir)
 		return nil
 	}

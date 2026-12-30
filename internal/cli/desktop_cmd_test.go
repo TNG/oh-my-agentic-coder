@@ -202,10 +202,15 @@ func TestDesktopRemoveServerForDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := fakeOpenCode(t, 2, "alive", "")
-	alive := true
+	probeMode := "alive"
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if alive && r.URL.Host == "127.0.0.1:4105" {
-			return running.Client.Transport.RoundTrip(r)
+		if r.URL.Host == "127.0.0.1:4105" {
+			switch probeMode {
+			case "alive":
+				return running.Client.Transport.RoundTrip(r)
+			case "unclear":
+				return nil, context.DeadlineExceeded
+			}
 		}
 		return nil, errConnRefused
 	})}
@@ -215,7 +220,16 @@ func TestDesktopRemoveServerForDir(t *testing.T) {
 		t.Fatalf("remove while running = %v; want refusal", err)
 	}
 
-	alive = false
+	probeMode = "unclear"
+	out.Reset()
+	if err := removeDesktopServerForDir(t.Context(), client, dir, &out); err == nil || !strings.Contains(err.Error(), "not clearly enough") {
+		t.Fatalf("remove on unclear probe = %v; want refusal", err)
+	}
+	if _, ok := opencodestate.SavedDesktopServerPort(dir); !ok {
+		t.Fatal("entry was removed despite unclear probe")
+	}
+
+	probeMode = "dead"
 	if err := opencodestate.StopDesktopServer(s); err != nil {
 		t.Fatal(err)
 	}
