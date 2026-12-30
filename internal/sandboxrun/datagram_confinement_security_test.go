@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -199,7 +200,7 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	p := &sandboxprofile.Profile{
 		Workdir: sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
 		// No ports opened: nothing is reachable except what the filter lets
-		// through. The probes only test socket creation, not connect/bind.
+		// through.
 		Network: sandboxprofile.Network{Mode: sandboxprofile.ModeFiltered},
 	}
 	g, err := ResolveGrants(p, wd, nil)
@@ -259,6 +260,8 @@ func runNonTcpSocketProbe() int {
 	cases := []c{
 		{"inet-stream-default", syscall.AF_INET, syscall.SOCK_STREAM, 0, false},
 		{"inet-stream-tcp", syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP, false},
+		{"inet-stream-mptcp", syscall.AF_INET, syscall.SOCK_STREAM, unix.IPPROTO_MPTCP, true},
+		{"inet6-stream-mptcp", syscall.AF_INET6, syscall.SOCK_STREAM, unix.IPPROTO_MPTCP, true},
 		{"inet-stream-sctp", syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_SCTP, true},
 		{"inet-seqpacket-sctp", syscall.AF_INET, syscall.SOCK_SEQPACKET, syscall.IPPROTO_SCTP, true},
 		{"inet-raw", syscall.AF_INET, syscall.SOCK_RAW, 0, true},
@@ -427,10 +430,10 @@ func TestSecurityDatagramSeccompFilterMatrix(t *testing.T) {
 		{"netlink-dgram-route", socket, syscall.AF_NETLINK, syscall.SOCK_DGRAM, unix.NETLINK_ROUTE, false},
 		{"netlink-stream-route", socket, syscall.AF_NETLINK, syscall.SOCK_STREAM, unix.NETLINK_ROUTE, false},
 
-		// AF_INET — SOCK_STREAM with protocol 0/IPPROTO_TCP/IPPROTO_MPTCP only.
+		// AF_INET — SOCK_STREAM with protocol 0/IPPROTO_TCP only.
 		{"inet-stream-default", socket, syscall.AF_INET, syscall.SOCK_STREAM, 0, true},
 		{"inet-stream-tcp", socket, syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP, true},
-		{"inet-stream-mptcp", socket, syscall.AF_INET, syscall.SOCK_STREAM, unix.IPPROTO_MPTCP, true},
+		{"inet-stream-mptcp", socket, syscall.AF_INET, syscall.SOCK_STREAM, unix.IPPROTO_MPTCP, false},
 		{"inet-stream-sctp", socket, syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_SCTP, false},
 		{"inet-dgram-default", socket, syscall.AF_INET, syscall.SOCK_DGRAM, 0, false},
 		{"inet-seqpacket-sctp", socket, syscall.AF_INET, syscall.SOCK_SEQPACKET, syscall.IPPROTO_SCTP, false},
@@ -439,7 +442,7 @@ func TestSecurityDatagramSeccompFilterMatrix(t *testing.T) {
 		// AF_INET6 — same allowlist as AF_INET; this branch had no pin before.
 		{"inet6-stream-default", socket, syscall.AF_INET6, syscall.SOCK_STREAM, 0, true},
 		{"inet6-stream-tcp", socket, syscall.AF_INET6, syscall.SOCK_STREAM, syscall.IPPROTO_TCP, true},
-		{"inet6-stream-mptcp", socket, syscall.AF_INET6, syscall.SOCK_STREAM, unix.IPPROTO_MPTCP, true},
+		{"inet6-stream-mptcp", socket, syscall.AF_INET6, syscall.SOCK_STREAM, unix.IPPROTO_MPTCP, false},
 		{"inet6-stream-sctp", socket, syscall.AF_INET6, syscall.SOCK_STREAM, syscall.IPPROTO_SCTP, false},
 		{"inet6-dgram-default", socket, syscall.AF_INET6, syscall.SOCK_DGRAM, 0, false},
 		{"inet6-seqpacket-sctp", socket, syscall.AF_INET6, syscall.SOCK_SEQPACKET, syscall.IPPROTO_SCTP, false},
@@ -456,6 +459,16 @@ func TestSecurityDatagramSeccompFilterMatrix(t *testing.T) {
 		{"af-packet-raw", socket, syscall.AF_PACKET, syscall.SOCK_RAW, 0, false},
 		{"af-bluetooth", socket, syscall.AF_BLUETOOTH, syscall.SOCK_STREAM, 0, false},
 	}
+	// Landlock checks a connect only on a socket whose protocol is TCP, so
+	// TCP must be the only stream protocol the filter lets through.
+	for _, domain := range []uint32{syscall.AF_INET, syscall.AF_INET6} {
+		for proto := uint32(1); proto < 1024; proto++ {
+			if proto == syscall.IPPROTO_TCP {
+				continue
+			}
+			cases = append(cases, c{fmt.Sprintf("domain-%d-stream-proto-%d", domain, proto), socket, domain, syscall.SOCK_STREAM, proto, false})
+		}
+	}
 	for _, k := range cases {
 		data := seccompData(k.nr, k.domain, k.typ, k.proto)
 		got := evalDatagramFilter(t, data)
@@ -467,4 +480,106 @@ func TestSecurityDatagramSeccompFilterMatrix(t *testing.T) {
 			t.Errorf("%s: filter returned action=0x%x, want ALLOW", k.name, got)
 		}
 	}
+}
+
+const (
+	unopenedPortProbeMode = "unopened-port"
+	unopenedPortTargetEnv = "OMAC_SECCOMP_PROBE_TARGET"
+)
+
+// TestSecurityNoCreatableInetSocketReachesUnopenedPort asserts the property
+// the two kernel layers have to provide together: whatever internet socket a
+// sandboxed process manages to create, it cannot connect to a port the
+// profile does not open. The probe tries every socket type and protocol
+// number instead of a list of known ones, so a protocol that the seccomp
+// filter allows and Landlock does not check fails here.
+func TestSecurityNoCreatableInetSocketReachesUnopenedPort(t *testing.T) {
+	if os.Getenv(seccompProbeEnv) == unopenedPortProbeMode {
+		os.Exit(runUnopenedPortProbe(os.Getenv(unopenedPortTargetEnv)))
+	}
+	host := firstNonLoopbackIPv4(t)
+	ln, err := net.Listen("tcp4", net.JoinHostPort(host, "0"))
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+
+	t.Setenv(unopenedPortTargetEnv, ln.Addr().String())
+	out, code := runSeccompProbe(t, unopenedPortProbeMode, "TestSecurityNoCreatableInetSocketReachesUnopenedPort")
+	if code != 0 {
+		t.Fatalf("a socket created inside the sandbox connected to an unopened port, or the probe could not run (exit %d):\n%s", code, out)
+	}
+	t.Logf("probe output:\n%s", out)
+}
+
+// runUnopenedPortProbe runs inside the enforced sandbox. It returns the
+// number of sockets that connected to target, and counts a plain TCP socket
+// that Landlock did not refuse with EACCES as a failure too: without that
+// refusal the sandbox is not enforcing anything and the sweep proves nothing.
+func runUnopenedPortProbe(target string) int {
+	addrPort, err := netip.ParseAddrPort(target)
+	if err != nil || !addrPort.Addr().Is4() {
+		fmt.Printf("FAIL bad target %q: want an IPv4 address and port\n", target)
+		return 1
+	}
+	v4 := &unix.SockaddrInet4{Port: int(addrPort.Port()), Addr: addrPort.Addr().As4()}
+	v4Mapped := &unix.SockaddrInet6{Port: int(addrPort.Port()), Addr: netip.AddrFrom4(addrPort.Addr().As4()).As16()}
+	families := []struct {
+		name   string
+		domain int
+		addr   unix.Sockaddr
+	}{
+		{"inet", unix.AF_INET, v4},
+		{"inet6", unix.AF_INET6, v4Mapped},
+	}
+	types := []struct {
+		name string
+		typ  int
+	}{
+		{"stream", unix.SOCK_STREAM},
+		{"dgram", unix.SOCK_DGRAM},
+		{"seqpacket", unix.SOCK_SEQPACKET},
+		{"raw", unix.SOCK_RAW},
+	}
+
+	failed, created, tcpRefused := 0, 0, false
+	for _, family := range families {
+		for _, sockType := range types {
+			for proto := 0; proto < 1024; proto++ {
+				fd, err := unix.Socket(family.domain, sockType.typ, proto)
+				if err != nil {
+					continue
+				}
+				created++
+				// A connect that the kernel lets through must not hang the probe.
+				_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &unix.Timeval{Sec: 2})
+				err = unix.Connect(fd, family.addr)
+				unix.Close(fd)
+				name := fmt.Sprintf("%s-%s-proto-%d", family.name, sockType.name, proto)
+				if err == nil {
+					fmt.Printf("FAIL %s: connected to the unopened port at %s\n", name, target)
+					failed++
+					continue
+				}
+				fmt.Printf("OK %s: connect refused (%v)\n", name, err)
+				if family.domain == unix.AF_INET && sockType.typ == unix.SOCK_STREAM && proto == unix.IPPROTO_TCP && errors.Is(err, unix.EACCES) {
+					tcpRefused = true
+				}
+			}
+		}
+	}
+	if !tcpRefused {
+		fmt.Printf("FAIL control: Landlock did not refuse a plain TCP connect to %s with EACCES (%d sockets created)\n", target, created)
+		failed++
+	}
+	return failed
 }

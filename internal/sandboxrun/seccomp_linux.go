@@ -18,9 +18,11 @@ import (
 //
 // The filter is an allowlist over socket(2): AF_UNIX is unrestricted;
 // AF_NETLINK is limited to SOCK_RAW/NETLINK_ROUTE; AF_INET and AF_INET6
-// are limited to SOCK_STREAM with protocol 0, IPPROTO_TCP or IPPROTO_MPTCP.
-// Every other socket(2) combination (SCTP, SOCK_SEQPACKET, SOCK_RAW,
-// AF_PACKET, unrestricted AF_NETLINK, ...) returns EPERM. The three
+// are limited to SOCK_STREAM with protocol 0 or IPPROTO_TCP. Every other
+// socket(2) combination (SCTP, SOCK_SEQPACKET, SOCK_RAW, AF_PACKET,
+// unrestricted AF_NETLINK, ...) returns EPERM. That includes IPPROTO_MPTCP:
+// Landlock checks connect and bind only on sockets whose protocol is
+// IPPROTO_TCP, so an MPTCP socket would reach any host and port. The three
 // io_uring syscalls are denied at the head of the program so a socket
 // cannot be created via IORING_OP_SOCKET, which never reaches socket(2).
 // All unrelated syscalls pass through.
@@ -64,66 +66,64 @@ func datagramSeccompFilter() []unix.SockFilter {
 	// Program layout (jt/jf are skips from the next instruction):
 	//  0: load nr
 	//  1-3: nr == io_uring_setup/enter/register → deny
-	//  4: nr == socket → 5; else → allow (22)
+	//  4: nr == socket → 5; else → allow (21)
 	//  5: load domain
-	//  6: AF_UNIX → allow (22)
+	//  6: AF_UNIX → allow (21)
 	//  7: AF_NETLINK → 10 (netlink check); else fall through
 	//  8: AF_INET → 15 (inet check); else fall through
-	//  9: AF_INET6 → 15 (inet check); else → deny (23)
+	//  9: AF_INET6 → 15 (inet check); else → deny (22)
 	// 10-12: netlink: type==SOCK_RAW → 13; else → deny
 	// 13-14: protocol==NETLINK_ROUTE → allow; else → deny
 	// 15-17: inet: type==SOCK_STREAM → 18; else → deny
-	// 18-21: protocol in {0, IPPROTO_TCP, IPPROTO_MPTCP} → allow; else → deny
-	// 22: allow
-	// 23: deny
+	// 18-20: protocol in {0, IPPROTO_TCP} → allow; else → deny
+	// 21: allow
+	// 22: deny
 	filter := []unix.SockFilter{
 		// 0: load syscall number
 		{Code: bpfLD, K: offNR},
 		// 1: io_uring_setup → deny
-		{Code: bpfJEQ, Jt: 21, Jf: 0, K: uint32(unix.SYS_IO_URING_SETUP)},
+		{Code: bpfJEQ, Jt: 20, Jf: 0, K: uint32(unix.SYS_IO_URING_SETUP)},
 		// 2: io_uring_enter → deny
-		{Code: bpfJEQ, Jt: 20, Jf: 0, K: uint32(unix.SYS_IO_URING_ENTER)},
+		{Code: bpfJEQ, Jt: 19, Jf: 0, K: uint32(unix.SYS_IO_URING_ENTER)},
 		// 3: io_uring_register → deny
-		{Code: bpfJEQ, Jt: 19, Jf: 0, K: uint32(unix.SYS_IO_URING_REGISTER)},
+		{Code: bpfJEQ, Jt: 18, Jf: 0, K: uint32(unix.SYS_IO_URING_REGISTER)},
 		// 4: socket → continue; else allow
-		{Code: bpfJEQ, Jt: 0, Jf: 17, K: uint32(unix.SYS_SOCKET)},
+		{Code: bpfJEQ, Jt: 0, Jf: 16, K: uint32(unix.SYS_SOCKET)},
 		// 5: load domain (args[0])
 		{Code: bpfLD, K: offArg0},
 		// 6: AF_UNIX → allow
-		{Code: bpfJEQ, Jt: 15, Jf: 0, K: uint32(syscall.AF_UNIX)},
+		{Code: bpfJEQ, Jt: 14, Jf: 0, K: uint32(syscall.AF_UNIX)},
 		// 7: AF_NETLINK → netlink check (10)
 		{Code: bpfJEQ, Jt: 2, Jf: 0, K: uint32(syscall.AF_NETLINK)},
 		// 8: AF_INET → inet check (15)
 		{Code: bpfJEQ, Jt: 6, Jf: 0, K: uint32(syscall.AF_INET)},
 		// 9: AF_INET6 → inet check (15); else deny
-		{Code: bpfJEQ, Jt: 5, Jf: 13, K: uint32(syscall.AF_INET6)},
+		{Code: bpfJEQ, Jt: 5, Jf: 12, K: uint32(syscall.AF_INET6)},
 		// 10: load type (args[1])
 		{Code: bpfLD, K: offArg1},
 		// 11: strip SOCK_CLOEXEC / SOCK_NONBLOCK
 		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: sockTypeMask},
 		// 12: SOCK_RAW → 13; else deny
-		{Code: bpfJEQ, Jt: 0, Jf: 10, K: unix.SOCK_RAW},
+		{Code: bpfJEQ, Jt: 0, Jf: 9, K: unix.SOCK_RAW},
 		// 13: load protocol (args[2])
 		{Code: bpfLD, K: offArg2},
 		// 14: NETLINK_ROUTE → allow; else deny
-		{Code: bpfJEQ, Jt: 7, Jf: 8, K: uint32(unix.NETLINK_ROUTE)},
+		{Code: bpfJEQ, Jt: 6, Jf: 7, K: uint32(unix.NETLINK_ROUTE)},
 		// 15: load type (args[1])
 		{Code: bpfLD, K: offArg1},
 		// 16: strip SOCK_CLOEXEC / SOCK_NONBLOCK
 		{Code: unix.BPF_ALU | unix.BPF_AND | unix.BPF_K, K: sockTypeMask},
 		// 17: SOCK_STREAM → 18; else deny
-		{Code: bpfJEQ, Jt: 0, Jf: 5, K: unix.SOCK_STREAM},
+		{Code: bpfJEQ, Jt: 0, Jf: 4, K: unix.SOCK_STREAM},
 		// 18: load protocol (args[2])
 		{Code: bpfLD, K: offArg2},
 		// 19: protocol == 0 → allow
-		{Code: bpfJEQ, Jt: 2, Jf: 0, K: 0},
-		// 20: protocol == IPPROTO_TCP → allow
-		{Code: bpfJEQ, Jt: 1, Jf: 0, K: unix.IPPROTO_TCP},
-		// 21: protocol == IPPROTO_MPTCP → allow; else deny
-		{Code: bpfJEQ, Jt: 0, Jf: 1, K: unix.IPPROTO_MPTCP},
-		// 22: allow
+		{Code: bpfJEQ, Jt: 1, Jf: 0, K: 0},
+		// 20: protocol == IPPROTO_TCP → allow; else deny
+		{Code: bpfJEQ, Jt: 0, Jf: 1, K: unix.IPPROTO_TCP},
+		// 21: allow
 		{Code: bpfRET, K: retAllow},
-		// 23: deny
+		// 22: deny
 		{Code: bpfRET, K: retEPERM},
 	}
 	return filter

@@ -28,6 +28,10 @@ sockets (via a protocol-aware allowlist covering domain, type and protocol) and
 the `io_uring` syscalls that could create a socket without going through
 `socket(2)`; on macOS and in env-only mode, those protocols are not intercepted.
 
+The same filter denies Multipath TCP (MPTCP) sockets, because the kernel's port
+rules for TCP do not apply to them. A program that asks for MPTCP and falls
+back to plain TCP when refused, as Go programs do, keeps working.
+
 One port is pre-approved in the default profile: port 22 (SSH), to allow
 standard git-over-SSH operations. Traffic to port 22 on any host bypasses the
 proxy and is not subject to the domain allow/deny list.
