@@ -331,3 +331,25 @@ func TestCleanupDesktopServersReportsReplacedSamePort(t *testing.T) {
 		t.Errorf("running server file was removed: %v", err)
 	}
 }
+
+func TestDirMissingTreatsPermissionErrorAsNotMissing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission checks")
+	}
+	parent := t.TempDir()
+	child := filepath.Join(parent, "proj")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+
+	if dirMissing(child) {
+		t.Fatalf("dirMissing(%q) = true on permission error; want false", child)
+	}
+	if !dirMissing(filepath.Join(t.TempDir(), "does-not-exist")) {
+		t.Fatal("dirMissing on missing path = false; want true")
+	}
+}

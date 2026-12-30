@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
@@ -122,12 +123,18 @@ func runDesktopRemove(args []string, env *Env) int {
 	return ExitOK
 }
 
-func dirExists(path string) bool {
+// dirMissing reports whether path is known not to exist as a directory.
+// Permission or other stat errors return false so cleanup does not drop
+// stopped entries for temporarily inaccessible folders.
+func dirMissing(path string) bool {
 	if path == "" {
 		return false
 	}
 	fi, err := os.Stat(path)
-	return err == nil && fi.IsDir()
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+	}
+	return !fi.IsDir()
 }
 
 func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir string, out io.Writer) error {
@@ -194,7 +201,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun, all
 	removed := 0
 	for i, s := range servers {
 		if s.Stopped {
-			missing := s.Directory != "" && !dirExists(s.Directory)
+			missing := s.Directory != "" && dirMissing(s.Directory)
 			if !all && !missing {
 				fmt.Fprintf(out, "kept     %q (%s): stopped (run omac desktop remove or cleanup --all to drop)\n", s.Name, s.URL)
 				continue
@@ -252,7 +259,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun, all
 
 		// For a crashed Desktop 2.6.4+ entry whose folder still exists, scrub
 		// the leftover password into a clean stopped entry unless --all was set.
-		if s.FromPlugin && !all && dirExists(s.Directory) {
+		if s.FromPlugin && !all && s.Directory != "" && !dirMissing(s.Directory) {
 			if dryRun {
 				fmt.Fprintf(out, "stale    %q (%s): %s (would mark stopped)\n", s.Name, s.URL, reason)
 				continue
