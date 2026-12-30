@@ -34,6 +34,11 @@ supported", as on a kernel without MPTCP, so a program that falls back to plain
 TCP in that case, as Go programs do, keeps working. A program that requires
 MPTCP cannot connect from inside the sandbox.
 
+The filter also refuses TCP Fast Open on outgoing connections, where a program
+sends data with the `MSG_FASTOPEN` flag instead of calling `connect(2)` first.
+Such a send fails with "Operation not supported", as on a system with Fast Open
+turned off, so a program that then connects the usual way keeps working.
+
 One port is pre-approved in the default profile: port 22 (SSH), to allow
 standard git-over-SSH operations. Traffic to port 22 on any host bypasses the
 proxy and is not subject to the domain allow/deny list.
