@@ -18,11 +18,20 @@ import (
 //
 // The filter is an allowlist over socket(2): AF_UNIX is unrestricted;
 // AF_NETLINK is limited to SOCK_RAW/NETLINK_ROUTE; AF_INET and AF_INET6
-// are limited to SOCK_STREAM with protocol 0, IPPROTO_TCP or IPPROTO_MPTCP.
-// Every other socket(2) combination (SCTP, SOCK_SEQPACKET, SOCK_RAW,
-// AF_PACKET, unrestricted AF_NETLINK, ...) returns EPERM. The three
+// are limited to SOCK_STREAM with protocol 0 or IPPROTO_TCP. Every other
+// socket(2) combination (SCTP, SOCK_SEQPACKET, SOCK_RAW, AF_PACKET,
+// unrestricted AF_NETLINK, ...) returns EPERM, with one exception:
+// IPPROTO_MPTCP returns EPROTONOSUPPORT. Landlock checks connect and bind
+// only on sockets whose protocol is IPPROTO_TCP, so an MPTCP socket would
+// reach any host and port; EPROTONOSUPPORT is what a kernel without MPTCP
+// answers, and programs fall back to plain TCP on it. The three
 // io_uring syscalls are denied at the head of the program so a socket
 // cannot be created via IORING_OP_SOCKET, which never reaches socket(2).
+//
+// In front of the allowlist, sendto(2), sendmsg(2) and sendmmsg(2) with
+// MSG_FASTOPEN return EOPNOTSUPP. That flag opens a TCP connection without
+// connect(2), and not every kernel asks Landlock on that path. EOPNOTSUPP
+// is what a kernel with TCP Fast Open turned off answers.
 // All unrelated syscalls pass through.
 
 // seccomp_data field offsets (kernel uapi/linux/seccomp.h):
@@ -30,28 +39,60 @@ import (
 //	0:  nr        (u32) — syscall number
 //	16: args[0]   (u64) — socket domain
 //	24: args[1]   (u64) — socket type
-//	32: args[2]   (u64) — socket protocol
+//	32: args[2]   (u64) — socket protocol, sendmsg flags
+//	40: args[3]   (u64) — sendto and sendmmsg flags
 //
 // BPF_LD|BPF_W|BPF_ABS reads a u32 at the given offset; on little-endian
 // hosts the low 32 bits live at the field offset, which is sufficient
-// since every value compared here fits in 16 bits.
+// since every value compared here fits in 32 bits.
 const (
 	offNR   = 0
 	offArg0 = 16 // domain
 	offArg1 = 24 // type
 	offArg2 = 32 // protocol
+	offArg3 = 40
 
-	bpfLD  = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
-	bpfJEQ = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
-	bpfRET = unix.BPF_RET | unix.BPF_K
+	bpfLD   = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
+	bpfJEQ  = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
+	bpfJSET = unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K
+	bpfRET  = unix.BPF_RET | unix.BPF_K
 
 	// sockTypeMask strips SOCK_CLOEXEC (0x80000) and SOCK_NONBLOCK
 	// (0x800) from the type argument so comparisons hit the base type.
 	sockTypeMask = 0xf
 
-	retAllow = unix.SECCOMP_RET_ALLOW
-	retEPERM = unix.SECCOMP_RET_ERRNO | uint32(syscall.EPERM)
+	retAllow             = unix.SECCOMP_RET_ALLOW
+	retEPERM             = unix.SECCOMP_RET_ERRNO | uint32(syscall.EPERM)
+	retProtoNotSupported = unix.SECCOMP_RET_ERRNO | uint32(syscall.EPROTONOSUPPORT)
+	retOpNotSupported    = unix.SECCOMP_RET_ERRNO | uint32(syscall.EOPNOTSUPP)
 )
+
+// fastOpenSends lists the syscalls that take MSG_FASTOPEN, each with the
+// seccomp_data offset of its flags argument.
+var fastOpenSends = []struct {
+	nr       uint32
+	offFlags uint32
+}{
+	{uint32(unix.SYS_SENDTO), offArg3},
+	{uint32(unix.SYS_SENDMSG), offArg2},
+	{uint32(unix.SYS_SENDMMSG), offArg3},
+}
+
+// fastOpenGuard returns one block of the same shape per syscall. A block
+// jumps only within itself and otherwise falls through to what follows it.
+func fastOpenGuard() []unix.SockFilter {
+	var guard []unix.SockFilter
+	for _, send := range fastOpenSends {
+		guard = append(guard,
+			unix.SockFilter{Code: bpfLD, K: offNR},
+			unix.SockFilter{Code: bpfJEQ, Jt: 0, Jf: 3, K: send.nr},
+			unix.SockFilter{Code: bpfLD, K: send.offFlags},
+			unix.SockFilter{Code: bpfJSET, Jt: 0, Jf: 1, K: unix.MSG_FASTOPEN},
+			unix.SockFilter{Code: bpfRET, K: retOpNotSupported},
+		)
+	}
+	return guard
+}
 
 // datagramSeccompFilter returns the seccomp-BPF program installed by
 // applyDatagramSeccomp. It is a separate function so the regression suite
@@ -61,6 +102,10 @@ const (
 // syscalls — without depending on a kernel-enforced sandbox being runnable
 // in CI.
 func datagramSeccompFilter() []unix.SockFilter {
+	return append(fastOpenGuard(), socketAllowlistProgram()...)
+}
+
+func socketAllowlistProgram() []unix.SockFilter {
 	// Program layout (jt/jf are skips from the next instruction):
 	//  0: load nr
 	//  1-3: nr == io_uring_setup/enter/register → deny
@@ -73,9 +118,11 @@ func datagramSeccompFilter() []unix.SockFilter {
 	// 10-12: netlink: type==SOCK_RAW → 13; else → deny
 	// 13-14: protocol==NETLINK_ROUTE → allow; else → deny
 	// 15-17: inet: type==SOCK_STREAM → 18; else → deny
-	// 18-21: protocol in {0, IPPROTO_TCP, IPPROTO_MPTCP} → allow; else → deny
+	// 18-20: protocol in {0, IPPROTO_TCP} → allow
+	// 21: protocol == IPPROTO_MPTCP → protocol not supported (24); else → deny
 	// 22: allow
 	// 23: deny
+	// 24: protocol not supported
 	filter := []unix.SockFilter{
 		// 0: load syscall number
 		{Code: bpfLD, K: offNR},
@@ -119,12 +166,14 @@ func datagramSeccompFilter() []unix.SockFilter {
 		{Code: bpfJEQ, Jt: 2, Jf: 0, K: 0},
 		// 20: protocol == IPPROTO_TCP → allow
 		{Code: bpfJEQ, Jt: 1, Jf: 0, K: unix.IPPROTO_TCP},
-		// 21: protocol == IPPROTO_MPTCP → allow; else deny
-		{Code: bpfJEQ, Jt: 0, Jf: 1, K: unix.IPPROTO_MPTCP},
+		// 21: protocol == IPPROTO_MPTCP → protocol not supported; else deny
+		{Code: bpfJEQ, Jt: 2, Jf: 1, K: unix.IPPROTO_MPTCP},
 		// 22: allow
 		{Code: bpfRET, K: retAllow},
 		// 23: deny
 		{Code: bpfRET, K: retEPERM},
+		// 24: protocol not supported
+		{Code: bpfRET, K: retProtoNotSupported},
 	}
 	return filter
 }
