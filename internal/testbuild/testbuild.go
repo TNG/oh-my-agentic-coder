@@ -6,6 +6,7 @@ package testbuild
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -29,6 +30,8 @@ type Build struct {
 	Dir string
 	// Flags are extra go build flags, e.g. "-ldflags", "-X ...".
 	Flags []string
+	// Env are extra environment variables for go build, e.g. "GOARCH=386".
+	Env []string
 }
 
 // Binary compiles b into a fresh temporary directory and returns the
@@ -44,6 +47,9 @@ func Binary(tb testing.TB, b Build) string {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = b.Dir
+	if len(b.Env) > 0 {
+		cmd.Env = append(os.Environ(), b.Env...)
+	}
 	// CombinedOutput uses a pipe; a compiler or linker child that outlives the
 	// go command keeps it open and blocks the read side of the pipe.
 	cmd.WaitDelay = 30 * time.Second

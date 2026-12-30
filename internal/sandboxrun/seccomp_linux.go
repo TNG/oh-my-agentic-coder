@@ -32,6 +32,7 @@ import (
 // seccomp_data field offsets (kernel uapi/linux/seccomp.h):
 //
 //	0:  nr        (u32) — syscall number
+//	4:  arch      (u32) — AUDIT_ARCH_* of the calling ABI
 //	16: args[0]   (u64) — socket domain
 //	24: args[1]   (u64) — socket type
 //	32: args[2]   (u64) — socket protocol
@@ -41,12 +42,14 @@ import (
 // since every value compared here fits in 16 bits.
 const (
 	offNR   = 0
+	offArch = 4
 	offArg0 = 16 // domain
 	offArg1 = 24 // type
 	offArg2 = 32 // protocol
 
 	bpfLD  = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS
 	bpfJEQ = unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K
+	bpfJGE = unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K
 	bpfRET = unix.BPF_RET | unix.BPF_K
 
 	// sockTypeMask strips SOCK_CLOEXEC (0x80000) and SOCK_NONBLOCK
@@ -56,7 +59,34 @@ const (
 	retAllow             = unix.SECCOMP_RET_ALLOW
 	retEPERM             = unix.SECCOMP_RET_ERRNO | uint32(syscall.EPERM)
 	retProtoNotSupported = unix.SECCOMP_RET_ERRNO | uint32(syscall.EPROTONOSUPPORT)
+	retNoSuchSyscall     = unix.SECCOMP_RET_ERRNO | uint32(syscall.ENOSYS)
+	retKillProcess       = unix.SECCOMP_RET_KILL_PROCESS
+
+	// x32SyscallBit marks a syscall made through the x32 ABI. Such a call
+	// reports AUDIT_ARCH_X86_64, so the architecture alone does not exclude it.
+	x32SyscallBit = 0x40000000
 )
+
+// foreignABIGuard returns the head of the filter: instructions that let a
+// syscall continue to the rest of the program only when it comes in through
+// the ABI named by auditArch. Any other ABI kills the process, because it
+// could not even exit through a filter that refuses all of its syscalls. An
+// x32 call is answered with ENOSYS, as on a kernel built without x32.
+func foreignABIGuard(auditArch uint32, hasX32ABI bool) []unix.SockFilter {
+	guard := []unix.SockFilter{
+		{Code: bpfLD, K: offArch},
+		{Code: bpfJEQ, Jt: 1, Jf: 0, K: auditArch},
+		{Code: bpfRET, K: retKillProcess},
+	}
+	if hasX32ABI {
+		guard = append(guard,
+			unix.SockFilter{Code: bpfLD, K: offNR},
+			unix.SockFilter{Code: bpfJGE, Jt: 0, Jf: 1, K: x32SyscallBit},
+			unix.SockFilter{Code: bpfRET, K: retNoSuchSyscall},
+		)
+	}
+	return guard
+}
 
 // datagramSeccompFilter returns the seccomp-BPF program installed by
 // applyDatagramSeccomp. It is a separate function so the regression suite
@@ -66,6 +96,10 @@ const (
 // syscalls — without depending on a kernel-enforced sandbox being runnable
 // in CI.
 func datagramSeccompFilter() []unix.SockFilter {
+	return socketAllowlistProgram()
+}
+
+func socketAllowlistProgram() []unix.SockFilter {
 	// Program layout (jt/jf are skips from the next instruction):
 	//  0: load nr
 	//  1-3: nr == io_uring_setup/enter/register → deny

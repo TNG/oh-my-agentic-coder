@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -201,6 +203,14 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	if err != nil {
 		t.Fatalf("locate test binary: %v", err)
 	}
+	return runInEnforcedSandbox(t, []string{seccompProbeEnv + "=" + mode}, testBin, "-test.run=^"+runName+"$", "-test.v")
+}
+
+// runInEnforcedSandbox runs program, which lives outside the workdir, under
+// the production stage2 stack with a profile that opens no port. It returns
+// the combined output and the exit code.
+func runInEnforcedSandbox(t *testing.T, env []string, program string, args ...string) (string, int) {
+	t.Helper()
 	omac := testbuild.Omac(t)
 	wd := t.TempDir()
 	p := &sandboxprofile.Profile{
@@ -213,12 +223,10 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The stage2 binary and the re-exec'd test binary both live outside the
-	// workdir; grant their directories so they are visible in the namespace.
-	g.ReadPaths = append(g.ReadPaths, filepath.Dir(omac), filepath.Dir(testBin))
+	g.ReadPaths = append(g.ReadPaths, filepath.Dir(omac), filepath.Dir(program))
 
 	stage2 := append([]string{omac, "sandbox", "stage2"}, Stage2Args(g)...)
-	tail := append(append([]string{}, stage2...), "--", testBin, "-test.run=^"+runName+"$", "-test.v")
+	tail := append(append(append([]string{}, stage2...), "--", program), args...)
 	argv, err := BuildBwrapArgv(g, tail)
 	if err != nil {
 		t.Fatal(err)
@@ -226,16 +234,16 @@ func runSeccompProbe(t *testing.T, mode, runName string) (string, int) {
 	ctx, cancel := context.WithTimeout(t.Context(), seccompProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(), seccompProbeEnv+"="+mode)
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() == context.DeadlineExceeded {
-		t.Fatalf("seccomp probe %q did not finish within %v:\n%s", mode, seccompProbeTimeout, out)
+		t.Fatalf("%s did not finish in the sandbox within %v:\n%s", filepath.Base(program), seccompProbeTimeout, out)
 	}
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
 		code = ee.ExitCode()
 	} else if err != nil {
-		t.Fatalf("launch seccomp probe: %v\n%s", err, out)
+		t.Fatalf("launch %s in the sandbox: %v\n%s", filepath.Base(program), err, out)
 	}
 	return string(out), code
 }
@@ -357,11 +365,17 @@ func runIoUringProbe() int {
 	return failed
 }
 
-// seccompData builds a little-endian seccomp_data buffer carrying the given
-// syscall number and socket(2) arguments. Only the fields the filter reads
-// (nr, args[0..2]) are populated; the rest is zero.
+// seccompData builds a little-endian seccomp_data buffer for a syscall made
+// through the native ABI, carrying the given syscall number and socket(2)
+// arguments. Only the fields the filter reads (nr, arch, args[0..2]) are
+// populated; the rest is zero.
 func seccompData(nr, domain, typ, proto uint32) []byte {
+	return seccompDataForABI(nativeAuditArch, nr, domain, typ, proto)
+}
+
+func seccompDataForABI(auditArch, nr, domain, typ, proto uint32) []byte {
 	b := make([]byte, 64)
+	binary.LittleEndian.PutUint32(b[offArch:], auditArch)
 	binary.LittleEndian.PutUint32(b[offNR:], nr)
 	binary.LittleEndian.PutUint32(b[offArg0:], domain)
 	binary.LittleEndian.PutUint32(b[offArg1:], typ)
@@ -369,14 +383,19 @@ func seccompData(nr, domain, typ, proto uint32) []byte {
 	return b
 }
 
-// evalDatagramFilter walks the production seccomp-BPF program with a
-// userspace interpreter over the supplied seccomp_data and returns the
-// action the kernel would apply. It implements exactly the instruction
-// classes the filter uses (LD|W|ABS, JMP|JEQ|K, ALU|AND|K, RET|K) so it is
-// a faithful trace of the kernel's classic-BPF evaluation for this program.
+// evalDatagramFilter walks the production seccomp-BPF program over the
+// supplied seccomp_data and returns the action the kernel would apply.
 func evalDatagramFilter(t *testing.T, data []byte) uint32 {
 	t.Helper()
-	filter := datagramSeccompFilter()
+	return evalFilter(t, datagramSeccompFilter(), data)
+}
+
+// evalFilter is a userspace interpreter for a seccomp-BPF program. It
+// implements exactly the instruction classes the filter uses (LD|W|ABS,
+// JMP|JEQ|K, JMP|JGE|K, ALU|AND|K, RET|K) so it is a faithful trace of the
+// kernel's classic-BPF evaluation for this program.
+func evalFilter(t *testing.T, filter []unix.SockFilter, data []byte) uint32 {
+	t.Helper()
 	var a uint32
 	for pc := 0; pc < len(filter); {
 		ins := filter[pc]
@@ -390,6 +409,12 @@ func evalDatagramFilter(t *testing.T, data []byte) uint32 {
 			pc++
 		case bpfJEQ:
 			if a == ins.K {
+				pc += 1 + int(ins.Jt)
+			} else {
+				pc += 1 + int(ins.Jf)
+			}
+		case bpfJGE:
+			if a >= ins.K {
 				pc += 1 + int(ins.Jt)
 			} else {
 				pc += 1 + int(ins.Jf)
@@ -624,4 +649,87 @@ func runUnopenedPortProbe(target string) int {
 		return 1
 	}
 	return 0
+}
+
+// TestSecurityForeignABIGuard asserts, for both architectures omac is
+// released for, that the head of the filter passes only syscalls made through
+// the native ABI. The syscall numbers are those under which a foreign ABI
+// reaches socket creation and io_uring; their native meaning is unrelated, so
+// the rest of the filter cannot be trusted to judge them.
+func TestSecurityForeignABIGuard(t *testing.T) {
+	const passedGuard = 0xfeedface
+	variants := []struct {
+		name      string
+		native    uint32
+		hasX32ABI bool
+		foreign   uint32
+	}{
+		{"amd64", unix.AUDIT_ARCH_X86_64, true, unix.AUDIT_ARCH_I386},
+		{"arm64", unix.AUDIT_ARCH_AARCH64, false, unix.AUDIT_ARCH_ARM},
+	}
+	const (
+		i386Socket     = 359
+		i386Socketcall = 102
+		armSocket      = 281
+		ioUringSetup   = 425
+		amd64Socket    = 41
+	)
+	for _, v := range variants {
+		program := append(foreignABIGuard(v.native, v.hasX32ABI), unix.SockFilter{Code: bpfRET, K: passedGuard})
+		check := func(name string, auditArch, nr, want uint32) {
+			t.Helper()
+			if got := evalFilter(t, program, seccompDataForABI(auditArch, nr, 0, 0, 0)); got != want {
+				t.Errorf("%s/%s: guard returned 0x%x, want 0x%x", v.name, name, got, want)
+			}
+		}
+		for _, nr := range []uint32{i386Socket, i386Socketcall, armSocket, ioUringSetup, amd64Socket, 0} {
+			check(fmt.Sprintf("native-nr-%d", nr), v.native, nr, passedGuard)
+			check(fmt.Sprintf("foreign-nr-%d", nr), v.foreign, nr, retKillProcess)
+		}
+		wantX32 := uint32(passedGuard)
+		if v.hasX32ABI {
+			wantX32 = retNoSuchSyscall
+		}
+		check("x32-socket", v.native, x32SyscallBit|amd64Socket, wantX32)
+		check("x32-io-uring-setup", v.native, x32SyscallBit|ioUringSetup, wantX32)
+	}
+
+	if got := evalDatagramFilter(t, seccompDataForABI(unix.AUDIT_ARCH_I386, i386Socket, syscall.AF_INET, syscall.SOCK_DGRAM, 0)); got != retKillProcess {
+		t.Errorf("the installed filter returned 0x%x for a 32-bit socket call, want 0x%x", got, uint32(retKillProcess))
+	}
+}
+
+// foreignGOARCH names the 32-bit ABI a kernel of the given architecture can
+// offer next to its native one.
+var foreignGOARCH = map[string]string{"amd64": "386", "arm64": "arm"}
+
+// TestSecurityForeignABICannotCreateSocket runs a program built for the
+// machine's 32-bit ABI inside the enforced sandbox and asserts it cannot
+// create a UDP socket. A syscall made through that ABI carries another number
+// than the native one, so a filter that only compares numbers lets it pass.
+func TestSecurityForeignABICannotCreateSocket(t *testing.T) {
+	goarch, ok := foreignGOARCH[runtime.GOARCH]
+	if !ok {
+		t.Fatalf("no 32-bit ABI known for %s: add it to foreignGOARCH", runtime.GOARCH)
+	}
+	probe := testbuild.Binary(t, testbuild.Build{
+		Package: "./testdata/foreign-abi-probe",
+		Name:    "foreign-abi-probe",
+		Env:     []string{"GOARCH=" + goarch, "CGO_ENABLED=0"},
+	})
+
+	out, err := exec.Command(probe).CombinedOutput()
+	if errors.Is(err, syscall.ENOEXEC) {
+		t.Logf("this machine cannot run %s programs, so there is no foreign ABI to confine", goarch)
+		return
+	}
+	if err != nil || !strings.Contains(string(out), "FOREIGN-ABI-SOCKET created") {
+		t.Fatalf("outside the sandbox the %s probe did not create a socket (%v): the in-sandbox result would prove nothing\n%s", goarch, err, out)
+	}
+
+	out2, code := runInEnforcedSandbox(t, nil, probe)
+	if strings.Contains(out2, "FOREIGN-ABI-SOCKET created") || code == 0 {
+		t.Fatalf("a %s program created a UDP socket inside the sandbox (exit %d):\n%s", goarch, code, out2)
+	}
+	t.Logf("probe in the sandbox, exit %d:\n%s", code, out2)
 }
