@@ -28,9 +28,11 @@ sockets (via a protocol-aware allowlist covering domain, type and protocol) and
 the `io_uring` syscalls that could create a socket without going through
 `socket(2)`; on macOS and in env-only mode, those protocols are not intercepted.
 
-The same filter denies Multipath TCP (MPTCP) sockets, because the kernel's port
-rules for TCP do not apply to them. A program that asks for MPTCP and falls
-back to plain TCP when refused, as Go programs do, keeps working.
+The same filter refuses Multipath TCP (MPTCP) sockets, because Landlock's port
+rules apply to plain TCP sockets only. Creating one fails with "Protocol not
+supported", as on a kernel without MPTCP, so a program that falls back to plain
+TCP in that case, as Go programs do, keeps working. A program that requires
+MPTCP cannot connect from inside the sandbox.
 
 One port is pre-approved in the default profile: port 22 (SSH), to allow
 standard git-over-SSH operations. Traffic to port 22 on any host bypasses the
