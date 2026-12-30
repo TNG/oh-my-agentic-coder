@@ -363,7 +363,7 @@ func (s runeStore) markStopped(addr, password string) error {
 			URL:       l.file.URL,
 			Directory: l.file.Directory,
 			Project:   l.file.Project,
-			Updated:   now().UnixMilli(),
+			Updated:   l.file.Updated,
 			Stopped:   true,
 		})
 		if err != nil {
