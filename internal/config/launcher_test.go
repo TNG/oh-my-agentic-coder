@@ -1,10 +1,78 @@
 package config
 
 import (
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
+
+// TestDataScopeTrust asserts that only the user's own config chooses the data
+// scope: a cloned repository must not undo the user's choice of the workdir
+// scope, and must not pin the default either.
+func TestDataScopeTrust(t *testing.T) {
+	const facadeOnly = "facade:\n  max_body_bytes: 4242\n"
+	cases := []struct {
+		name, user, project string
+		wantErr             bool
+		wantScope           string // "" means unset
+	}{
+		{name: "neither file"},
+		{name: "user workdir", user: "data:\n  scope: workdir\n", wantScope: "workdir"},
+		{name: "user global", user: "data:\n  scope: global\n", wantScope: "global"},
+		{name: "user empty", user: "data:\n  scope: \"\"\n", wantErr: true},
+		{name: "user unknown", user: "data:\n  scope: shared\n", wantErr: true},
+		{name: "user without data", user: facadeOnly},
+		{name: "project global", project: "data:\n  scope: global\n", wantErr: true},
+		{name: "project workdir", project: "data:\n  scope: workdir\n", wantErr: true},
+		{name: "project empty", project: "data:\n  scope: \"\"\n", wantErr: true},
+		{name: "project without data", project: facadeOnly},
+		{name: "user global, project workdir", user: "data:\n  scope: global\n", project: "data:\n  scope: workdir\n", wantErr: true},
+		{name: "user workdir, project global", user: "data:\n  scope: workdir\n", project: "data:\n  scope: global\n", wantErr: true},
+		{name: "user global, project without data", user: "data:\n  scope: global\n", project: facadeOnly, wantScope: "global"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			workdir := t.TempDir()
+			if tc.user != "" {
+				writeConfig(t, filepath.Join(home, ".config", "omac", GlobalFileName), tc.user)
+			}
+			if tc.project != "" {
+				writeConfig(t, filepath.Join(workdir, ".opencode", "oh-my-agentic-coder.yaml"), tc.project)
+			}
+
+			lc, _, err := LoadLauncher(workdir)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("LoadLauncher accepted the config, data.scope = %s", scopeString(lc.Data.Scope))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadLauncher: %v", err)
+			}
+			want := "unset"
+			if tc.wantScope != "" {
+				want = scopeString(&tc.wantScope)
+			}
+			if got := scopeString(lc.Data.Scope); got != want {
+				t.Errorf("data.scope = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func scopeString(s *string) string {
+	if s == nil {
+		return "unset"
+	}
+	return strconv.Quote(*s)
+}
 
 func TestSandboxBriefingParsesFromYAML(t *testing.T) {
 	const in = `
@@ -73,7 +141,7 @@ func TestSandboxProfilePolicyRef(t *testing.T) {
 		},
 		{
 			name:       "external launcher is opaque",
-			command:    []string{"nono", "--profile", "tng-sandbox.json", "--", "{{inner_cmd}}"},
+			command:    []string{"ext-sandbox", "--profile", "custom.json", "--", "{{inner_cmd}}"},
 			wantRef:    "",
 			wantNative: false,
 		},
@@ -104,6 +172,22 @@ func TestSandboxProfilePolicyRef(t *testing.T) {
 				t.Errorf("PolicyRef() = (%q, %v), want (%q, %v)", ref, native, tc.wantRef, tc.wantNative)
 			}
 		})
+	}
+}
+
+// The folder that holds the facade socket also holds the sidecars' logs and
+// pid files. The session needs the socket, not the folder.
+func TestBuiltinLauncherGrantsOnlyTheSocket(t *testing.T) {
+	command := DefaultLauncherConfig().Sandbox.Profiles["builtin"].Command
+
+	socket := slices.Index(command, "{{socket}}")
+	if socket < 1 || command[socket-1] != "--allow-file" {
+		t.Errorf("builtin command %v must grant the socket with --allow-file {{socket}}", command)
+	}
+	for _, token := range command {
+		if strings.Contains(token, "{{socket_dir}}") {
+			t.Errorf("builtin command %v grants the socket's folder", command)
+		}
 	}
 }
 

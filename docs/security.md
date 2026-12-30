@@ -169,6 +169,10 @@ files then sit at a path that nothing blocks. Example: with a grant for
 omac's logs out of the protection. Do not grant a folder above a protected
 path.
 
+On macOS a session cannot reach a file outside its grants under another name:
+the sandbox refuses a hard link to a file the session may not read and write,
+and a copy-on-write clone of a file it may not read.
+
 The `.env` / `.envrc` scan covers your working directory, even when its name
 is on the skip list below (unless the profile grants the workdir no access,
 `workdir.access: "none"`), and every directory you grant explicitly, but it
@@ -279,6 +283,15 @@ shared file lock so they cannot overwrite each other's choices.
 If no dialog backend is installed, omac falls
 back to the informational dialog and a desktop notification.
 
+The session's own scratch folders do not get these warnings. omac creates
+them when the session starts and deletes them when it ends: a temp folder
+named `omac-sandbox-tmp-<n>`, which the agent sees as `TMPDIR`, and on
+macOS a cache folder of the same name (see
+[Temp and cache folders on macOS](#temp-and-cache-folders-on-macos)).
+Detections there still reach the audit log; only the dialog and the
+session-end line are skipped. Accepted gap: a program of your user that
+runs outside a sandbox and knows the path can write into these folders.
+
 The 10-second scan pauses while a decision dialog is open; a protected
 file created then is caught on the next tick after it closes, except one
 created and deleted while the dialog is open.
@@ -342,7 +355,7 @@ agent calls that skill through the facade and never sees the actual token.
 
 A skill's sidecar runs on the host with the user's rights, so what the agent may ask it to do matters as much as what the agent can reach itself. A sidecar can declare its endpoints in `omac.yaml` (see [authoring](skills/authoring.md#approvals-which-routes-run-without-asking)).
 
-- **Asks.** For a skill with an `approvals` block, the facade (the proxy between the sandbox and the sidecars) holds every request until the user answers a native dialog, except those the block declares `approval: none`. A route the author forgot to declare therefore asks. The declaration comes from the copy of the skill made at `omac register`, outside the sandbox, so the agent cannot weaken it by editing the project copy.
+- **Asks.** For a skill with an `approvals` block, the facade (the proxy between the sandbox and the sidecars) holds every request until the user answers a native dialog, except those the block declares `approval: none`. A route the author forgot to declare therefore asks. The declaration comes from the copy of the skill made at `omac register`, outside the sandbox, so the agent cannot weaken it by editing the project copy — but a `{name}` token in the description is filled in with that request's own query value, so the sentence the dialog shows is partly agent-supplied the same way the query itself already is (see [authoring](skills/authoring.md#approvals-which-routes-run-without-asking)). Only ASCII is decoded for readability: non-ASCII characters in the query, or in a value substituted into the description, stay percent-encoded, so a script that visually resembles Latin letters (a homoglyph) reaches the dialog as `%XX` instead of a plausible letter.
 - **Answers.** The agent cannot create one: they come from the dialog only, "allow always" is stored under `~/.config/omac` (blocked in the sandbox), and no route reachable from the sandbox accepts an answer. Only "allow always" is stored; "for the session" and "deny everything from this skill" live in memory until `omac start` or `omac serve` stops, and a plain deny covers one request. In `omac serve`, a request that cannot be tied to a project is refused (503 `approval-unavailable`) and nothing is stored. The dialog does not name the project: for a user-global skill in `omac serve`, "allow always" covers every project, because one route serves them all. `omac approvals list` and `omac approvals revoke` manage stored answers.
 - **Does not ask.** A skill without the block (`omac register` says so). Frames on an allowed WebSocket; removing or replacing the skill's route closes its open WebSocket connections. Shell commands and file edits, which the sandbox grants cover as before.
 - **Not seen.** The dialog shows the method, path and query, not the body. An answer for one generic endpoint, such as a passthrough, therefore covers everything that endpoint can do.
@@ -366,23 +379,29 @@ can and cannot access.
 | Path, variable, or port grant | Access | Why |
 |---|---|---|
 | `<workdir>` | read + write | Your project files |
-| Harness config dirs (e.g. `~/.claude`, `~/.local/share/opencode`, `~/.local/share/opentui`) | read + write | The harness stores its state and credentials here; omac pre-creates declared first-use dirs (e.g. OpenCode's `opentui` tree-sitter grammar cache) before sandbox grant resolution |
+| Harness config dirs (e.g. `~/.claude`; in the default `global` data scope also `~/.local/share/opencode`, `~/.local/share/opentui` and `~/.local/state/opencode`) | read + write | The harness stores its state and credentials here; omac pre-creates declared first-use dirs (e.g. OpenCode's `opentui` tree-sitter grammar cache) before sandbox grant resolution |
+| The workdir's data folder (`~/.local/share/omac/workdirs/<hash>/data`, below `$XDG_DATA_HOME` when set; `workdir` scope) | read + write | OpenCode's chats, logins, logs and prompt history. See [Application data](./configuration.md#application-data) |
+| Other workdirs' data folders, and the host's `opencode` and `opentui` data folders (`workdir` scope) | **not granted**; a profile grant that reaches them stops the launch | A session must not reach the chats and running tasks of another workdir. In the default `global` scope the agent uses the host's data instead, so a session can read the chats of every project |
+| The host's OpenCode state folder `~/.local/state/opencode`, and `$XDG_STATE_HOME/opencode` when that variable is set (`workdir` scope) | **blocked** (OpenCode harness), even if a profile grants it | It holds the prompts you typed in OpenCode outside omac and in other workdirs. In the default `global` scope the agent can read and change it. On Linux the folder is masked when it exists at launch |
 | omac-managed tool cache (isolated from `~/.cache`; see [Cache](./advanced/cache.md)) | read + write | Build artifacts and downloaded packages; isolated from your host caches |
 | Language toolchain binaries and managed runtimes (`~/.cargo/bin`, `~/go/bin`, `~/.nvm`, `~/.bun/bin`, `~/.rustup`, `~/.local/share/uv/python`) | read-only | So installed compilers, build tools, and uv-managed Python interpreters can run. A sandbox profile created before uv support lacks `~/.local/share/uv/python`; add it yourself (see [uv](./advanced/cache.md#uv)), omac doesn't update existing profiles |
 | pnpm home (`~/.local/share/pnpm`, `~/Library/pnpm`) | read-only | So the agent can run `pnpm` at all: the `pnpm` executables, pnpm-installed global tools, and the `pnpm` store live here. |
 | Shared skills dirs (`~/.config/agents/skills`, `~/.agents/skills`) | read-only | So the agent can read skill descriptions (`SKILL.md`) |
 | Git config (`~/.gitconfig`, `~/.gitignore_global`) | read-only | Read commit settings and global ignores; write access would affect all your repos |
 | System directories (`/usr`, `/bin`, `/lib`, `/etc`, …) | read-only | OS binaries and libraries needed to run any command (`bash`, `git`, `python`, …) |
-| `$TMPDIR` (private per-launch dir) | read + write | Temporary files during the agent's work; on Linux a private tmpfs is mounted over `/tmp` so nothing the agent writes there is visible on the host or to other sessions |
-| Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
+| `$TMPDIR` (private per-launch folder; on macOS also a private cache folder of the same name) | read + write | Temporary files during the agent's work. On Linux a private tmpfs is mounted over `/tmp`, so nothing the agent writes there is visible on the host or to other sessions. On macOS the agent cannot read or change what host programs, skill sidecars and other sessions keep in `/tmp` and in your per-user temp and cache directory: both are closed except for `xcrun_db`, `omac-shims-<n>`, the facade socket and `/tmp/omac-pty-<random>`, listed below, and in one case a copy of your registry settings. See [Temp and cache folders on macOS](#temp-and-cache-folders-on-macos) |
+| `xcrun_db` in your per-user temp directory (macOS) | read-only | The file in which macOS remembers where developer tools are installed. `/usr/bin/git`, `make`, `clang` and the other developer commands in `/usr/bin` read it on every call and print two error lines when they cannot. Under the default profile the agent cannot write it: those commands run the paths listed in it, also outside the sandbox |
+| `omac-shims-<n>` in your per-user temp directory (macOS, one folder per session) | read-only | Holds the wrapper that makes a plain `mktemp` use `$TMPDIR`. omac puts the folder first on the session's `PATH` and deletes it when the session ends. Some calls bypass the wrapper, see [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos) |
+| Facade socket (under `$XDG_RUNTIME_DIR/omac` on Linux, under `~/.local/state/omac/run` when that variable is unset; under `$TMPDIR/omac` on macOS) | connect | The socket the agent uses to reach skill sidecars; created by the facade at an unpredictable path the agent cannot pre-compute. The builtin sandbox runtime grants only the socket, not the folder around it, which also holds the sidecars' logs. A custom runtime definition (`sandbox.profiles` in `config.yaml`) that still passes `--read {{socket_dir}}` keeps that folder readable: remove the flag. On Linux without `XDG_RUNTIME_DIR`, a write grant that covers `~/.local/state/omac` hides the socket; omac warns at launch and `$OMAC_BASE` keeps working |
 | `/tmp/omac-pty-<random>` (one folder per session) | read + write + connect (OpenCode harness) | OpenCode runs the agent's shell commands through a helper program that listens on a socket in this folder. omac creates the folder at launch, points OpenCode at it, and removes it when the session ends. If you set `OPENCODE_PTY_SOCKET_DIR` yourself, omac replaces it with this folder. If omac cannot create the folder, for example because `/tmp` is not writable for you, it warns and starts OpenCode without it; shell commands are then slow. A profile that opens all of `/tmp` for socket connections, or sets the network mode to open, lets other sandboxed sessions reach this folder too |
 | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, … | **blocked** | Sensitive credentials |
 | `~/.npmrc` | **blocked**; registry addresses can be shared as a stripped copy | Usually holds an access token. See [Private package registries](./configuration.md#private-package-registries) |
-| The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses its own private `service.json` in the per-launch temp dir instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of both dirs stays read + write. On Linux the file is masked when it exists at launch |
-| `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. omac does this for no other protected path: here another program adds something later that would let the session run commands outside the sandbox |
-| OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds. A session that could read them could connect to another project's OpenCode server and work there |
-| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants |
+| The host OpenCode service's `service.json` in `~/.config/opencode` and `~/.local/state/opencode` (also under `$XDG_CONFIG_HOME`, `$OPENCODE_CONFIG_DIR` and `$XDG_STATE_HOME` when set) | **blocked** (OpenCode harness) | Least privilege: these files hold the configuration and registration of the host's OpenCode v2 shared service. A sandboxed OpenCode v2 uses a private `service.json` in its own state folder instead, so the sandbox doesn't need the host's copies. Keeping them out of reach means a sandboxed session cannot read or change the host service's settings. The rest of `~/.config/opencode` stays read + write; for the state folder see above. On Linux the file is masked when it exists at launch |
+| `/tmp/opencode-pty-<uid>` (`<uid>` is your numeric user id) | **blocked** | OpenCode's default folder for its shell helper (`opencode-pty`) socket. Helpers of OpenCode sessions running outside the sandbox listen here, and a session that could connect to one could run commands outside the sandbox. Only `filesystem.override_deny` lifts the block (see [Filesystem](#filesystem)). On Linux this matters only when a profile grants `/tmp`. Linux can only hide a folder that exists, so omac then creates this one (empty, for your user only) if it is missing and leaves it in place. The only other folder omac creates this way is its own data folder (`~/.local/share/omac`, below) |
+| OpenCode Desktop's data folders (`~/Library/Application Support/ai.opencode.desktop` on macOS; `~/.config/ai.opencode.desktop` and `~/.local/share/ai.opencode.desktop` on Linux, also under `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when set; the same for `ai.opencode.desktop.beta`. From Desktop 2.6: `~/Library/Application Support/rune-opencode` on macOS, `~/.local/share/rune-opencode` and `~/.config/rune-opencode` on Linux, also under `$XDG_DATA_HOME` and `$XDG_CONFIG_HOME` when set; the same for `rune-opencode.stable` and `rune-opencode.beta`) | **blocked** | They hold the passwords of every server OpenCode Desktop lists, including the ones `omac serve --for-opencode-desktop` adds, and omac's Desktop plugin. A session that could read them could connect to another project's OpenCode server and work there |
+| `~/.config/omac`, and `$XDG_CONFIG_HOME/omac` when that variable is set (approval store, sandbox profiles, global registry) | **blocked** | The agent must not be able to forge skill approvals; protected in the baseline even under broader grants. Only `omac sandbox run` sets the CLI's diagnostic hint. Without it, for example under `no-sandbox-debug` or a custom runtime definition that runs another program, commands may report defaults if their configuration is hidden. The hint does not enforce filesystem access. |
 | `~/.local/state/omac`, `$XDG_STATE_HOME/omac` when that variable is set, and on macOS `~/Library/Logs/omac` (sandbox log, audit trail) | **blocked** | The agent must not read or change the record of what sessions did; protected in the baseline even under broader grants |
+| `~/.local/share/omac`, and `$XDG_DATA_HOME/omac` when that variable is set (the [application data](./configuration.md#application-data) of every workdir) | **blocked** in every data scope | It holds the chats and logins of all your workdirs. In the `workdir` scope the agent reaches only its own folder below it, and a profile grant that covers the whole folder stops the launch. In the default `global` scope such a grant does not stop the launch, but the folder stays hidden. Only `filesystem.override_deny` lifts the block. Linux can only hide a folder that exists, so omac creates it when a grant covers it. Linux also matches the path as written: if `~/.local/share` is a symlink and a profile grants its target, the folder is readable in the global scope |
 | `.env` / `.envrc` files (including nested ones inside the project; dependency/cache trees are skipped) | **blocked** | Often contain secrets |
 | `~/.cache`, `~/Library/Caches` (host cache roots) | **blocked** | Prevents cross-project cache poisoning; omac provides its own isolated cache |
 | Files matching `filesystem.deny` patterns (e.g. `*.key`); an entry that contains `/`, or starts with `~` or `$`, denies that exact path | **blocked** | User-defined extra restrictions |
@@ -390,25 +409,94 @@ can and cannot access.
 | `network.allow_tcp_connect` | connect | Direct outbound TCP on those ports, to any host. Used for protocols the proxy cannot carry, such as SSH or database clients; the domain allow/deny list does not apply. Same entry syntax and 1000-port cap |
 | `network.open_port` | bind + connect | Localhost ports the agent may both listen on and connect to; the broadest of the three port grants. On Linux a granted port also permits outbound connections to any host on that port (see the accepted gap under [Network](#network)), and on macOS a non-empty list permits binding any port and accepting connections on it. Single ports only, no ranges |
 | Environment variables in `allow_vars` (`OMAC_*`, `HOME`, `PATH`, `LANG`, …) | passed through | Operational minimum |
-| All other environment variables (cloud secrets, `DOCKER_HOST`, `SSH_AUTH_SOCK`, …) | **stripped** | Not needed and potentially sensitive |
+| `OMAC_HIDDEN_CONFIG_DIRS` | injected by omac, even if matched by `deny_vars` | Lists omac's config folders hidden in the session so the CLI can explain why it refuses a command. Do not set it yourself. |
+| Other inherited environment variables outside `allow_vars` (cloud secrets, `DOCKER_HOST`, `SSH_AUTH_SOCK`, …) | **stripped** | Not needed and potentially sensitive |
+
+### Temp and cache folders on macOS
+
+macOS gives every user one temp directory and one cache directory, both
+below `/var/folders`. `getconf DARWIN_USER_TEMP_DIR` and
+`getconf DARWIN_USER_CACHE_DIR` print them. Programs outside the sandbox
+keep files there: host tools, skill sidecars and other omac sessions. A
+session therefore gets one folder of its own in each directory:
+
+| What the session gets | Example |
+|---|---|
+| Its temp folder, also set as `TMPDIR` | `/var/folders/ab/…/T/omac-sandbox-tmp-123` |
+| Its cache folder, with the same name | `/var/folders/ab/…/C/omac-sandbox-tmp-123` |
+
+From the rest of the two directories it reaches only `xcrun_db`, the
+`omac-shims-<n>` folder and the facade socket, see the
+[access table](#sandbox-access-reference). A direct `omac sandbox run` with
+`filesystem.registry_config` can also read the copy of your registry settings
+that omac makes for it (see
+[Private package registries](./configuration.md#private-package-registries)).
+
+omac creates the two folders at launch and deletes them when the session
+ends, for every session in its own sandbox: `omac start`, `omac serve` and a
+direct `omac sandbox run`. Without that sandbox (`--no-sandbox`,
+`--sandbox no-sandbox-debug`, a custom runtime definition in `config.yaml`
+that does not run `omac sandbox run`, or `omac serve --no-inner`, which starts
+no harness) it creates one plain temp folder. There is then no cache folder,
+the variable described next is not set, and omac closes nothing.
+
+Some programs do not read `TMPDIR` but ask macOS for the temp or cache
+directory, for example code that uses Apple's Foundation library, and the
+module cache of clang and Swift. omac sets `DIRHELPER_USER_DIR_SUFFIX` to the
+folder name, which makes macOS answer with the session's two folders.
+
+Not every program follows that variable. A program signed with the hardened
+runtime ignores it unless it has the entitlement
+`com.apple.security.cs.allow-dyld-environment-variables`. Notarized
+third-party programs are signed that way, so for them it depends on the
+entitlement. The programs that ship with macOS ignore the variable on some
+systems and follow it on others. A program that ignores it asks for your
+per-user directories, which a session cannot write. To check a program, run
+`codesign -dv --entitlements - "$(command -v <tool>)"`: `flags=…(runtime)`
+without that entitlement means it ignores the variable.
+
+Where the programs that ship with macOS ignore it, two effects are known:
+
+- Plain `mktemp` works because omac puts a small wrapper first on `PATH`. See
+  [mktemp fails with "Operation not permitted"](./troubleshooting.md#mktemp-fails-with-operation-not-permitted-macos)
+  for the cases that bypass it.
+- A developer command in `/usr/bin` prints a message for a tool it has never
+  looked up before. See
+  [Developer tools print an xcrun_db cache error](./troubleshooting.md#developer-tools-print-an-xcrun_db-cache-error-macos).
+
+`swift build` is a case of its own: one of its steps runs without the two
+variables and needs an option. See
+[swift build fails in the sandbox](./troubleshooting.md#swift-build-fails-in-the-sandbox-macos).
+
+If a session needs one folder that a host program keeps in your temp
+directory, grant that folder alone: add its path to `filesystem.read` in your
+sandbox profile, or to `filesystem.allow` if the session must write it.
+`omac sandbox run --learn` does not suggest folders in a temp directory, so
+this is a manual step.
+
+To give sessions your whole temp and cache directory again, add the two paths
+that the `getconf` commands above print to `filesystem.allow` in your sandbox
+profile. A session then reads and changes the temp files of every program you
+run, which is what the default prevents. That includes `xcrun_db`: the session
+can change which programs `git`, `make` and `clang` start, also in a terminal
+outside omac.
 
 ### OpenCode v2 model state
 
 OpenCode v2 saves your selected model, recent models, favorites, and the
-selected reasoning variant in `model.json` inside its state directory. omac
-gives every sandboxed session a fresh, temporary state directory, so it copies
+selected reasoning variant in `model.json` inside its state directory. `omac start`
+gives every session a fresh, temporary state directory, so it copies
 the host's file into the session before launch and copies it back after the
 session exits. It skips the copy back when the session did not change the
 file, so an untouched session cannot overwrite a newer host choice.
 `service.json` is never copied.
 
-This hand-off is a convenience, not an isolation boundary. The host state
-directory stays read + write for the sandbox (see the table above), so the
-agent can already read and change `model.json` directly. The session state
-directory is writable too, so omac treats `model.json` as untrusted: it refuses
-to follow symlinks and only reads regular files. Without that check, the agent
-could use the file as a link to make omac copy `~/.ssh/id_rsa` into the session
-state or write session data into `~/.config/omac/approvals.json`.
+This hand-off is a convenience, not an isolation boundary: a session can change
+the model that later sessions in other workdirs start with. The session state
+directory is writable for the agent, so omac treats `model.json` as untrusted:
+it refuses to follow symlinks and only reads regular files. Without that check,
+the agent could use the file as a link to make omac copy `~/.ssh/id_rsa` into
+the session state or write session data into `~/.config/omac/approvals.json`.
 
 If omac is killed before the copy back, the host file stays unchanged and only
 the session's model change is lost.
@@ -496,7 +584,7 @@ This has limits:
   cannot check them. They carry no integrity guarantee: like `AGENTS.md` or
   any other file in your project, the agent can change them. Review changes to
   them as you would review code.
-- Hiding needs omac's built-in sandbox. With the deprecated nono backend, omac
+- Hiding needs omac's native sandbox. With a non-native sandbox profile, omac
   only prints a warning.
 
 When upgrading omac on a machine with existing registered skills, only
@@ -532,6 +620,7 @@ any ambient cloud tokens, before the agent starts.
 inside the sandbox.** This is unavoidable, since the harness needs them to
 function. For harnesses like claude-code, the key arrives as an environment
 variable (`ANTHROPIC_API_KEY`). For harnesses like opencode, credentials are
-stored in the harness config directory (`~/.local/share/opencode`), which is
-mounted inside the sandbox. Either way, a sufficiently capable agent could read
+stored in OpenCode's data folder (`~/.local/share/opencode` by default, the
+workdir's own data folder with `--data-scope workdir`), which is mounted inside
+the sandbox. Either way, a sufficiently capable agent could read
 them. Skill secrets are fully isolated; harness credentials are not.

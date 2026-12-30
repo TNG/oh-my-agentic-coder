@@ -2,8 +2,12 @@ package sandboxprofile
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 )
 
 // ServePasswordEnv is consumed by serve before it launches host sidecars.
@@ -40,8 +44,7 @@ func ServeAuthProfileName(ref string) string {
 }
 
 // dangerousEnvExact are always dropped from the child environment,
-// even when matched by allow_vars (nono's env_sanitization list plus
-// the 1Password meta-secrets).
+// even when matched by allow_vars.
 var dangerousEnvExact = map[string]bool{
 	"BASH_ENV":                 true,
 	"ENV":                      true,
@@ -189,19 +192,26 @@ func EffectiveAllowVars(profileAllow []string) []string {
 	return out
 }
 
-// DeniedBaseVars returns the BaseAllowVars entries that denyVars would
-// remove. Denying a base var is permitted (deny_vars always wins — see
-// FilterEnv) but is almost never intended: the base is the operational
-// minimum a sandboxed process needs to run. Callers (launch path, doctor)
-// use this to warn rather than block. Matching is pattern-overlap so a
-// prefix deny (e.g. "LC_*", or a bare "*") flags the base entries it
-// shadows.
+// DeniedBaseVars returns the variables a sandboxed process needs to run
+// that denyVars would strip: the BaseAllowVars entries and, on macOS, the
+// variable that points programs at the session's own temp and cache
+// directory. Callers (launch path, doctor) use this to warn rather than
+// block. Matching is pattern-overlap so a prefix deny (e.g. "LC_*", or a
+// bare "*") flags the entries it shadows.
 func DeniedBaseVars(denyVars []string) []string {
+	return deniedBaseVars(runtime.GOOS, denyVars)
+}
+
+func deniedBaseVars(goos string, denyVars []string) []string {
 	if len(denyVars) == 0 {
 		return nil
 	}
+	needed := BaseAllowVars()
+	if goos == "darwin" {
+		needed = append(needed, privatetmp.SuffixEnv)
+	}
 	var out []string
-	for _, b := range BaseAllowVars() {
+	for _, b := range needed {
 		for _, d := range denyVars {
 			if patternsOverlap(d, b) {
 				out = append(out, b)
@@ -263,10 +273,7 @@ func EnvVarMatches(key string, pats []string) bool {
 	return false
 }
 
-// EnvDenied reports whether a profile's environment.deny_vars removes the
-// variable name from the child environment. FilterEnv applies deny_vars last,
-// over inherited and injected variables alike, so a denied name never
-// reaches the child whatever allow_vars says.
+// EnvDenied reports whether the profile's environment.deny_vars matches name.
 func EnvDenied(name string, denyVars []string) bool {
 	return EnvVarMatches(name, denyVars)
 }
@@ -309,15 +316,7 @@ func envVarAllowed(key string, allowVars []string) bool {
 //     allow_vars ["*"] and when injected,
 //  2. apply the optional allow_vars allowlist,
 //  3. overlay injected vars (which win over inherited values),
-//  4. LAST, drop everything matching denyVars.
-//
-// deny_vars is applied last, over the whole result, so it wins over the
-// allowlist, over "*", AND over the injected overlay: a profile can drop
-// an injected var (e.g. HTTP_PROXY or a tool-cache path) just as it drops
-// an inherited one. This is deliberately powerful — denying the proxy or
-// cache injections can break networking or cache isolation — so it is the
-// profile author's explicit choice (the launch path and `omac doctor`
-// warn when deny_vars removes a base operational var; see DeniedBaseVars).
+//  4. apply deny_vars to inherited and injected values except the hidden-config marker.
 //
 // environ entries are "KEY=VALUE" as from os.Environ().
 func FilterEnv(environ []string, allowVars, denyVars []string, injected map[string]string) []string {
@@ -350,8 +349,9 @@ func FilterEnv(environ []string, allowVars, denyVars []string, injected map[stri
 	}
 	kept := out[:0]
 	for _, kv := range out {
-		eq := strings.IndexByte(kv, '=')
-		if eq > 0 && EnvDenied(kv[:eq], denyVars) {
+		key, _, _ := strings.Cut(kv, "=")
+		// The child needs the hidden-config marker even under broad denies.
+		if key != pathutil.HiddenConfigDirsEnv && EnvDenied(key, denyVars) {
 			continue
 		}
 		kept = append(kept, kv)

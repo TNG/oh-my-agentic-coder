@@ -1,20 +1,21 @@
 package sandboxprofile
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 )
 
 // Baseline is the implicit platform grant/deny set merged into every
-// resolved profile. It replaces nono's implicit default-profile groups
-// (deny_credentials, deny_keychains_*, system_read_*, system_write_*,
-// homebrew_*, user_tools, ...). Paths here are pre-expansion (may use ~
+// resolved profile. Paths here are pre-expansion (may use ~
 // and $VAR) and are filtered for existence at launch time.
 type Baseline struct {
 	// Read: read-only system paths required for process execution.
 	Read []string
-	// Write: temp/device paths that must stay writable.
+	// Write: device paths that must stay writable. Never a temp tree: a
+	// session gets its temp space as an explicit per-launch grant.
 	Write []string
 	// ProtectedPaths are denied even when covered by a broader grant,
 	// unless listed in filesystem.override_deny.
@@ -29,8 +30,9 @@ type Baseline struct {
 	// they are missing and a grant covers them. The Linux sandbox hides a
 	// protected folder by mounting over it, which needs the folder to exist.
 	// omac does not create paths just to block them; an entry here is the
-	// exception for a folder where another program later places something
-	// that gives code execution outside the sandbox.
+	// exception for a folder where another program may later place something
+	// that the session must never reach: a way to run code outside the
+	// sandbox, or the data of other workdirs.
 	CreatedToHide []HiddenDir
 }
 
@@ -50,6 +52,37 @@ func PlatformBaseline() Baseline {
 	return linuxBaseline()
 }
 
+// TempTrees returns the folders that all programs of the user, or of the
+// machine, keep temporary and cached files in. macOS reaches /tmp and /var
+// through links to /private, so both spellings are listed.
+func TempTrees() []string {
+	return []string{
+		"/tmp", "/private/tmp",
+		"/var/tmp", "/private/var/tmp",
+		"/var/folders", "/private/var/folders",
+	}
+}
+
+// dataDirEntries are the folders that hold the application data of every
+// workdir (chats, logins). Both spellings are covered like the config pair. A
+// launch in the workdir data scope lifts them to reach its own folder below.
+var dataDirEntries = []string{"~/.local/share/omac", "$XDG_DATA_HOME/omac"}
+
+// ProtectedDataDirs returns the expanded dataDirEntries that overrideDeny does
+// not lift.
+func ProtectedDataDirs(overrideDeny []string) []string {
+	return EffectiveProtectedPaths(Baseline{ProtectedPaths: dataDirEntries}, overrideDeny)
+}
+
+// dataHomeOmacDir is the protected entry for <data home>/omac that names the
+// data home omac uses: $XDG_DATA_HOME when set, else ~/.local/share.
+func dataHomeOmacDir() string {
+	if os.Getenv("XDG_DATA_HOME") != "" {
+		return "$XDG_DATA_HOME/omac"
+	}
+	return "~/.local/share/omac"
+}
+
 // SharedOpenCodePTYDir is the folder where every OpenCode process of the
 // current user puts the socket of its shell helper. Both baselines protect
 // it: those helpers run outside the sandbox and run commands for any client
@@ -58,8 +91,8 @@ func SharedOpenCodePTYDir() string {
 	return fmt.Sprintf("/tmp/opencode-pty-%d", os.Getuid())
 }
 
-// protectedCommon is the cross-platform protected-path set (nono's
-// deny_credentials + deny_shell_history + deny_shell_configs groups).
+// protectedCommon is the cross-platform protected-path set
+// (credentials, shell history, shell configs).
 func protectedCommon() []string {
 	return append([]string{
 		// omac config dir: holds approvals.json and sandbox profiles;
@@ -117,14 +150,16 @@ func protectedCommon() []string {
 		"~/.config/fish",
 		"~/.env",
 		"~/.envrc",
-	}, openCodeDesktopDirs()...)
+	}, slices.Concat(dataDirEntries, openCodeDesktopDirs())...)
 }
 
-// openCodeDesktopDirs are OpenCode Desktop's data dirs, stable and beta, in
-// every layout internal/opencodestate looks in. They hold the passwords of
-// the servers the Desktop lists, including those omac serve
-// --for-opencode-desktop adds. Both platforms' layouts are listed because
-// the drift test in opencodestate compares against one list.
+// openCodeDesktopDirs are OpenCode Desktop's data dirs, every channel, in
+// every layout internal/opencodestate looks in: ai.opencode.desktop* up to
+// Desktop 2.5, rune-opencode* from 2.6. They hold the passwords of the
+// servers the Desktop lists, including those omac serve
+// --for-opencode-desktop adds, and omac's Desktop plugin. Both platforms'
+// layouts are listed because the drift test in opencodestate compares
+// against one list.
 func openCodeDesktopDirs() []string {
 	var out []string
 	for _, id := range []string{"ai.opencode.desktop", "ai.opencode.desktop.beta"} {
@@ -134,6 +169,15 @@ func openCodeDesktopDirs() []string {
 			"~/.config/"+id,
 			"$XDG_DATA_HOME/"+id,
 			"~/.local/share/"+id,
+		)
+	}
+	for _, id := range []string{"rune-opencode", "rune-opencode.stable", "rune-opencode.beta"} {
+		out = append(out,
+			"~/Library/Application Support/"+id,
+			"$XDG_DATA_HOME/"+id,
+			"~/.local/share/"+id,
+			"$XDG_CONFIG_HOME/"+id,
+			"~/.config/"+id,
 		)
 	}
 	return out
@@ -181,14 +225,9 @@ func darwinBaseline() Baseline {
 			"/opt/homebrew", "/usr/local/Cellar", "/usr/local/opt",
 			// user tools
 			"~/.local/bin",
-			"$TMPDIR",
-			"/tmp", "/private/tmp",
-			"/var/folders", "/private/var/folders",
 		},
 		Write: []string{
-			"/private/var/folders", "/var/folders",
 			"/dev",
-			"$TMPDIR",
 		},
 		ProtectedPaths: append(protectedCommon(),
 			// container sockets: root-equivalent host access if reachable
@@ -260,24 +299,30 @@ func linuxBaseline() Baseline {
 			"~/.config/BraveSoftware",
 		),
 		WorkdirProtected: workdirProtectedCommon(),
-		// A helper of an OpenCode outside the sandbox appears here when that
-		// OpenCode starts, which can be after the session did.
 		CreatedToHide: []HiddenDir{{
 			Path: SharedOpenCodePTYDir(),
 			Risk: "An OpenCode outside the sandbox keeps its shell helper there; if one starts while this session runs, the agent can use it to run commands outside the sandbox.",
+		}, {
+			Path: dataHomeOmacDir(),
+			Risk: "omac keeps the data of every workdir there; if a launch in another workdir creates it while this session runs, the agent can read the chats and provider logins of the workdirs that keep their data apart.",
 		}},
 	}
 }
 
 // EffectiveProtectedPaths returns the platform protected set minus the
 // profile's override_deny holes. Comparison happens on the expanded
-// form of both lists; entries that fail to expand are kept verbatim.
+// form of both lists; entries whose variables expand to nothing
+// (ErrEmptyExpansion) are skipped, and other expansion failures are kept
+// verbatim.
 func EffectiveProtectedPaths(b Baseline, overrideDeny []string) []string {
 	overrides := BuildOverrideLookup(overrideDeny)
 	var out []string
 	for _, p := range b.ProtectedPaths {
 		exp, err := ExpandPath(p)
 		if err != nil {
+			if errors.Is(err, ErrEmptyExpansion) {
+				continue
+			}
 			out = append(out, p)
 			continue
 		}

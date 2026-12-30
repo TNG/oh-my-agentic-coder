@@ -238,9 +238,8 @@ must be archived before this change is archived.
   protected path already; no new audit rule is needed.
 - **Tests**: see `tasks.md`. This change adds the first end-to-end test that
   runs a real OpenCode 2.x.
-- **Docs**: two rows in the access table of `docs/security.md` and a short
-  section in `docs/advanced/nono.md`. No troubleshooting entry, because a
-  user on a current omac has nothing to do.
+- **Docs**: two rows in the access table of `docs/security.md`. No
+  troubleshooting entry, because a user on a current omac has nothing to do.
 
 ## Risks
 
@@ -298,7 +297,8 @@ Follow-up issues:
   today. (From #520.)
 - User documentation for `filesystem.allow_unix_dir`. (From #520; related to
   #416.)
-- Hiding the host's OpenCode state folder `~/.local/state/opencode` from
+- (Done since: launches in the `workdir` data scope block this folder.)
+  Hiding the host's OpenCode state folder `~/.local/state/opencode` from
   sessions whose state omac redirects. Other sessions' helper tokens and the
   host's prompt history stay readable after this change. The tokens cannot be
   used, because the sockets stay blocked.

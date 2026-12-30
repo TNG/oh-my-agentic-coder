@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/approver"
@@ -44,5 +45,19 @@ func TestProjectScopeResolvesSymlinks(t *testing.T) {
 	got, want := projectScope(link), projectScope(real)
 	if got != want || got.Dir != resolved || len(got.Key) != len("wd-")+24 {
 		t.Errorf("via link %+v, direct %+v", got, want)
+	}
+}
+
+func TestProjectScopeIgnoresTypedLetterCase(t *testing.T) {
+	stored := filepath.Join(physicalPath(t, t.TempDir()), "Proj")
+	if err := os.Mkdir(stored, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	typed := filepath.Join(filepath.Dir(stored), "proj")
+	if _, err := os.Stat(typed); err != nil || runtime.GOOS != "darwin" {
+		t.Skip("needs macOS on a volume that ignores letter case")
+	}
+	if got, want := projectScope(typed), projectScope(stored); got != want || got.Dir != stored {
+		t.Errorf("typed spelling %+v, spelling on disk %+v", got, want)
 	}
 }

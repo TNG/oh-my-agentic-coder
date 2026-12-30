@@ -7,12 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/audit"
 	"github.com/TNG/oh-my-agentic-coder/internal/builtinskills"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/keychain"
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 	"github.com/TNG/oh-my-agentic-coder/internal/prefs"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
@@ -22,6 +24,25 @@ import (
 
 // uninstallDoc lists every place omac writes to, so users can remove it.
 const uninstallDoc = "../../docs/getting-started/uninstall.md"
+
+// sessionFolderPrefixes start the names of the folders omac creates for one
+// macOS session in the user's temp and cache directory.
+var sessionFolderPrefixes = []string{privatetmp.NamePrefix, sandboxrun.MktempShimPrefix}
+
+// The security page tells users which folders in their temp directory a
+// session reaches.
+func TestSecurityDocNamesTheSessionFolders(t *testing.T) {
+	const page = "../../docs/security.md"
+	doc, err := os.ReadFile(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range sessionFolderPrefixes {
+		if name := "`" + prefix + "<n>`"; !strings.Contains(string(doc), name) {
+			t.Errorf("%s does not mention %s; update the page", page, name)
+		}
+	}
+}
 
 // uninstallHarnessSection names the uninstall page section for a harness.
 // A harness missing here belongs under "Other harnesses".
@@ -112,12 +133,15 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 			redirect("XDG_CONFIG_HOME")
 			redirect("XDG_STATE_HOME")
 			redirect("XDG_CACHE_HOME")
+			redirect("XDG_DATA_HOME")
 		}
 		cache, err := toolcache.DescribeShared()
 		if err != nil {
 			t.Fatal(err)
 		}
 		check(general, filepath.Dir(cache.Dir), "toolcache.DescribeShared")
+		workdirData := appdata.WorkdirDataDir(must(appdata.HostDataBase(os.Getenv)), "/project")
+		check(general, filepath.Dir(filepath.Dir(filepath.Dir(workdirData))), "appdata.WorkdirDataDir")
 		check(general, filepath.Dir(must(sandboxrun.DiagLogPath())), "sandboxrun.DiagLogPath")
 		check(general, filepath.Dir(must(sandboxprofile.ProfileDir())), "sandboxprofile.ProfileDir")
 		writers := map[string][]string{}
@@ -132,7 +156,7 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 			check(general, dir, strings.Join(names, ", "))
 		}
 	}
-	unset("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME")
+	unset("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")
 
 	// Files in each project, relative to the project folder.
 	check(general, registry.Path(""), "registry.Path")
@@ -147,6 +171,15 @@ func TestUninstallDocListsEveryLocation(t *testing.T) {
 		osSection = "macOS"
 		redirect("TMPDIR")
 		check(osSection, must(runtimeDirBase()), "runtimeDirBase")
+		// These folders lie in the per-user temp and cache directory, which
+		// the page cannot spell as a fixed path; it names them by the folder
+		// name.
+		body, _ := markdownSection(doc, osSection)
+		for _, prefix := range sessionFolderPrefixes {
+			if !strings.Contains(body, "`"+prefix+"*`") {
+				t.Errorf("%s: section %q does not mention the folders `%s*`; update the page", uninstallDoc, osSection, prefix)
+			}
+		}
 	}
 	for _, xdg := range []bool{false, true} {
 		if xdg {

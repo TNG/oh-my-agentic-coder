@@ -25,7 +25,7 @@ import (
 // learnMode (`omac serve --learn`) is a launch fact the policy file cannot
 // carry: it lifts every filesystem restriction in the child, so the static
 // protected set must not be reported for that session.
-func wireFacadeSandbox(f *facade.Facade, noSandbox, learnMode bool, plan sandboxPlan, warn func(format string, args ...any)) {
+func wireFacadeSandbox(f *facade.Facade, noSandbox, learnMode bool, plan sandboxPlan, workdir string, warn func(format string, args ...any)) {
 	if !noSandbox {
 		switch {
 		case learnMode:
@@ -33,7 +33,11 @@ func wireFacadeSandbox(f *facade.Facade, noSandbox, learnMode bool, plan sandbox
 			// claiming the profile's static set is in force.
 			f.ProtectedPathChecker = sandboxrun.UnrestrictedProtectedPathSet()
 		case plan.Policy != nil:
-			f.ProtectedPathChecker = sandboxrun.NewProtectedPathSet(plan.Policy)
+			var dataDir string
+			if plan.Data.Isolated {
+				dataDir = plan.Data.Dir
+			}
+			f.ProtectedPathChecker = sandboxrun.NewProtectedPathSet(plan.Policy, workdir, dataDir)
 			if d := plan.Policy.Denial; d != nil && d.FacadeNote != "" {
 				f.DenialNote = d.FacadeNote
 			}
@@ -41,9 +45,9 @@ func wireFacadeSandbox(f *facade.Facade, noSandbox, learnMode bool, plan sandbox
 			warn("omac: sandbox profile %q could not be resolved: %v; GET /sandbox/denied disabled",
 				plan.PolicyRef, plan.PolicyErr)
 		default:
-			// An external launcher (nono), the no-sandbox debug shell, or
-			// an unknown profile name: omac cannot see the policy, so it
-			// cannot say which paths that sandbox protects.
+			// The no-sandbox debug shell, a custom external launcher,
+			// or an unknown profile name: omac cannot see the policy,
+			// so it cannot say which paths that sandbox protects.
 			warn("omac: sandbox profile %q does not run omac's native sandbox; GET /sandbox/denied disabled",
 				plan.Name)
 		}

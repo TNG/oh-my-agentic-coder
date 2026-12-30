@@ -40,7 +40,9 @@ func GenerateSBPL(g *Grants) string {
 	b.WriteString("(allow signal (target same-sandbox))\n\n")
 
 	// Mach: allow lookups generally but wall off the Keychain daemons
-	// (nono parity; `security` and friends fail cleanly).
+	// (`security` and friends fail cleanly) and com.apple.bsd.dirhelper,
+	// which creates a missing per-user temp or cache directory outside the
+	// sandbox on the caller's behalf.
 	//
 	// com.apple.SecurityServer (securityd) stays reachable: Security.framework
 	// needs it to read Apple's root certificates, so TLS clients built on
@@ -54,6 +56,7 @@ func GenerateSBPL(g *Grants) string {
 		"com.apple.security.keychaind",
 		"com.apple.secd",
 		"com.apple.security.agent",
+		"com.apple.bsd.dirhelper",
 	} {
 		fmt.Fprintf(&b, "(deny mach-lookup (global-name %s))\n", sbplQuote(svc))
 	}
@@ -71,8 +74,13 @@ func GenerateSBPL(g *Grants) string {
 	// --- Read allows ---
 	readable := append(append([]string{}, g.ReadPaths...), g.AllowPaths...)
 	for _, p := range readable {
-		for _, fp := range pathForms(p) {
+		for _, fp := range g.ruleForms(p) {
 			fmt.Fprintf(&b, "(allow file-read* (subpath %s))\n", sbplQuote(fp))
+		}
+	}
+	for _, file := range g.ReadFiles {
+		for _, fp := range fileForms(file) {
+			fmt.Fprintf(&b, "(allow file-read* (literal %s))\n", sbplQuote(fp))
 		}
 	}
 	// Metadata, not data, on every directory above the working directory
@@ -95,7 +103,7 @@ func GenerateSBPL(g *Grants) string {
 	// DYLD-injection defense: only readable paths may be mapped
 	// executable. (allow file-read* implies open; mapping is separate.)
 	for _, p := range readable {
-		for _, fp := range pathForms(p) {
+		for _, fp := range g.ruleForms(p) {
 			fmt.Fprintf(&b, "(allow file-map-executable (subpath %s))\n", sbplQuote(fp))
 		}
 	}
@@ -104,7 +112,7 @@ func GenerateSBPL(g *Grants) string {
 	// --- Write allows ---
 	writable := append(append([]string{}, g.WritePaths...), g.AllowPaths...)
 	for _, p := range writable {
-		for _, fp := range pathForms(p) {
+		for _, fp := range g.ruleForms(p) {
 			fmt.Fprintf(&b, "(allow file-write* (subpath %s))\n", sbplQuote(fp))
 		}
 	}
@@ -138,6 +146,12 @@ func GenerateSBPL(g *Grants) string {
 		for _, fp := range pathForms(p) {
 			sbplDenyAll(&b, "(subpath "+sbplQuote(fp)+")")
 		}
+	}
+	// The data folder's contents are the agent's, its entry is not: removed
+	// and replaced by a link, it would point another launch of this workdir
+	// at another workdir's data.
+	for _, fp := range g.dataForms {
+		fmt.Fprintf(&b, "(deny file-write-unlink file-write-create (literal %s))\n", sbplQuote(fp))
 	}
 	return b.String()
 }
@@ -204,7 +218,7 @@ func generateSBPLNetwork(g *Grants) string {
 		}
 	}
 	// AF_UNIX: Seatbelt classifies unix-socket connect as network-outbound.
-	// Grant the bridge socket explicitly (fixes nono's blanket-deny issue).
+	// Grant the bridge socket explicitly.
 	for _, sock := range g.UnixSockets {
 		for _, fp := range pathForms(sock) {
 			fmt.Fprintf(&b, "(allow network-outbound (literal %s))\n", sbplQuote(fp))
@@ -223,6 +237,14 @@ func generateSBPLNetwork(g *Grants) string {
 	return b.String()
 }
 
+// ruleForms returns the spellings a rule for grant p names.
+func (g *Grants) ruleForms(p string) []string {
+	if p == g.DataDir && len(g.dataForms) > 0 {
+		return g.dataForms
+	}
+	return pathForms(p)
+}
+
 // pathForms returns the literal path plus its canonicalized form when
 // they differ (/tmp vs /private/tmp). When the path doesn't exist yet
 // (e.g. an --allow-unix-dir whose daemon mints it after launch),
@@ -233,6 +255,19 @@ func pathForms(p string) []string {
 	out := []string{p}
 	if resolved := canonicalPath(p); resolved != "" && resolved != p {
 		out = append(out, resolved)
+	}
+	return out
+}
+
+// fileForms is pathForms for a single file in a folder that other programs
+// write to. It resolves the folder and keeps the file's own name: a symlink
+// someone put in the file's place would otherwise add a rule for its target.
+func fileForms(file string) []string {
+	out := []string{file}
+	if dir := canonicalPath(filepath.Dir(file)); dir != "" {
+		if resolved := filepath.Join(dir, filepath.Base(file)); resolved != file {
+			out = append(out, resolved)
+		}
 	}
 	return out
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/netprompt"
 	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 	"github.com/TNG/oh-my-agentic-coder/internal/prefs"
+	"github.com/TNG/oh-my-agentic-coder/internal/privatetmp"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxdeny"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxrun"
@@ -76,6 +77,10 @@ type protectedWatch struct {
 	// folder choices from this path alone, so nothing the agent can write
 	// (for example a .git file) can widen the scope of an exception.
 	workdir string
+	// sessionScratch holds this session's scratch directories in canonical
+	// form, resolved once at launch. Detections below them are audited but
+	// not reported.
+	sessionScratch []string
 }
 
 // scanAskFor builds the question startProtectedWatch asks when the .env scan
@@ -114,9 +119,16 @@ var scanAskFor = func(env *Env, profilePath string) sandboxrun.ScanAsk {
 // learn mode, where nothing is protected. checker may be nil; audit
 // events are dropped when a is nil. tuning comes from the launcher
 // config's sandbox.midsession_watch block.
-func startProtectedWatch(env *Env, a audit.Auditor, checker *sandboxrun.ProtectedPathSet, plan sandboxPlan, argv []string, workdir string, tuning sandboxrun.WatchTuning) (*protectedWatch, []string, error) {
+func startProtectedWatch(env *Env, a audit.Auditor, checker *sandboxrun.ProtectedPathSet, plan sandboxPlan, argv []string, workdir string, scratch privatetmp.Dirs, tuning sandboxrun.WatchTuning) (*protectedWatch, []string, error) {
 	if !plan.Native || plan.Policy == nil || len(argv) < 3 || argv[1] != "sandbox" || argv[2] != "run" {
 		return nil, argv, nil
+	}
+	if scratch.Temp == "" {
+		return nil, nil, fmt.Errorf("protected-file watch: no session scratch directory")
+	}
+	var sessionScratch []string
+	for _, dir := range scratch.Paths() {
+		sessionScratch = append(sessionScratch, pathutil.Canonical(dir))
 	}
 	flags, err := sandboxprofile.ParseFlags(argv[3:])
 	if err != nil {
@@ -136,16 +148,17 @@ func startProtectedWatch(env *Env, a audit.Auditor, checker *sandboxrun.Protecte
 	store, loadNotice := loadWatchPrefs()
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &protectedWatch{
-		stop:    make(chan struct{}),
-		exited:  make(chan struct{}),
-		ctx:     ctx,
-		cancel:  cancel,
-		choose:  netprompt.ChooseContext,
-		alert:   netprompt.Alert,
-		notify:  netprompt.Notify,
-		prefs:   store,
-		ignored: map[string]bool{},
-		workdir: workdir,
+		stop:           make(chan struct{}),
+		exited:         make(chan struct{}),
+		ctx:            ctx,
+		cancel:         cancel,
+		choose:         netprompt.ChooseContext,
+		alert:          netprompt.Alert,
+		notify:         netprompt.Notify,
+		prefs:          store,
+		ignored:        map[string]bool{},
+		workdir:        workdir,
+		sessionScratch: sessionScratch,
 	}
 	if loadNotice != "" {
 		w.recordNotice(loadNotice)
@@ -190,9 +203,10 @@ func (w *protectedWatch) handle(paths []string, checker *sandboxrun.ProtectedPat
 	}
 }
 
-// observe tags and audit-logs every detection, then returns the paths the
-// user has not already dismissed. Auditing stays complete even for ignored
-// files: the exception suppresses the notice, not the security record.
+// observe tags and audit-logs every detection, then returns the paths to
+// report: those the user has not dismissed and that are not in the session
+// scratch directory. Auditing stays complete for skipped files: a skip
+// suppresses the notice, not the security record.
 func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPathSet, a audit.Auditor) []string {
 	fresh := make([]string, 0, len(paths))
 	for _, path := range paths {
@@ -206,6 +220,9 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 			a.Emit(audit.ControlMutation("protected-file-watch", stripControlChars(path), "created mid-session; readable until restart"))
 		}
 		canonical := pathutil.Canonical(path)
+		if w.inSessionScratch(path, canonical) {
+			continue
+		}
 		if w.ignored[path] || w.ignored[canonical] || (w.prefs != nil &&
 			(w.prefs.IgnoresProtectedPath(path) || w.prefs.IgnoresProtectedProjectPath(path))) {
 			continue
@@ -213,6 +230,16 @@ func (w *protectedWatch) observe(paths []string, checker *sandboxrun.ProtectedPa
 		fresh = append(fresh, path)
 	}
 	return fresh
+}
+
+// inSessionScratch requires both the file and the folder that holds it to be
+// in one scratch directory: a .env link placed in the project that points
+// into a scratch directory is a new protected file in the project.
+func (w *protectedWatch) inSessionScratch(path, canonical string) bool {
+	holder := pathutil.Canonical(filepath.Dir(path))
+	return slices.ContainsFunc(w.sessionScratch, func(scratch string) bool {
+		return pathutil.UnderCanonical(scratch, canonical) && pathutil.UnderCanonical(scratch, holder)
+	})
 }
 
 // exceptionKind is the scope of a dialog choice.

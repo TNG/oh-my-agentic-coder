@@ -13,17 +13,14 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // shortTmpDir makes TMPDIR a folder directly under /tmp, so Unix socket paths
 // below it stay under the 104-byte macOS limit.
 func shortTmpDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "omac-cli-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testenv.ShortTmpDir(t, "omac-cli-")
 	t.Setenv("TMPDIR", dir)
 	return dir
 }
@@ -207,8 +204,8 @@ func TestSandboxPlanProfileLabel(t *testing.T) {
 	if got := (sandboxPlan{Name: "builtin", PolicyRef: "default"}).profileLabel(); got != "default" {
 		t.Errorf("with a policy profile: %q, want default", got)
 	}
-	if got := (sandboxPlan{Name: "nono"}).profileLabel(); got != "nono" {
-		t.Errorf("without a policy profile: %q, want nono", got)
+	if got := (sandboxPlan{Name: "ext-sandbox"}).profileLabel(); got != "ext-sandbox" {
+		t.Errorf("without a policy profile: %q, want ext-sandbox", got)
 	}
 }
 
@@ -224,7 +221,8 @@ type ptyLaunchSpec struct {
 	noSandbox bool
 	denyVars  []string
 	// customLauncher runs the capture script as the launcher, instead of
-	// `{{self}} sandbox run`, the way a nono launcher is configured.
+	// `{{self}} sandbox run`, the way a custom external launcher is
+	// configured.
 	customLauncher bool
 	// openCodeVersion, when set, names the inner stand-in opencode and makes
 	// it answer --version with this version, so omac classifies it.
@@ -240,9 +238,6 @@ func launchForPTYSocketDir(t *testing.T, command string, spec ptyLaunchSpec) pty
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("OPENCODE_PTY_SOCKET_DIR", "/host/value")
-	// Clear the cache-root gate: the default root under t.TempDir sits
-	// inside the darwin baseline's temp tree on macOS.
-	outsideBaselineCacheHome(t)
 
 	argsPath := filepath.Join(t.TempDir(), "args")
 	envPath := filepath.Join(t.TempDir(), "env")

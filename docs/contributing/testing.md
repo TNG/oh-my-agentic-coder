@@ -44,16 +44,30 @@ go test -v -run TestIntegrationUsabilityMatrix ./internal/sandboxrun/ | grep MAT
 
 Terminal resize on Linux is covered at two levels, because bwrap detaches the sandboxed program from the terminal and omac has to pass resize notifications (`SIGWINCH`) on by itself. The tests in `internal/sandboxrun/resize_integration_linux_test.go` run a small shell script that prints the window size on every resize. They start it inside a pseudo-terminal, through `omac sandbox run` and through `omac start`, resize the terminal and check that the new size arrives. The E2E stage `resize` (below) does the same with the real OpenCode interface.
 
+Restoring the terminal after the harness exits (raw mode, mouse and focus reports) is tested with fakes in `internal/sandbox/termreset_unix_test.go`, which run on macOS, Linux and the BSDs. The test with a real pseudo-terminal, `internal/sandbox/termreset_linux_test.go`, runs on Linux only.
+
 A test that needs a compiled binary, such as `omac` or a fake sidecar, builds it with `testbuild.Omac(t)` or `testbuild.Binary(t, …)` from `internal/testbuild`, so the build also works in a checkout that `git` refuses. A guard test flags direct `os/exec` calls with literal `go build` or `go install` arguments.
 
 Runtime skipping is a separate mechanism: some facade and serve tests are compiled everywhere but skip themselves at runtime when they cannot open a loopback TCP port or Unix socket (e.g. on locked-down CI runners), and these do show up as skipped in the test output. Security tests in the migrated packages do not skip on a missing loopback capability: `sectest` fails instead, so the capability cannot read as the property holding. In a sandbox that denies loopback, they run with `go test -skip 'TestSecurity' ./internal/config ./internal/facade ./internal/netproxy`. `internal/cli` and `internal/e2e` are not migrated yet: they need a host run, and a loopback-less run there can still skip a security test.
 
-Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and a socket path may be at most about 100 characters long. Inside an omac sandbox the temporary folder's path is too long, so these tests fail with `bind: invalid argument`. Run them with a short `TMPDIR` in the checkout:
+Some `internal/cli` tests run a real `omac start`, for example `TestLaunchReportsRefusalsOnce`. omac creates its Unix socket below `$TMPDIR`, and on macOS a socket path may be at most 104 bytes long. When `$TMPDIR` is too long for that, as inside an omac sandbox, the `internal/cli` tests move `TMPDIR` to a new folder in `/tmp` for their run. Where `/tmp` is not writable either, these tests skip locally and fail in CI. To run them anyway, set a short `TMPDIR` yourself, for example a folder in a checkout with a short path:
 
 ```bash
 mkdir -p .t && TMPDIR=$PWD/.t go test ./internal/cli/
 rm -rf .t
 ```
+
+Other tests depend on the machine in the same way, and skip locally but fail in CI (`testenv.SkipOrFailCI`) when it lacks what they need:
+
+- Tests that start a server on `127.0.0.1` call `testenv.RequireLoopback`. Security tests call `sectest.RequireLoopbackListener` instead, which fails everywhere (see above).
+- Tests that need a short folder outside every sandbox's write grants create it with `testenv.ShortTmpDir`, which needs a writable `/tmp`.
+- The macOS sandbox integration tests in `internal/sandboxrun` first check that `sandbox-exec` can apply a profile. It cannot inside another sandbox, and a test would then pass for the wrong reason: a command that never ran also looks denied.
+- Tests that run `git` add `testenv.GitEnv()` to its environment, so your own git config cannot change the result.
+
+Two more limits apply inside an omac session on macOS:
+
+- macOS refuses to start a sandbox inside another one. The `TestIntegration*` tests in `internal/sandboxrun` then fail with `sandbox_apply: Operation not permitted`, or are skipped. Run them in a host terminal, or let CI run them.
+- The session cannot write your per-user temp and cache directory, where a real launch creates the session's temp and cache folder. The unit tests of `internal/cli` and `internal/sandboxrun` therefore create those folders below a test folder (`createPrivateTemp`, replaced in each package's `TestMain`). Two kinds of test need the real directories and fail with `mkdir …: operation not permitted`: many of the `TestIntegration*` tests above, and the cases of `TestOpenCodeProjectDiscoveryDeniedLaunch` that start a sandboxed session, because they run a built `omac`.
 
 Two Linux sandbox integration tests (`TestIntegrationProtectedMaskedUnderGrant`, `TestIntegrationOverrideDenyGrantsAccess` in `internal/sandboxrun/`) grant a staged temporary home directory, then check that sensitive folders (`~/.ssh`, `~/.aws`, `~/.azure`, …) are still hidden inside the sandbox. Staging the home keeps the broad grant a small scan root and avoids depending on which home paths happen to exist on the machine.
 
@@ -113,6 +127,15 @@ The `shell` test is not part of the stage table. It makes three `echo hi` calls 
 
 ```bash
 go test -tags=e2e -run TestOpenCodeShellCallDoesNotStall -v ./internal/e2e/
+```
+
+Two more tests check the `workdir` data scope, in which every workdir keeps its own [application data](../configuration.md#application-data). They need no credentials, but network access, `bun` and `npm` to install OpenCode and Claude Code.
+
+- `TestE2EWorkdirData` checks which data folders the agent can reach, and that a workdir finds its data again, for example after a restart. The part that chats with a real OpenCode runs on Linux only.
+- `TestE2EOpenCodeRecovery` checks that an OpenCode service in one workdir does not take over a running task of another. It runs on Linux only.
+
+```bash
+go test -tags=e2e -run 'TestE2EWorkdirData|TestE2EOpenCodeRecovery' -v ./internal/e2e/
 ```
 
 **For the `llm` stage:** credentials are read from environment variables at runtime — `internal/e2e/versions.go` declares which variable names, and `.github/workflows/e2e.yml` wires them from GitHub Actions encrypted secrets. When running tests locally, you supply credentials through your own shell environment.

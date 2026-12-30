@@ -88,8 +88,10 @@ func TestDoctorSpawnGateAllClear(t *testing.T) {
 	if err := skilltrust.Approve("fine", bundleHashOf(t, d), d); err != nil {
 		t.Fatal(err)
 	}
+	// A registered skill whose folder is gone is not counted as approved.
 	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
-		{Name: "fine", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "fine")}}}
+		{Name: "fine", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "fine")},
+		{Name: "deleted", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "deleted")}}}
 	if err := registry.Save(workdir, reg); err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +123,17 @@ func TestDoctorSpawnGateSilentWithoutSkills(t *testing.T) {
 func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 	isolateHome(t)
 	workdir := stageWorkdir(t, "gone")
+	// An omac.yaml that is a symlink cannot be hashed for approval, for root
+	// as well; file permissions would not stop root from reading.
+	symlinked := filepath.Join(workdir, ".opencode", "skills", "symlinked")
+	manifestDir := t.TempDir()
+	writeSidecarManifest(t, manifestDir, "symlinked")
+	if err := os.MkdirAll(symlinked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(manifestDir, "omac.yaml"), filepath.Join(symlinked, "omac.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	gone := filepath.Join(workdir, ".opencode", "skills", "gone")
 	writeSidecarManifest(t, gone, "gone")
 	h := bundleHashOf(t, gone)
@@ -133,7 +146,7 @@ func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 	}
 	reg := &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
 		{Name: "gone", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "gone")},
-		{Name: "vanished", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "vanished")},
+		{Name: "symlinked", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "symlinked")},
 	}}
 	if err := registry.Save(workdir, reg); err != nil {
 		t.Fatal(err)
@@ -153,8 +166,154 @@ func TestDoctorReportsMissingSnapshotAndUncheckable(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "vanished") && strings.Contains(line, "omac register") {
+		if strings.Contains(line, "symlinked") && strings.Contains(line, "omac register") {
 			t.Errorf("an uncheckable skill must not be told to re-register: %q", line)
 		}
+	}
+}
+
+// A skill whose folder was deleted gets one warning that names a working
+// deregister command, not a failure plus a contradicting approval warning.
+func TestDoctorReportsVanishedSkillOnce(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	if err := registry.Save(workdir, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "local", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "local")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "global", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "global")}}}); err != nil {
+		t.Fatal(err)
+	}
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = workdir
+	code := runDoctor([]string{}, env)
+	drain()
+	out := outBuf.String()
+	for _, want := range []string{
+		"the next omac start for opencode removes the registration, or run: omac deregister local --harness opencode\n",
+		"the next omac start or omac serve removes the registration, or run: omac deregister global --harness opencode --global\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"[fail]", "skill approvals"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("doctor output contains %q for a vanished skill:\n%s", unwanted, out)
+		}
+	}
+	if code != ExitOK {
+		t.Errorf("exit = %d, want ExitOK: the next launch removes the registration", code)
+	}
+}
+
+// With one skill name registered for two harnesses and one copy deleted, the
+// deregister command doctor prints removes the deleted copy, not the live one.
+func TestDoctorDeregisterHintKeepsOtherHarnessCopy(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	live := filepath.Join(workdir, ".claude", "skills", "dup")
+	if err := os.MkdirAll(live, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, live, "dup")
+	if err := registry.Save(workdir, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: filepath.Join(".claude", "skills", "dup")},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "dup")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = workdir
+	_ = runDoctor([]string{}, env)
+	drain()
+	out := outBuf.String()
+	hint := deregisterHint(t, out, "or run: ")
+
+	env, _ = captureEnv(t, workdir)
+	if code := runDeregister(strings.Fields(hint), env); code != ExitOK {
+		t.Fatalf("omac deregister %s: exit = %d", hint, code)
+	}
+	reg, err := registry.Load(workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg.Registered) != 1 || reg.Registered[0].Harness != "claude-code" {
+		t.Errorf("after omac deregister %s, registry = %+v, want only the live claude-code entry", hint, reg.Registered)
+	}
+}
+
+// deregisterHint returns the arguments of the first `omac deregister` command
+// that out prints after label.
+func deregisterHint(t *testing.T, out, label string) string {
+	t.Helper()
+	_, hint, found := strings.Cut(out, label+"omac deregister ")
+	if !found {
+		t.Fatalf("no deregister hint after %q:\n%s", label, out)
+	}
+	hint, _, _ = strings.Cut(hint, "\n")
+	return hint
+}
+
+// doctor shows one copy per skill name, the one a launch loads. A deleted copy
+// behind it still gets its warning: here the OpenCode copy of "dup" behind the
+// Claude Code copy, and the user-global "shadowed" behind the project's.
+func TestDoctorReportsVanishedSkillBehindLiveCopyOfSameName(t *testing.T) {
+	isolateHome(t)
+	workdir := stageWorkdir(t, "shadowed")
+	writeSidecarManifest(t, filepath.Join(workdir, ".opencode", "skills", "shadowed"), "shadowed")
+	if err := registry.Save(workdir, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "shadowed", Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", "shadowed")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	configHome := os.Getenv("XDG_CONFIG_HOME")
+	liveDup := filepath.Join(configHome, "claude", "skills", "dup")
+	if err := os.MkdirAll(liveDup, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSidecarManifest(t, liveDup, "dup")
+	if err := registry.SaveGlobal(&registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "dup", Harness: "claude-code", SkillDir: liveDup},
+		{Name: "dup", Harness: "opencode", SkillDir: filepath.Join(configHome, "opencode", "skills", "dup")},
+		{Name: "shadowed", Harness: "opencode", SkillDir: filepath.Join(configHome, "opencode", "skills", "shadowed")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = workdir
+	_ = runDoctor([]string{}, env)
+	drain()
+	out := outBuf.String()
+	for _, want := range []string{
+		"the next omac start or omac serve for opencode removes the registration, or run: omac deregister dup --harness opencode --global\n",
+		"the next omac start or omac serve for opencode removes the registration, or run: omac deregister shadowed --harness opencode --global\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A project registration that points outside the project is still removed
+// from the project's registry: the command doctor prints must not select the
+// user-global one.
+func TestDoctorDeregisterHintStaysInTheLayerOfTheEntry(t *testing.T) {
+	isolateHome(t)
+	workdir := t.TempDir()
+	if err := registry.Save(workdir, &registry.Registry{Version: registry.SchemaVersion, Registered: []registry.Entry{
+		{Name: "outside", Harness: "opencode", SkillDir: filepath.Join(t.TempDir(), "outside")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	env, outBuf, _, drain := newPipeEnv(t, "")
+	env.Workdir = workdir
+	_ = runDoctor([]string{}, env)
+	drain()
+	want := "the next omac start removes the registration, or run: omac deregister outside --harness opencode\n"
+	if out := outBuf.String(); !strings.Contains(out, want) {
+		t.Errorf("doctor output missing %q:\n%s", want, out)
 	}
 }

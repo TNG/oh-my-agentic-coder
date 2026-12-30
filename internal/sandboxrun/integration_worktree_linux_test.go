@@ -12,6 +12,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/osinfo"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 	"github.com/TNG/oh-my-agentic-coder/internal/testbuild"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // TestIntegrationWorktreeHooksRunButNotWritable is the Linux bwrap
@@ -20,10 +21,8 @@ import (
 // commit succeeds, yet the shared hooks dir is NOT writable — so the agent
 // can't plant a hook that runs un-sandboxed on the host's next commit.
 //
-// Repo under $HOME on purpose: t.TempDir() lives under $TMPDIR, which the
-// sandbox baseline grants WRITE — that blanket temp-write would mask the
-// read-only hooks grant and make the write-denied assertion a false pass.
-// $HOME is read-only baseline, so only the explicit git grants apply.
+// The repo lies under $HOME, which no baseline grants, so only the explicit
+// git grants apply.
 func TestIntegrationWorktreeHooksRunButNotWritable(t *testing.T) {
 	requireBwrap(t)
 	if _, err := exec.LookPath("git"); err != nil {
@@ -80,6 +79,7 @@ func TestIntegrationWorktreeHooksRunButNotWritable(t *testing.T) {
 	}
 	c := exec.Command("git", "log", "-1", "--format=%B")
 	c.Dir = wt
+	c.Env = append(os.Environ(), testenv.GitEnv()...)
 	msg, err := c.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git log: %v\n%s", err, msg)
@@ -273,6 +273,7 @@ func TestIntegrationWorktreeKnownLimitations(t *testing.T) {
 	}
 	c := exec.Command("git", "rev-parse", "--verify", "feature")
 	c.Dir = repo
+	c.Env = append(os.Environ(), testenv.GitEnv()...)
 	if err := c.Run(); err != nil {
 		t.Errorf("feature ref missing after failed branch -d — corruption: %v", err)
 	}
@@ -280,6 +281,7 @@ func TestIntegrationWorktreeKnownLimitations(t *testing.T) {
 	// 4. fsck clean after all sandboxed ops.
 	c = exec.Command("git", "fsck", "--full")
 	c.Dir = repo
+	c.Env = append(os.Environ(), testenv.GitEnv()...)
 	if fsckOut, ferr := c.CombinedOutput(); ferr != nil {
 		t.Errorf("fsck failed after sandboxed ops: %v\n%s", ferr, fsckOut)
 	}
@@ -362,6 +364,7 @@ func TestIntegrationWorktreeLandlockCombined(t *testing.T) {
 	// Verify the commit landed.
 	c := exec.Command("git", "log", "-1", "--format=%s")
 	c.Dir = wt
+	c.Env = append(os.Environ(), testenv.GitEnv()...)
 	msg, err := c.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git log: %v\n%s", err, msg)

@@ -5,6 +5,8 @@ description: Commonly used omac subcommands and flags
 
 This page covers the most commonly used subcommands and flags. Run `omac --help` for a list of all subcommands, and `omac <subcommand> --help` for the full flag list of any subcommand.
 
+If `OMAC_HIDDEN_CONFIG_DIRS` indicates that the sandbox hides omac's configuration, most commands exit 4 and ask you to rerun them from a host terminal. `version`, `manifest`, `sandbox stage2`, and help requests are exempt. Only `omac sandbox run` sets this diagnostic hint; it is not a security boundary.
+
 ## Global flags
 
 | Flag | Description |
@@ -17,7 +19,7 @@ This page covers the most commonly used subcommands and flags. Run `omac --help`
 
 ### omac start
 
-Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. After the session ends, prints a hint with a session ID you can use to resume with `omac continue -s <id>`.
+Starts skill sidecars and launches the harness (agent CLI) inside the OS sandbox. When a session ends, omac prints the command that resumes it, for harnesses that support it. If it cannot tell which OpenCode session was the main one, it suggests `omac resume`, where you choose the session yourself.
 
 Refuses to start if any skill in the workdir is unregistered, its source files have changed since registration (review and run `omac register` again to fix), or a required config field cannot be resolved.
 
@@ -28,8 +30,9 @@ omac start claude       # specific harness
 
 | Flag | Default | Description |
 |---|---|---|
-| `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended), `nono` (deprecated), `nono-netprofile` (deprecated), `no-sandbox-debug` (removes all isolation, debug only). |
+| `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended) or `no-sandbox-debug` (removes all isolation, debug only). |
 | `--no-sandbox` | false | Run the harness without sandboxing. Removes all isolation — debug use only. |
+| `--data-scope <scope>` | global | Which data folder (`XDG_DATA_HOME`) the agent gets, whatever the harness. OpenCode keeps its chats, logins and logs there, and in the `workdir` scope also its prompt history. `global` uses one folder for all workdirs, `workdir` gives each workdir a folder of its own. `workdir` is not possible with `--no-sandbox`. See [Application data](../configuration.md#application-data). |
 | `--ephemeral-cache` | false | Use a temporary cache deleted when the session ends. Use this for a clean build environment or when you do not want the agent's package downloads to persist. |
 | `--cache-scope <scope>` | workdir | Which cache to use for the agent's package downloads (npm, pip, cargo, etc.). `global` shares one cache across all your projects, `config` shares it across projects using the same config file, `workdir` gives each project its own isolated cache. See [Cache](../advanced/cache.md). |
 | `--open-port <port>` | — | Allow the sandboxed process to bind and connect on this local TCP port (repeatable) for this session only. Useful for a local dev server or an MCP server the harness talks to. To make it permanent, use `network.open_port` in the grants file — see [Opening a port](../configuration.md#opening-a-port). |
@@ -52,7 +55,8 @@ cd ~/my-project && omac serve --for-opencode-desktop
 |---|---|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--workdir <dir>` | — | Activate this directory immediately at startup, so skills are ready as soon as a client connects. Without it, a directory is activated when a client (the OpenCode plugin, or a hook of another harness) asks for it. With `--for-opencode-desktop`, `--workdir` must name the current folder. |
 | `--root <dir>` | — | Only allow directories under this path to be activated (repeatable). For example, `--root ~/work --root ~/personal` restricts activation to those two trees. If not set, any directory can be activated.                                       |
-| `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server and folder in OpenCode Desktop (1.x and 2.x) until `omac serve` stops. See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
+| `--for-opencode-desktop` | false | Serve the current folder like `omac start`, on the first free port from 4096 to 4195 with a password, and list the server in OpenCode Desktop until `omac serve` stops (from Desktop 2.6.4 on through omac's Desktop plugin, which it installs). See [Serve mode](../advanced/serve-mode.md#listing-the-project-in-opencode-desktop-automatically). |
+| `--data-scope <scope>` | global | Which data folder (`XDG_DATA_HOME`) the agent gets, whatever the harness. OpenCode keeps its chats, logins and logs there, and in the `workdir` scope also its prompt history. `workdir` gives each workdir a folder of its own and needs `--for-opencode-desktop`. See [Application data](../configuration.md#application-data). |
 | `--skip-unregistered` | false | Start even if user-global skills are unregistered, changed since registration, or have a broken `omac.yaml`. omac lists each with the command that fixes it, and they do not run until you register them. Skills in a project never stop `omac serve`. A changed skill whose files match a version you approved earlier runs that version with a warning. |
 
 | Environment variable | Description |
@@ -80,16 +84,19 @@ skills stored in that directory. Add `~/.agents` to the profile's
 
 ### omac continue
 
-Re-enters the most recent session for this workdir or a session with a certain ID (omac prints an `omac continue -s <id>` hint when a session ends).
+Re-enters the most recent session for this workdir or the session with the specified ID.
 
 ```bash
-omac continue              # most recent session
-omac continue -s <id>      # specific session by ID
+omac continue                        # most recent session
+omac continue -s <id>                # specific session by ID
+omac continue --data-scope workdir   # most recent session in this workdir's own data
 ```
+
+`omac continue` and `omac resume` take the same `--data-scope` flag as `omac start`; pass the same scope you started with. For OpenCode they find only main sessions started in exactly this workdir, not in a subfolder.
 
 ### omac resume
 
-Use this when you want to choose from a list of past sessions rather. Shows a numbered picker of recent sessions for the active workdir.
+Use this when you want to choose from a list of past sessions rather than continue the most recent one. Shows a numbered picker of recent sessions for the active workdir.
 
 ---
 
@@ -131,12 +138,19 @@ Removes a skill's registration. Source files are kept on disk. After deregisteri
 
 ```bash
 omac deregister <skill>
-omac deregister <skill> --purge-secrets   # also remove secrets from the keychain
+omac deregister <skill> --purge-secrets --purge-fields --purge-defaults   # also delete its stored secrets and settings
+omac deregister --prune                                                   # remove the registrations of deleted skills
 ```
 
 | Flag | Default | Description |
 |---|---|---|
+| `--global` | false | Remove the registration of a user-global skill. |
+| `--harness <name>` | — | Remove only the registration for this harness. Use it when one skill name is registered for several harnesses. |
 | `--purge-secrets` | false | Also delete the skill's secrets from the keychain. |
+| `--purge-fields` | false | Also delete the skill's stored settings. |
+| `--purge-defaults` | false | Also delete the secrets and settings omac remembered as defaults for this skill. |
+| `--prune` | false | Remove every registration whose skill folder was deleted. Takes no `<skill>`. |
+| `--yes` | false | Do not ask before deleting the folder of a skill that is not registered. |
 
 For all flags: `omac deregister --help`.
 
@@ -146,8 +160,10 @@ Shows registered skills, their mount points, and whether the sidecar binary is p
 
 ```bash
 omac list
-omac list --all   # include stale registrations whose directory has been deleted
+omac list --all   # also show registrations whose skill was deleted or whose omac.yaml cannot be used
 ```
+
+Below the table, `omac list` names each registration whose skill folder was deleted, with the `omac deregister` command that removes it. `omac deregister --prune` removes all of them at once. A registration whose `omac.yaml` cannot be used is named there too, with the cause.
 
 ### omac secrets
 
@@ -164,7 +180,7 @@ omac secrets import <skill> --from <file>      # set multiple secrets from a KEY
 
 ### omac approvals
 
-A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these from a host terminal, outside the sandbox:
+A skill can ask you before the agent calls one of its routes (see [approvals](../skills/authoring.md#approvals-which-routes-run-without-asking)). When you answer "Allow always" in that dialog, omac stores the answer on the host. Run these outside the session:
 
 ```bash
 omac approvals list         # each stored answer: id, skill, route, project, date
@@ -227,7 +243,7 @@ omac cache clear --all  # remove all caches not currently in use
 
 ### omac desktop
 
-Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; entries you added yourself are never touched. Reload the Desktop window afterwards.
+Removes servers that `omac serve --for-opencode-desktop` listed in OpenCode Desktop but whose `omac serve` no longer runs, for example after `kill -9` or a crash. An entry is removed only when nothing answers on its port or another program does; an entry whose port still answers but has not been renewed for over 45 seconds is kept with a warning so you can stop that OpenCode process and run cleanup again. Entries you added yourself are never touched. Desktop 2.6.4 and later drop the entries within seconds; reload the window of versions up to 2.5 afterwards.
 
 ```bash
 omac desktop cleanup            # remove stale entries

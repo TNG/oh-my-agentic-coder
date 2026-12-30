@@ -18,6 +18,7 @@ import (
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 // fakeVersionBinary writes an executable sh script that prints script as its --version output.
@@ -299,7 +300,6 @@ func TestStartPassesHostSandboxLogToLauncher(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	stateHome := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", stateHome)
-	outsideBaselineCacheHome(t)
 	workdir := t.TempDir()
 	stageBuiltinLauncher(t, home)
 
@@ -330,7 +330,7 @@ func TestStartPassesHostSandboxLogToLauncher(t *testing.T) {
 
 // TestStartDoesNotPassSandboxLogToOpaqueLauncher pins the native-only
 // contract: --sandbox-log belongs to `omac sandbox run`; an external
-// launcher such as nono rejects it.
+// launcher rejects it.
 func TestStartDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	shortTmp := shortTmpDir(t)
 	t.Setenv("XDG_RUNTIME_DIR", shortTmp)
@@ -339,7 +339,6 @@ func TestStartDoesNotPassSandboxLogToOpaqueLauncher(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	outsideBaselineCacheHome(t)
 	workdir := t.TempDir()
 
 	argsPath := filepath.Join(t.TempDir(), "args")
@@ -709,6 +708,7 @@ func writeRegistration(t *testing.T, stateDir string, port, pid int, password st
 var fastServiceCheck = serviceCheck{Poll: 20 * time.Millisecond, Grace: 300 * time.Millisecond, Window: 500 * time.Millisecond}
 
 func TestVerifyService(t *testing.T) {
+	testenv.RequireLoopback(t)
 	t.Run("own service proven", func(t *testing.T) {
 		port := fakeOpenCodeService(t, "pw", 4321)
 		pin := &openCodeServicePin{Port: port, StateDir: t.TempDir()}

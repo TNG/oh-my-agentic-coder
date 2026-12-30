@@ -22,7 +22,7 @@ func runDesktop(args []string, env *Env) int {
 	switch verb {
 	case "cleanup":
 		return runDesktopCleanup(rest, env)
-	case "--help", "-h", "help":
+	case "--help", "-h":
 		printDesktopUsage(env.Stdout)
 		return ExitOK
 	default:
@@ -41,9 +41,12 @@ Usage:
 cleanup removes the servers omac serve --for-opencode-desktop listed in
 OpenCode Desktop whose omac serve no longer runs, e.g. after kill -9 or a
 crash: nothing answers on its port, or another program does. A server that
-answers slowly or with an error is kept. Entries you added yourself are
+answers slowly or with an error is kept. A server that answers whose entry
+has not been renewed for over 45 seconds is kept with a warning: stop that
+OpenCode process, then run cleanup again. Entries you added yourself are
 never touched. --dry-run only reports.
-Reload the Desktop window afterwards.`)
+OpenCode Desktop 2.6.4 and later drop the removed servers within seconds;
+reload the window of versions up to 2.5 afterwards.`)
 }
 
 func runDesktopCleanup(args []string, env *Env) int {
@@ -82,12 +85,25 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		}
 		return err
 	}
-	removed := 0
-	for _, s := range servers {
+	probes := make([]projectProbe, len(servers))
+	runningURL := map[string]bool{}
+	for i, s := range servers {
 		_, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
+		probes[i] = res
+		if res == probeFound {
+			runningURL[s.URL] = true
+		}
+	}
+	removed := 0
+	for i, s := range servers {
+		res := probes[i]
 		var reason string
 		switch res {
 		case probeFound:
+			if s.HeartbeatStale() {
+				fmt.Fprintf(out, "kept     %q (%s): answers, but its omac serve has not renewed the entry for over 45 seconds. omac serve may have been killed while OpenCode still runs on that port; stop that OpenCode process, then run cleanup again\n", s.Name, s.URL)
+				continue
+			}
 			fmt.Fprintf(out, "kept     %q (%s): running\n", s.Name, s.URL)
 			continue
 		case probeUnclear, probeNoProject:
@@ -96,7 +112,11 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		case probeNoAnswer:
 			reason = "nothing answers there"
 		case probeNotOurs:
-			reason = "another program answers there"
+			if runningURL[s.URL] {
+				reason = "replaced by another omac serve on that port"
+			} else {
+				reason = "another program answers there"
+			}
 		}
 		if dryRun {
 			fmt.Fprintf(out, "stale    %q (%s): %s\n", s.Name, s.URL, reason)
@@ -110,7 +130,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun bool
 		fmt.Fprintf(out, "removed  %q (%s): %s\n", s.Name, s.URL, reason)
 	}
 	if removed > 0 {
-		fmt.Fprintln(out, "Reload the OpenCode Desktop window (Cmd+R, or Ctrl+R on Linux) to see the change.")
+		fmt.Fprintln(out, "OpenCode Desktop 2.6.4 and later drop the removed servers within seconds; in versions up to 2.5, reload the window (Cmd+R, or Ctrl+R on Linux) to see the change.")
 	}
 	return err
 }

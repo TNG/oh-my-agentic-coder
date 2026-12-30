@@ -1,0 +1,13 @@
+id = "omac"
+name = "omac"
+version = "1.0.0"
+contract = "1.22"
+description = "Lists the OpenCode servers that omac serve --for-opencode-desktop runs."
+app = "app.js"
+capabilities = ["servers"]
+homepage = "https://github.com/TNG/oh-my-agentic-coder"
+license = "Apache-2.0"
+
+# Server keys whose folder the window half opened once (init.js).
+[[stores]]
+name = "opened"

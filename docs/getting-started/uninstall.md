@@ -3,7 +3,7 @@ title: Uninstall
 description: Remove omac and everything it wrote to your machine.
 ---
 
-Removing the omac package only deletes the `omac` program. Your settings, logs, caches and stored secrets stay behind. This page shows how to remove them too.
+Removing the omac package only deletes the `omac` program. Your settings, logs, caches, chats and stored secrets stay behind. This page shows how to remove them too.
 
 Which files exist depends on your OS and on the harnesses you used. A harness is the coding agent omac runs, for example OpenCode or Claude Code. [Where omac writes files](#where-omac-writes-files) lists every location and when it is created, so you only need to clean up the parts that apply to you.
 
@@ -62,7 +62,7 @@ Go through the sections below and delete what applies to you:
 2. Your OS: [Linux](#linux) or [macOS](#macos)
 3. Every harness you used: [OpenCode](#opencode), [Claude Code](#claude-code), or [other harnesses](#other-harnesses)
 
-Deleting these files is safe once no omac session is running.
+Delete these files only when no omac session is running. If you used the `workdir` data scope and want to keep those chats, keep `~/.local/share/omac`.
 
 ## Where omac writes files
 
@@ -75,18 +75,26 @@ omac's own folders:
 | `~/.config/omac` | Your settings: globally registered skills, their configuration and approvals, sandbox profiles, preferences | on first use |
 | `~/.cache/omac` | Packages (npm, pip, cargo, ...) that tools downloaded inside the sandbox, kept apart from your normal caches. See [Tool cache](../advanced/cache.md). | on the first session |
 | `~/.local/state/omac` | The sandbox log, `sandbox.log` (on Linux also the audit log and session files, see [Linux](#linux)) | when omac first logs something |
+| `~/.local/share/omac` | What agents stored for each project in the `workdir` data scope, such as OpenCode's chats and provider logins. In the default scope it stays empty. See [Application data](../configuration.md#application-data). | on the first session that uses that scope; on Linux also when your sandbox profile grants a folder above it |
 
 ```bash
 rm -rf ~/.config/omac ~/.cache/omac ~/.local/state/omac
 ```
 
-If you set one of these variables, omac uses a different folder. Delete it too:
+The next command permanently deletes what agents stored in `~/.local/share/omac`, including OpenCode's chats and provider logins. If you skip it to keep the chats, the logins stay on disk too:
+
+```bash
+rm -rf ~/.local/share/omac
+```
+
+If you set one of these variables, omac uses a different folder. Delete it too, but keep `$XDG_DATA_HOME/omac` if you want to keep your chats:
 
 | Variable | Folder | Replaces |
 |---|---|---|
 | `XDG_CONFIG_HOME` | `$XDG_CONFIG_HOME/omac` | `~/.config/omac` |
 | `XDG_CACHE_HOME` | `$XDG_CACHE_HOME/omac` | `~/.cache/omac` |
 | `XDG_STATE_HOME` | `$XDG_STATE_HOME/omac` | `~/.local/state/omac`, and on macOS `~/Library/Logs/omac` |
+| `XDG_DATA_HOME` | `$XDG_DATA_HOME/omac` | `~/.local/share/omac` |
 
 **Keychain:** secrets of skills, stored under names starting with `omac/`. See [step 1](#1-remove-your-skills-secrets).
 
@@ -113,9 +121,11 @@ The general command above already deletes `~/.local/state/omac`.
 |---|---|
 | `~/Library/Logs/omac/audit` | The audit log: what the sandbox allowed and blocked. `omac diagnose` reads it. If `XDG_STATE_HOME` is set, it is in `$XDG_STATE_HOME/omac/audit` instead. |
 | `$TMPDIR/omac` | Temporary files of running sessions. macOS clears this folder by itself. |
+| `omac-sandbox-tmp-*` in your per-user temp and cache directory, `omac-shims-*` in the temp directory | The temp and cache folder of each session, and the folder of its `mktemp` wrapper. omac deletes them when the session ends, and macOS clears the temp directory by itself. A cache folder stays behind if omac was killed, was interrupted while it started a session, or could not delete it. |
 
 ```bash
 rm -rf ~/Library/Logs/omac
+find "$(getconf DARWIN_USER_CACHE_DIR)" -maxdepth 1 -name 'omac-sandbox-tmp-*' -exec rm -rf {} +
 ```
 
 ### Harness folders
@@ -135,6 +145,25 @@ Every harness gets a copy of the built-in skill `omac-write-a-skill`, which help
 ```bash
 rm -rf ~/.config/opencode/skills/omac-write-a-skill
 rm -f ~/.config/opencode/plugins/omac-multidir.ts
+```
+
+#### OpenCode Desktop 2.6 and later
+
+`omac serve --for-opencode-desktop` installs a Desktop plugin into the Desktop's data folder: `~/Library/Application Support/rune-opencode.stable` on macOS, `~/.local/share/rune-opencode.stable` (or `$XDG_DATA_HOME/rune-opencode.stable`, and `~/.config/rune-opencode.stable` / `$XDG_CONFIG_HOME/rune-opencode.stable` if present) on Linux. The `rune-opencode.beta` and `rune-opencode` folders of the beta app and of development builds may hold the same.
+
+| Location in the data folder | What is in it |
+|---|---|
+| `plugins/omac` | omac's Desktop plugin, which lists the servers of `omac serve --for-opencode-desktop` |
+| `plugin-data/omac` | The plugin's list of running servers, with their passwords |
+
+Quit OpenCode Desktop, then remove both:
+
+```bash
+# macOS (repeat for rune-opencode.beta / rune-opencode if you used them)
+rm -rf ~/Library/Application\ Support/rune-opencode.stable/plugins/omac ~/Library/Application\ Support/rune-opencode.stable/plugin-data/omac
+
+# Linux
+for d in ~/.local/share/rune-opencode* ~/.config/rune-opencode*; do rm -rf "$d/plugins/omac" "$d/plugin-data/omac"; done
 ```
 
 #### Claude Code

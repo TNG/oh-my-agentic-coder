@@ -38,5 +38,7 @@ After running `omac setup`, these skills appear in `omac list`:
 |---|---|---|
 | `omac register <skill>` | Prompts for API keys and settings; stores them in the OS keychain. | — |
 | `omac list` | Shows registered skills and whether they are active. | — |
-| `omac deregister <skill>` | Removes a skill and deletes its stored secrets. | `--global` for user-global skills |
+| `omac deregister <skill>` | Removes a skill's registration. Its stored secrets and settings stay unless you purge them, see below. | `--global` for user-global skills |
+
+To remove a skill completely, run `omac deregister <skill> --purge-secrets --purge-fields --purge-defaults` (with `--global` for a user-global skill) before you delete its folder. If the folder is already gone, the same command still works until omac removes the registration by itself. That happens at the next `omac start` for the skill's harness. For a user-global skill it also happens when `omac serve` for that harness starts or reloads its global skills. A running `omac serve` reloads them after commands such as `omac register`, `omac deregister` and `omac secrets set`. From then on its stored secrets and settings stay. So to purge more than one deleted skill, stop `omac serve` first.
 

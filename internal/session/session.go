@@ -1,15 +1,14 @@
 // Package session enumerates an inner harness's prior sessions for the
 // current workdir, powering `omac resume`. Each supported harness exposes
 // sessions differently, so listing dispatches on the harness's
-// config.SessionListKind:
+// config.SessionListKind; for example Claude Code's sessions are read from
+// ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl. OpenCode's sessions
+// live in the database the launch chooses, so List does not read them;
+// ReadOpenCode does.
 //
-//   - OpenCode: parse `opencode session list --format json`.
-//   - Claude Code: read ~/.claude/projects/<encoded-cwd>/<session-id>.jsonl.
-//
-// All listing is best-effort: a missing harness CLI, a missing session store,
-// or unparseable state yields an empty list (or ErrUnsupported when the
-// harness declares no listing strategy), never a hard failure that would
-// block the user.
+// All listing is best-effort: a missing session store or unparseable state
+// yields an empty list (or ErrUnsupported when the harness declares no
+// listing strategy), never a hard failure that would block the user.
 package session
 
 import (
@@ -18,11 +17,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -40,8 +36,9 @@ type Session struct {
 }
 
 // ErrUnsupported is returned when the harness declares no way to list
-// sessions (nil Session block or config.SessionListNone). Continue may still
-// work even when listing does not.
+// sessions (nil Session block or config.SessionListNone), and for OpenCode,
+// whose sessions List does not read. Continue may still work even when
+// listing does not.
 var ErrUnsupported = errors.New("session listing not supported for this harness")
 
 // validSessionID reports whether id is safe to splice into a harness argv.
@@ -67,39 +64,22 @@ func validSessionID(id string) bool {
 	return true
 }
 
-// runner runs a command in dir ("" = the current directory) and returns its
-// stdout. Swappable in tests.
-type runner func(dir, name string, args ...string) ([]byte, error)
-
-// execRunner is the production runner: it shells out to the named binary.
-func execRunner(dir, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
-	return cmd.Output()
-}
-
 // List returns harness's prior sessions for workdir, most-recent first.
 // workdir SHOULD be absolute; it is cleaned before comparison.
 func List(h config.Harness, workdir string) ([]Session, error) {
-	return list(h, workdir, execRunner, claudeProjectsRoot(h), opencodeDBPath(), codexSessionsRoot(h), copilotDBPath(h), copilotStateDir(h), piSessionsRoot(h), codewhaleDBPath(h))
+	return list(h, workdir, claudeProjectsRoot(h), codexSessionsRoot(h), copilotDBPath(h), copilotStateDir(h), piSessionsRoot(h), codewhaleDBPath(h))
 }
 
-// list is the testable core: callers inject the command runner, the Claude
-// projects root, the opencode SQLite db path, the codex sessions root, the
-// copilot SQLite db path, the copilot session-state dir (yaml fallback),
-// and the pi sessions root.
-func list(h config.Harness, workdir string, run runner, claudeRoot, ocDBPath, codexRoot, copilotDB, copilotState, piRoot, codewhaleDB string) ([]Session, error) {
+// list is the testable core: callers inject the Claude projects root, the
+// codex sessions root, the copilot SQLite db path, the copilot session-state
+// dir (yaml fallback), the pi sessions root and the codewhale SQLite db path.
+func list(h config.Harness, workdir string, claudeRoot, codexRoot, copilotDB, copilotState, piRoot, codewhaleDB string) ([]Session, error) {
 	if h.Session == nil {
 		return nil, ErrUnsupported
 	}
 	workdir = filepath.Clean(workdir)
-	var (
-		sessions []Session
-		err      error
-	)
+	var sessions []Session
 	switch h.Session.ListKind {
-	case config.SessionListOpenCodeCLI:
-		sessions = listOpenCode(workdir, run, ocDBPath)
 	case config.SessionListClaudeFiles:
 		sessions = listClaude(workdir, claudeRoot)
 	case config.SessionListCodex:
@@ -113,14 +93,7 @@ func list(h config.Harness, workdir string, run runner, claudeRoot, ocDBPath, co
 	default:
 		return nil, ErrUnsupported
 	}
-	// Drop sessions whose IDs would be unsafe to splice into a harness argv.
-	filtered := sessions[:0]
-	for _, s := range sessions {
-		if validSessionID(s.ID) {
-			filtered = append(filtered, s)
-		}
-	}
-	return filtered, err
+	return SafeSessions(sessions), nil
 }
 
 // KnownIDs returns the set of session IDs that already exist for workdir
@@ -180,167 +153,6 @@ func sortNewestFirst(s []Session) {
 		}
 		return s[i].When.After(s[j].When)
 	})
-}
-
-// --- OpenCode backend -------------------------------------------------------
-
-// ocRecord is the subset of `opencode session list --format json` we use.
-type ocRecord struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Updated   int64  `json:"updated"` // epoch milliseconds
-	Directory string `json:"directory"`
-}
-
-// listOpenCode returns sessions for workdir. It prefers reading the opencode
-// SQLite db directly (~6ms) when the sqlite3 CLI is available, and falls back
-// to shelling out to `opencode session list` (~1s) otherwise. A missing db,
-// missing sqlite3, or unparseable output yields nil (best-effort).
-func listOpenCode(workdir string, run runner, ocDBPath string) []Session {
-	if sessions := listOpenCodeDB(workdir, ocDBPath); sessions != nil {
-		return sessions
-	}
-	return listOpenCodeCLI(workdir, run)
-}
-
-// opencodeDBPath returns ~/.local/share/opencode/opencode.db, or "" when no
-// home dir resolves.
-func opencodeDBPath() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".local", "share", "opencode", "opencode.db")
-}
-
-// listOpenCodeDB reads sessions directly from opencode.db via the sqlite3 CLI.
-// The db is opened read-only so a live opencode instance is not disturbed.
-// Only top-level sessions are returned (child sub-agent sessions are excluded;
-// see the query below). Returns nil when sqlite3 is missing, the db is missing,
-// or the query fails (best-effort — the caller falls back to the opencode CLI).
-func listOpenCodeDB(workdir, dbPath string) []Session {
-	if dbPath == "" {
-		return nil
-	}
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil
-	}
-	sqlite, err := exec.LookPath("sqlite3")
-	if err != nil {
-		return nil
-	}
-	// ponytail: workdir is cleaned by the caller; embed it literally. The
-	// session table's directory column holds the absolute path opencode was
-	// launched from, which is what we match against. parent_id IS NULL keeps
-	// only top-level sessions: opencode stores sub-agent/child sessions in the
-	// same table sharing the parent's directory, and a child is frequently the
-	// most-recently-updated row — so without this filter the newest-first
-	// listing can surface a non-resumable child. This mirrors what
-	// `opencode session list` already returns.
-	where := " WHERE directory = '" + strings.ReplaceAll(workdir, "'", "''") +
-		"' AND parent_id IS NULL ORDER BY time_updated DESC;"
-	out, err := exec.Command(sqlite, "file:"+dbPath+"?mode=ro",
-		"SELECT id, title, time_updated FROM session"+where).Output()
-	if err != nil {
-		// OpenCode v2 has no session table; it keeps sessions in session_v2
-		// with the same columns for what we read. Archived sessions stay in
-		// the list because v2's `opencode session list` shows them too.
-		out, err = exec.Command(sqlite, "file:"+dbPath+"?mode=ro",
-			"SELECT id, title, time_updated FROM session_v2"+where).Output()
-		if err != nil {
-			return nil
-		}
-	}
-	var sessions []Session
-	for _, line := range strings.Split(string(out), "\n") {
-		if line = strings.TrimSpace(line); line == "" {
-			continue
-		}
-		// sqlite3's default separator is '|'. Title may contain '|' but that
-		// is vanishingly rare for session titles; SplitN keeps the title whole.
-		parts := strings.SplitN(line, "|", 3)
-		if len(parts) < 3 {
-			continue
-		}
-		id, title, tsStr := parts[0], parts[1], parts[2]
-		if id == "" {
-			continue
-		}
-		var when time.Time
-		if ms, perr := strconv.ParseInt(tsStr, 10, 64); perr == nil && ms > 0 {
-			when = time.UnixMilli(ms)
-		}
-		sessions = append(sessions, Session{ID: id, Title: title, When: when})
-	}
-	// Already sorted by time_updated DESC in SQL; re-sort to be safe (also
-	// sinks zero-time rows deterministically).
-	sortNewestFirst(sessions)
-	return sessions
-}
-
-// listOpenCodeCLI runs the opencode CLI and keeps records for workdir. A
-// missing CLI, non-zero exit, or unparseable output yields nil (best-effort).
-// This is the slow fallback (~1s) used when sqlite3 is not on PATH.
-//
-// On OpenCode v2 a plain `opencode session list` connects to, or starts, the
-// shared per-user background server (`opencode serve --service`), which then
-// keeps running after omac is done. --standalone makes the CLI use a private
-// server that exits with the command. v2 also scopes the list to the project
-// of its working directory, so it runs in workdir.
-func listOpenCodeCLI(workdir string, run runner) []Session {
-	var (
-		out []byte
-		err error
-	)
-	if openCodeMajor(run) >= 2 {
-		out, err = run(workdir, "opencode", "session", "list", "--standalone", "--format", "json")
-	} else {
-		out, err = run("", "opencode", "session", "list", "--format", "json")
-	}
-	if err != nil {
-		return nil
-	}
-	var recs []ocRecord
-	if json.Unmarshal(out, &recs) != nil {
-		return nil
-	}
-	var sessions []Session
-	for _, r := range recs {
-		if r.ID == "" || filepath.Clean(r.Directory) != workdir {
-			continue
-		}
-		var when time.Time
-		if r.Updated > 0 {
-			when = time.UnixMilli(r.Updated)
-		}
-		sessions = append(sessions, Session{ID: r.ID, Title: r.Title, When: when})
-	}
-	sortNewestFirst(sessions)
-	return sessions
-}
-
-// openCodeVersionRe matches the first semver-ish token in `opencode --version`
-// output ("1.18.29", "opencode v2.0.26").
-var openCodeVersionRe = regexp.MustCompile(`v?(\d+)\.\d+\.\d+`)
-
-// openCodeMajor returns the major version of the opencode CLI, or 0 when it
-// cannot be determined. Callers treat 0 like v1 (no v2-only flags).
-// internal/cli has a richer probe (openCodeV2) that also understands package
-// runners such as bunx; this package always invokes `opencode` directly.
-func openCodeMajor(run runner) int {
-	out, err := run("", "opencode", "--version")
-	if err != nil {
-		return 0
-	}
-	m := openCodeVersionRe.FindSubmatch(out)
-	if m == nil {
-		return 0
-	}
-	major, err := strconv.Atoi(string(m[1]))
-	if err != nil {
-		return 0
-	}
-	return major
 }
 
 // --- Claude Code backend ----------------------------------------------------

@@ -305,12 +305,6 @@ func TestOpenCodeProjectDiscoveryDeniedLaunch(t *testing.T) {
 			args := append(append([]string{}, tc.args...), "--inner", bin, "--no-audit")
 			cmd := exec.CommandContext(ctx, omac, args...)
 			cmd.Dir = root
-			// The child inherits HOME from isolateHome, which lands its
-			// default cache root inside the darwin baseline's temp tree —
-			// a sandbox-writable location the child's cache-root gate
-			// refuses. Point the child at a root outside every writable
-			// tree; os.Environ picks the variable up for the child.
-			outsideBaselineCacheHome(t)
 			cmd.Env = append(os.Environ(), "TMPDIR=.")
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -407,8 +401,8 @@ func TestWarnOpenCodeAgentsAccess(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(home, ".agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// A temp home sits inside granted baseline trees (for example /var/folders
-	// on macOS), so the warning is only observable when ~/.agents is denied
+	// Whether a grant covers a temp home differs between platforms and test
+	// setups, so the warning is only observable when ~/.agents is denied
 	// outright, and its absence when the profile grants ~/.agents directly.
 	profile := func(fs sandboxprofile.Filesystem) *sandboxprofile.Profile {
 		return &sandboxprofile.Profile{Environment: sandboxprofile.Environment{AllowVars: []string{"PATH"}}, Filesystem: fs}

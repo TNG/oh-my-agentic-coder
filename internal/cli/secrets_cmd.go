@@ -235,10 +235,7 @@ func loadRegisteredSkill(env *Env, skill string) (*config.Meta, bool, string, er
 	if entry == nil {
 		return nil, false, "", fmt.Errorf("skill %q is not registered in this workdir or globally", skill)
 	}
-	absDir := entry.SkillDir
-	if !filepath.IsAbs(absDir) {
-		absDir = filepath.Join(env.Workdir, absDir)
-	}
+	absDir := skillDirOf(env.Workdir, *entry)
 	m, err := config.LoadMeta(filepath.Join(absDir, config.MetaFileName))
 	return m, global, absDir, err
 }

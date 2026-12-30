@@ -3,16 +3,29 @@ package cli
 import (
 	"fmt"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
+
+// removedProfiles are launcher profiles that once shipped as built-ins and
+// were since deleted. The name itself is rejected — even when a user config
+// re-defines a profile of the same name — so leftover nono selections always
+// get the removal hint instead of silently running whatever the config
+// defines under that name.
+var removedHint = "use --sandbox builtin, or set sandbox.default_profile: builtin in your config"
+
+var removedProfiles = map[string]string{
+	"nono":            removedHint,
+	"nono-netprofile": removedHint,
+}
 
 // sandboxPlan is the launch's single resolved answer to "which sandbox is
 // this run using?" — it carries BOTH of omac's confusingly similar
 // "sandbox profile" namespaces side by side, resolved once:
 //
 //	launcher profile  a templated argv, keyed by the names in
-//	                  config.SandboxConfig.Profiles ("builtin", "nono",
+//	                  config.SandboxConfig.Profiles ("builtin",
 //	                  "no-sandbox-debug"), selected by --sandbox /
 //	                  sandbox.default_profile;
 //	policy profile    the grant JSON at ~/.config/omac/sandbox-profiles/
@@ -49,6 +62,8 @@ type sandboxPlan struct {
 	// launch proceeds (the `omac sandbox run` child resolves the policy
 	// itself), but facade features derived from the policy are disabled.
 	PolicyErr error
+	// Data is where the launch keeps its application data.
+	Data appdata.Source
 }
 
 // profileLabel names the profile in error messages: the policy profile when
@@ -92,6 +107,9 @@ func resolveSandboxPlan(lc config.LauncherConfig, flagProfile string) (sandboxPl
 		name = lc.Sandbox.DefaultProfile
 	}
 	plan := sandboxPlan{Name: name}
+	if hint, removed := removedProfiles[name]; removed {
+		return plan, fmt.Errorf("sandbox profile %q was removed: %s", name, hint)
+	}
 	prof, ok := lc.Sandbox.Profiles[name]
 	if !ok {
 		return plan, fmt.Errorf("unknown sandbox profile %q", name)

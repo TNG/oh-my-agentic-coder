@@ -585,3 +585,34 @@ func TestIntegrationDeniedFileInGrantedDir(t *testing.T) {
 		})
 	}
 }
+
+// TestIntegrationSocketWithoutFolderGrant: the builtin launcher grants the
+// facade socket and not the runtime directory around it. Inside the sandbox
+// that folder exists only as the place the socket is mounted at.
+func TestIntegrationSocketWithoutFolderGrant(t *testing.T) {
+	requireBwrap(t)
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed")
+	}
+	dir, sock, log := runtimeFolderWithSocket(t)
+	p := &sandboxprofile.Profile{
+		Workdir:    sandboxprofile.Workdir{Access: sandboxprofile.AccessReadWrite},
+		Filesystem: sandboxprofile.Filesystem{Allow: []string{sock}},
+		Network:    sandboxprofile.Network{Mode: sandboxprofile.ModeBlocked},
+	}
+	g, err := ResolveGrants(p, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, code := runBwrapped(t, g, "curl", "-sS", "--noproxy", "*", "--max-time", "3", "--unix-socket", sock, "http://x/")
+	if code != 0 || !strings.Contains(out, "facade-reached") {
+		t.Errorf("the session cannot reach the socket without a grant on its folder: exit %d\n%s", code, out)
+	}
+	if out, _ := runBwrapped(t, g, "ls", dir); strings.Contains(out, "logs") {
+		t.Errorf("the session sees the sidecar logs folder:\n%s", out)
+	}
+	if out, code := runBwrapped(t, g, "cat", log); code == 0 {
+		t.Errorf("the session read a sidecar log:\n%s", out)
+	}
+}

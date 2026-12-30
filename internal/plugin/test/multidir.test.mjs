@@ -29,6 +29,7 @@ for (const version of [1, 2]) {
     }
     assert.equal((text.match(/café 東京 عربي left ?right/g) ?? []).length, runes.length * 4)
     assert.equal((text.match(/omac secrets set ok TOKEN/g) ?? []).length, runes.length)
+    assert.match(text, /from a host terminal outside the omac session/)
     await api.dispose?.()
   })
 }

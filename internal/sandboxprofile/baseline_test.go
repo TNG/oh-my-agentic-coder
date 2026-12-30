@@ -1,8 +1,14 @@
 package sandboxprofile
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 )
 
 func TestSharedOpenCodePTYDirIsProtected(t *testing.T) {
@@ -28,9 +34,61 @@ func TestCreatedToHideIsLinuxOnlyAndAlwaysProtected(t *testing.T) {
 			t.Errorf("%s has no risk text for the warning", dir.Path)
 		}
 	}
+	for _, xdg := range []string{"", "/data"} {
+		t.Setenv("XDG_DATA_HOME", xdg)
+		base, err := appdata.HostDataBase(os.Getenv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(base, "omac")
+		if !slices.ContainsFunc(linuxBaseline().CreatedToHide, func(d HiddenDir) bool {
+			got, err := ExpandPath(d.Path)
+			return err == nil && got == want
+		}) {
+			t.Errorf("with XDG_DATA_HOME=%q Linux does not create omac's data folder %s in order to hide it", xdg, want)
+		}
+	}
 	// macOS blocks by path rule, which holds for a path that does not exist.
 	if got := darwinBaseline().CreatedToHide; len(got) != 0 {
 		t.Errorf("macOS creates %v, want nothing", got)
+	}
+}
+
+func TestEffectiveProtectedPathsSkipsUnsetXDG(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	for name, b := range map[string]Baseline{
+		"linux":  linuxBaseline(),
+		"darwin": darwinBaseline(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, p := range EffectiveProtectedPaths(b, nil) {
+				if !filepath.IsAbs(p) {
+					t.Errorf("non-absolute protected path %q", p)
+				}
+				if strings.Contains(p, "$XDG_") {
+					t.Errorf("unexpanded XDG variable in protected path %q", p)
+				}
+				if p == "/omac" || strings.HasPrefix(p, "/rune-opencode") {
+					t.Errorf("root-relative fallback path %q should have been skipped", p)
+				}
+			}
+		})
+	}
+}
+
+func TestExpandPathFirstSegmentVariable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("OMAC_TEST_UNSET", "")
+
+	if got, err := ExpandPath("$OMAC_TEST_UNSET/x"); !errors.Is(err, ErrEmptyExpansion) {
+		t.Errorf("ExpandPath($OMAC_TEST_UNSET/x) = %q, %v; want ErrEmptyExpansion", got, err)
+	}
+	got, err := ExpandPath("${OMAC_TEST_UNSET}${HOME}/cache")
+	if err != nil || got != filepath.Join(home, "cache") {
+		t.Errorf("ExpandPath(${OMAC_TEST_UNSET}${HOME}/cache) = %q, %v; want %q, nil", got, err, filepath.Join(home, "cache"))
 	}
 }
 

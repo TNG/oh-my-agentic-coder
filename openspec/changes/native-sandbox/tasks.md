@@ -5,7 +5,7 @@
 - [x] 1.1 Implement profile schema types + strict JSON parsing (reject unknown fields) in `internal/sandboxprofile`
 - [x] 1.2 Implement `~`/`$VAR` path expansion and skip-with-notice for nonexistent paths
 - [x] 1.3 Implement profile resolution (path → `~/.config/omac/profiles/<name>.json` → compiled-in), with compiled-in `default` profile mirroring `tng-sandbox.json`
-- [x] 1.3b Define the built-in protected-path deny set (credentials, keychains, browser data, shell history/configs, macOS private data) and `filesystem.override_deny` hole-punching; define the platform read/temp-write baselines
+- [x] 1.3b Define the built-in protected-path deny set (credentials, keychains, browser data, shell history/configs, macOS private data) and `filesystem.override_deny` hole-punching; define the platform read/temp-write baselines (the temp-write part was removed again: Linux gets a private `/tmp`, macOS a private temp and cache directory, #616)
 - [x] 1.3c Add `filesystem.deny` / `--deny` user deny list: explicit-path and basename-glob forms, glob walk over granted trees + workdir (baseline trees excluded, bounded), resolving into the protected-path masks
 - [x] 1.4 Add `omac sandbox run` subcommand: flag parsing (`--allow`, `--read`, `--write`, `--deny`, `--allow-file`, `--open-port`, `--listen-port`, `--allow-tcp-connect`, `--allow-domain`, `--deny-domain`, `--block-net`, `--workdir-access`, `--profile`, `--` separator) and additive merge onto the profile
 - [x] 1.5 Unit tests: parsing, unknown-field rejection, resolution order, flag merging, `--block-net` override, `filesystem.deny` resolution + masking
@@ -28,7 +28,7 @@
 
 ## 4. macOS backend (Seatbelt)
 
-- [x] 4.1 SBPL profile generator: `(deny default)` baseline, process exec/fork, process-info/signal scoping to self/same-sandbox, system read + temp-write baseline, fs rules for literal+canonical paths, protected-path denies between read- and write-allows, `file-map-executable` limited to readable paths, ancestor `file-read-metadata`, Keychain mach-lookup denies
+- [x] 4.1 SBPL profile generator: `(deny default)` baseline, process exec/fork, process-info/signal scoping to self/same-sandbox, system read baseline (temp-write removed by #616), fs rules for literal+canonical paths, protected-path denies between read- and write-allows, `file-map-executable` limited to readable paths, ancestor `file-read-metadata`, Keychain mach-lookup denies
 - [x] 4.2 Network SBPL rules: `(deny network*)` + proxy-port allow, `allow_tcp_connect` (`*:port`), `open_port` localhost allows, blanket bind when `listen_port`/`open_port` non-empty, explicit Unix-socket allows for granted socket files, mDNSResponder carve-out
 - [x] 4.3 Child launch via `sandbox-exec -p` with constructed env (blocklist → allowlist → injected proxy vars)
 - [x] 4.4 Integration tests (macOS): fs deny/allow/readonly, protected-path deny under broad grant + override_deny hole, keychain deny, direct-connect deny, proxy reachability, Unix socket connect under network deny, `/tmp` canonicalization, `$TMPDIR` writable

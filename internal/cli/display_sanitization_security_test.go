@@ -18,6 +18,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/displaytext"
 	"github.com/TNG/oh-my-agentic-coder/internal/manifest"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
 	"github.com/TNG/oh-my-agentic-coder/internal/skillstate"
 )
 
@@ -102,6 +103,7 @@ func TestSkillStartRefusalUnicode(t *testing.T) {
 }
 
 func TestSkillMetadataToActivationBridges(t *testing.T) {
+	sectest.RequireLoopbackListener(t) // the shell hooks call the control plane
 	s := newServeServerForTest(t)
 	wd := t.TempDir()
 	for i, r := range displaytext.UnsafeRunes() {
@@ -193,6 +195,64 @@ func TestSkillMetadataToActivationBridges(t *testing.T) {
 				t.Fatalf("hook output %q: %v", out, err)
 			}
 			check(t, result.HookSpecificOutput.AdditionalContext)
+		})
+	}
+}
+
+// The workdir registry is agent-writable and only its skill names are
+// validated, so a registered skill folder can hold characters that change what
+// a terminal shows. Every command that prints such a folder strips them.
+func TestRegisteredSkillDirIsStrippedBeforePrinting(t *testing.T) {
+	s := newServeServerForTest(t)
+	wd := t.TempDir()
+	globalRoot := t.TempDir()
+	workdirReg := &registry.Registry{Version: registry.SchemaVersion}
+	globalReg := &registry.Registry{Version: registry.SchemaVersion}
+	for i, r := range displaytext.UnsafeRunes() {
+		folder := "left" + string(r) + "right"
+		workdirReg.Registered = append(workdirReg.Registered, registry.Entry{
+			Name: fmt.Sprintf("w%d", i), Harness: "opencode", SkillDir: filepath.Join(".opencode", "skills", folder)})
+		globalReg.Registered = append(globalReg.Registered, registry.Entry{
+			Name: fmt.Sprintf("g%d", i), Harness: "opencode", SkillDir: filepath.Join(globalRoot, folder)})
+	}
+	captured := func(run func(env *Env)) string {
+		env, read := captureEnv(t, wd)
+		run(env)
+		out, errOut := read()
+		return out + errOut
+	}
+	commands := map[string]func() string{
+		"omac start": func() string {
+			_, out, _ := launchSkills(t, wd)
+			return out
+		},
+		"omac serve": func() string {
+			return captured(func(env *Env) {
+				s.env = env
+				s.checkGlobalDrift()
+			})
+		},
+		"omac doctor":             func() string { return captured(func(env *Env) { runDoctor(nil, env) }) },
+		"omac list":               func() string { return captured(func(env *Env) { runList(nil, env) }) },
+		"omac deregister --prune": func() string { return captured(func(env *Env) { runDeregister([]string{"--prune"}, env) }) },
+	}
+	for name, run := range commands {
+		t.Run(name, func(t *testing.T) {
+			if err := registry.Save(wd, workdirReg); err != nil {
+				t.Fatal(err)
+			}
+			if err := registry.SaveGlobal(globalReg); err != nil {
+				t.Fatal(err)
+			}
+			out := run()
+			if !strings.Contains(out, "leftright") {
+				t.Fatalf("no skill folder was printed, so nothing was checked:\n%q", out)
+			}
+			for _, r := range displaytext.UnsafeRunes() {
+				if strings.Contains(out, "left"+string(r)+"right") {
+					t.Errorf("U+%04X reached the output", r)
+				}
+			}
 		})
 	}
 }

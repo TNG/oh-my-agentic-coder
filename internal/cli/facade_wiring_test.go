@@ -2,12 +2,16 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/appdata"
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
+	"github.com/TNG/oh-my-agentic-coder/internal/sandboxprofile"
 )
 
 // wireForTest runs the real launch wiring for the named launcher profile
@@ -25,7 +29,7 @@ func wireModeForTest(t *testing.T, launcherProfile string, noSandbox, learnMode 
 	}
 	f := facade.New("", "", nil, 0, 0, "", "test")
 	var warnings []string
-	wireFacadeSandbox(f, noSandbox, learnMode, plan, func(format string, args ...any) {
+	wireFacadeSandbox(f, noSandbox, learnMode, plan, "", func(format string, args ...any) {
 		warnings = append(warnings, fmt.Sprintf(format, args...))
 	})
 	return f, warnings
@@ -68,6 +72,51 @@ func TestWireFacadeSandboxDefaultProfileWiresChecker(t *testing.T) {
 	}
 }
 
+// TestWireFacadeSandboxFollowsTheDataScope: in the workdir data scope the
+// sandbox grants the agent its own folder below <data home>/omac, so the
+// facade must not report that folder as blocked; in the global scope the
+// whole folder is blocked. The data home is reached through a link, as the
+// launch names the data folder by its resolved path.
+func TestWireFacadeSandboxFollowsTheDataScope(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	base := pathutil.Canonical(t.TempDir())
+	link := filepath.Join(t.TempDir(), "data-home")
+	if err := os.Symlink(base, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_DATA_HOME", link)
+	workdir := t.TempDir()
+	own := appdata.WorkdirDataDir(base, workdir)
+	rel, err := filepath.Rel(base, own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownFile := filepath.Join(own, "opencode", "auth.json")
+	ownFileViaLink := filepath.Join(link, rel, "opencode", "auth.json")
+
+	for _, tc := range []struct {
+		name string
+		data appdata.Source
+		want map[string]bool
+	}{
+		{"workdir scope", appdata.Source{Dir: own, Isolated: true}, map[string]bool{ownFile: false, ownFileViaLink: false}},
+		{"global scope", appdata.Source{Dir: base}, map[string]bool{ownFileViaLink: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{}, Data: tc.data}
+			f := facade.New("", "", nil, 0, 0, "", "test")
+			wireFacadeSandbox(f, false, false, plan, workdir, func(format string, args ...any) {
+				t.Errorf("unexpected warning: "+format, args...)
+			})
+			for path, want := range tc.want {
+				if rule, blocked := f.ProtectedPathChecker.IsProtected(path); blocked != want {
+					t.Errorf("IsProtected(%s) = %v (rule %q), want %v", path, blocked, rule, want)
+				}
+			}
+		})
+	}
+}
+
 // TestWireFacadeSandboxAppliesDenialFacadeNote: denial.facade_note from the
 // resolved POLICY profile must reach f.DenialNote — it never did while the
 // resolution failed.
@@ -88,18 +137,18 @@ func TestWireFacadeSandboxAppliesDenialFacadeNote(t *testing.T) {
 }
 
 // TestWireFacadeSandboxOpaqueLauncherDisablesEndpoint: an external launcher
-// (nono) has no omac policy to read, so the endpoint stays off — but the
-// warning now says why, instead of reporting a bogus resolve failure for a
-// policy file that was never meant to exist.
+// (no omac policy to read) leaves the endpoint off — but the warning now says
+// why, instead of reporting a bogus resolve failure for a policy file that
+// was never meant to exist.
 func TestWireFacadeSandboxOpaqueLauncherDisablesEndpoint(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 
-	f, warnings := wireForTest(t, "nono", false)
+	f, warnings := wireForTest(t, "no-sandbox-debug", false)
 
 	if f.ProtectedPathChecker != nil {
 		t.Error("an opaque launcher must not get a protected-path checker")
 	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "nono") {
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "no-sandbox-debug") {
 		t.Errorf("expected one warning naming the launcher profile; got %v", warnings)
 	}
 	if f.IntentRegistry == nil {
@@ -146,5 +195,29 @@ func TestWireFacadeSandboxLearnModeProtectsNothing(t *testing.T) {
 	creds := filepath.Join(home, ".aws", "credentials")
 	if rule, ok := f.ProtectedPathChecker.IsProtected(creds); ok {
 		t.Errorf("IsProtected(%q) = (%q, true) under --learn; nothing is protected in a learn session", creds, rule)
+	}
+}
+
+// TestWireFacadeSandboxAnchorsRelativeDenyAtWorkdir runs omac from another
+// folder: the facade must report a relative deny where the sandbox applies
+// it, below the workdir.
+func TestWireFacadeSandboxAnchorsRelativeDenyAtWorkdir(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	workdir := t.TempDir()
+	processDir := t.TempDir()
+	t.Chdir(processDir)
+	plan := sandboxPlan{Native: true, Policy: &sandboxprofile.Profile{
+		Filesystem: sandboxprofile.Filesystem{Deny: []string{"rel-deny/secret"}},
+	}}
+	f := facade.New("", "", nil, 0, 0, "", "test")
+	wireFacadeSandbox(f, false, false, plan, workdir, func(format string, args ...any) {
+		t.Errorf("unexpected warning: "+format, args...)
+	})
+
+	if _, ok := f.ProtectedPathChecker.IsProtected(filepath.Join(workdir, "rel-deny", "secret")); !ok {
+		t.Error("the deny below the workdir is not reported as protected")
+	}
+	if rule, ok := f.ProtectedPathChecker.IsProtected(filepath.Join(processDir, "rel-deny", "secret")); ok {
+		t.Errorf("the deny is reported below the process folder (rule %q)", rule)
 	}
 }

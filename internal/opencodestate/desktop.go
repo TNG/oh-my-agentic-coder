@@ -12,24 +12,69 @@ import (
 // data directory.
 var desktopAppIDs = []string{"ai.opencode.desktop", "ai.opencode.desktop.beta"}
 
-// existingDesktopDirs returns every Desktop data directory present on
-// disk, stable channel first, without duplicates. A symlink in place of a
-// directory is skipped, so a link planted there cannot point omac's writes
-// at another folder.
+// existingDesktopDirs returns every Desktop 1.x/2.x data directory present
+// on disk, stable channel first, without duplicates.
 func existingDesktopDirs(home string) []string {
+	return existingDirs(home, desktopAppIDs, desktopDataCandidates)
+}
+
+// existingDirs returns the candidates of every app ID that are directories
+// on disk, in order, without duplicates. A symlink in place of a directory
+// is skipped, so a link planted there cannot point omac's writes at another
+// folder.
+func existingDirs(home string, appIDs []string, candidates func(home, appID string) []string) []string {
 	var out []string
+	var infos []os.FileInfo
 	seen := map[string]bool{}
-	for _, appID := range desktopAppIDs {
-		for _, dir := range desktopDataCandidates(home, appID) {
+	for _, appID := range appIDs {
+		for _, dir := range candidates(home, appID) {
 			if seen[dir] {
 				continue
 			}
 			seen[dir] = true
-			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() {
-				out = append(out, dir)
+			fi, err := os.Lstat(dir)
+			if err != nil || !fi.IsDir() {
+				continue
+			}
+			dup := false
+			for _, prev := range infos {
+				if os.SameFile(prev, fi) {
+					dup = true
+					break
+				}
+			}
+			if dup {
+				continue
+			}
+			infos = append(infos, fi)
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// SymlinkedDesktopDirs returns the Desktop data dirs (of every generation)
+// that are symlinks, which omac skips (see existingDirs), so a caller can
+// tell why it found no Desktop.
+func SymlinkedDesktopDirs() []string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	check := func(appIDs []string, candidates func(home, appID string) []string) {
+		for _, appID := range appIDs {
+			for _, dir := range candidates(home, appID) {
+				if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 && !seen[dir] {
+					seen[dir] = true
+					out = append(out, dir)
+				}
 			}
 		}
 	}
+	check(desktopAppIDs, desktopDataCandidates)
+	check(runeAppIDs, runeDataCandidates)
 	return out
 }
 

@@ -2,11 +2,9 @@ package cli
 
 import (
 	"bufio"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
@@ -260,50 +258,40 @@ func deleteUnregisteredSource(env *Env, name, harnessKey string, assumeYes bool)
 	return true, dir, nil
 }
 
-// runDeregisterPrune removes every registry entry, in both the workdir
-// and user-global layers, whose skill directory (or its omac.yaml) no
-// longer exists on disk. Secrets and config values are kept, matching
-// the conservative policy of the start-time auto-prune. Returns the
-// names removed.
+// runDeregisterPrune removes every registry entry, in both the workdir and
+// user-global layers, whose skill folder is gone. Stored secrets and config
+// values are kept.
 func runDeregisterPrune(env *Env) int {
-	total := 0
+	pruned, uncheckable := 0, 0
 	prune := func(global bool) error {
+		layer := "workdir"
+		if global {
+			layer = "global"
+		}
 		return withRegistryLock(env.Workdir, global, func() error {
 			reg, err := loadRegistry(env.Workdir, global)
 			if err != nil {
 				return err
 			}
-			var removed []string
-			var keep []registry.Entry
-			for _, e := range reg.Registered {
-				absDir := e.SkillDir
-				if !filepath.IsAbs(absDir) {
-					absDir = filepath.Join(env.Workdir, absDir)
-				}
-				if _, statErr := os.Stat(filepath.Join(absDir, config.MetaFileName)); statErr != nil {
-					if errors.Is(statErr, os.ErrNotExist) {
-						removed = append(removed, e.Name)
-						continue
-					}
-					return fmt.Errorf("stat %s: %w", e.Name, statErr)
-				}
-				keep = append(keep, e)
+			copyOf := func(e registry.Entry) skillCopy {
+				return skillCopyOf(e, skillDirOf(env.Workdir, e), env.Workdir)
 			}
+			removed, unchecked := dropVanished(env.Workdir, reg, everySkill)
+			for _, u := range unchecked {
+				fmt.Fprintf(env.Stdout, "[warn] could not check registration %s (%s): %s; kept it. To remove it anyway: %s\n",
+					u.Entry.Name, layer, stripControlChars(u.Err.Error()), copyOf(u.Entry).deregisterCmd(global))
+			}
+			uncheckable += len(unchecked)
 			if len(removed) == 0 {
 				return nil
 			}
-			reg.Registered = keep
 			if err := saveRegistry(env.Workdir, global, reg); err != nil {
 				return err
 			}
-			layer := "workdir"
-			if global {
-				layer = "global"
+			for _, e := range removed {
+				fmt.Fprintf(env.Stdout, "[ok] pruned stale registration %s (%s, was %s)\n", e.Name, layer, copyOf(e).displayDir())
 			}
-			for _, name := range removed {
-				fmt.Fprintf(env.Stdout, "[ok] pruned stale registration %s (%s)\n", name, layer)
-			}
-			total += len(removed)
+			pruned += len(removed)
 			return nil
 		})
 	}
@@ -315,8 +303,10 @@ func runDeregisterPrune(env *Env) int {
 		fmt.Fprintln(env.Stderr, "omac deregister --prune:", err)
 		return ExitIOError
 	}
-	if total == 0 {
-		fmt.Fprintln(env.Stdout, "[noop] no stale registrations found")
+	if pruned == 0 {
+		if uncheckable == 0 {
+			fmt.Fprintln(env.Stdout, "[noop] no stale registrations found")
+		}
 		return ExitOK
 	}
 	// Nudge a running serve to drop the pruned skills.

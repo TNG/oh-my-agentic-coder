@@ -24,17 +24,11 @@ func readOneControlInfo() (controlInfo, bool) {
 // can tell it to reload a directory. Those invocations run on the host, with
 // the user's privileges and environment, outside any sandbox.
 //
-// The record sits at one fixed path in the system temp directory, which on
-// Linux is the shared /tmp that the sandbox baseline grants the confined agent
-// read-write. So the address a host process will POST to is read from a file
-// the confined agent can rewrite, and nothing checks what it says before
-// using it. Publishing it has the same problem from the other side: the record
-// is staged at a fixed neighbouring path and written with an ordinary create,
-// which follows a symlink already sitting there and writes through it.
-//
-// The file is a hint about a local service, not a capability. Treating it as
-// one means a confined agent picks the destination of the host's requests, and
-// picks a file for the host to overwrite.
+// The file is a hint about a local service, not a capability. A confined agent
+// that can write the record picks the destination of the host's requests, and
+// one that can place a symlink where the record is published picks a file for
+// the host to overwrite. No baseline grants the shared system temp directory,
+// but a profile may, so the record must not lie there.
 
 // writeRawControlInfo plants a control record for ci.PID directly, as a
 // process with write access to the record directory can.
@@ -58,9 +52,7 @@ func writeRawControlInfo(t *testing.T, ci controlInfo) {
 //
 // This is the root cause the two tests below are downstream of: validating
 // what the file says is worth doing, but a value check alone leaves the agent
-// choosing among the values that pass. The sandbox baseline grants the shared
-// system temp directory read-write, so a record kept there is agent-controlled
-// by construction.
+// choosing among the values that pass.
 func TestSecurityControlInfoNotWritableFromSandbox(t *testing.T) {
 	sharedTemp := os.TempDir()
 
@@ -72,7 +64,7 @@ func TestSecurityControlInfoNotWritableFromSandbox(t *testing.T) {
 	}
 
 	if filepath.Dir(p) == filepath.Clean(sharedTemp) {
-		t.Errorf("the serve control record lives at %s, directly in the shared system temp directory the sandbox is granted read-write: the address host-side omac commands POST to is a file the confined agent owns", p)
+		t.Errorf("the serve control record lives at %s, directly in the shared system temp directory, which a profile may grant: the address host-side omac commands POST to would come from a file the confined agent can write", p)
 	}
 }
 

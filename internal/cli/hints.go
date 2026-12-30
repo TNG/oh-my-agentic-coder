@@ -22,6 +22,12 @@ func registerCmd(skill string, flags ...string) string {
 	return cmd
 }
 
+// deregisterCmd renders an `omac deregister` invocation with the skill name
+// first, as its usage line documents and as registerCmd does.
+func deregisterCmd(skill string, flags ...string) string {
+	return strings.Join(append([]string{"omac deregister", skill}, flags...), " ")
+}
+
 // skillProblemLine renders one entry of a problem report: the offending skill,
 // a label naming the remedy, then the command to run.
 //

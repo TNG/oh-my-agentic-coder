@@ -45,6 +45,7 @@ import (
 	"github.com/TNG/oh-my-agentic-coder/internal/config"
 	"github.com/TNG/oh-my-agentic-coder/internal/facade"
 	"github.com/TNG/oh-my-agentic-coder/internal/registry"
+	"github.com/TNG/oh-my-agentic-coder/internal/sectest"
 	"github.com/TNG/oh-my-agentic-coder/internal/skilltrust"
 	"github.com/TNG/oh-my-agentic-coder/internal/supervisor"
 )
@@ -170,6 +171,7 @@ func newLiveReloader(t *testing.T, workdir string) (*startReloader, string) {
 }
 
 func TestSelfAuthoredSkillRefused(t *testing.T) {
+	sectest.RequireLoopbackListener(t)
 	isolateHome(t) // host-only approval store lives under the temp HOME/XDG
 	workdir := t.TempDir()
 	secretPath, secret := stageOutsideSecret(t)

@@ -148,9 +148,11 @@ End to end:
   `/tmp/opencode-pty-<uid>` (blocked, with the reason, `override_deny` as the
   way to lift it, and that on Linux omac creates the folder when a profile
   grants `/tmp`)
-- [x] 7.3 `docs/advanced/nono.md`: the fix does not cover the nono backend;
-  nono users point OpenCode at a folder of their own with
-  `OPENCODE_PTY_SOCKET_DIR` and grant that folder, not the shared one
+- [x] 7.3 Documented that the fix does not cover the since-removed nono
+  backend: nono users pointed OpenCode at a folder of their own with
+  `OPENCODE_PTY_SOCKET_DIR` and granted that folder, not the shared one
+  (the doc that carried this note, `docs/advanced/nono.md`, was deleted
+  with the nono backend)
 - [x] 7.4 No troubleshooting entry
 
 ## 8. Issue housekeeping

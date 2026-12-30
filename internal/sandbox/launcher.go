@@ -39,12 +39,12 @@ type Inputs struct {
 	TCPPort  int      // bound 127.0.0.1 port (TCP transport); 0 disables {{tcp_port}}
 	Mounts   []string // skill mount names
 	InnerCmd []string // [cmd, args...] — InnerCmd[0] is {{inner_cmd}}; rest is {{inner_args}}
-	// TmpDir is a host directory that omac grants the sandbox read+write
-	// access to and exports as TMPDIR for the inner command. Bun-built
-	// harnesses (opencode) extract an embedded runtime into TMPDIR at
-	// startup; without a writable, sandbox-granted temp dir the extraction
-	// fails. Expanded as the {{tmpdir}} placeholder. Empty leaves the
-	// placeholder resolving to "".
+	// TmpDir is the host directory that omac exports as TMPDIR for the inner
+	// command. A custom launcher grants it with {{tmpdir}} or
+	// {{tmpdir_flags}}; omac's own sandbox gets it through --private-tmp.
+	// Bun-built harnesses (opencode) extract an embedded runtime into TMPDIR
+	// at startup, which fails without a writable, granted temp dir. Empty
+	// leaves {{tmpdir}} resolving to "".
 	TmpDir string
 }
 
@@ -75,7 +75,7 @@ func Expand(profile config.SandboxProfile, in Inputs) ([]string, error) {
 	// tmpdir_flags grants the sandbox read+write on the host temp dir that
 	// omac exports as TMPDIR. We splat it as a list so the flags vanish
 	// entirely when no temp dir is configured (rather than emitting
-	// `--read "" --write ""`, which would hand nono empty paths).
+	// `--read "" --write ""` with empty paths).
 	var tmpdirFlags []string
 	if in.TmpDir != "" {
 		tmpdirFlags = []string{"--read", in.TmpDir, "--write", in.TmpDir}
@@ -209,8 +209,8 @@ func envIdent(s string) string {
 // OmacSocketEnvName maps a mount like "himalaya-email" to
 // "OMAC_HIMALAYA_EMAIL_SOCKET_BASE" — the env var carrying the
 // http+unix:// URL form. The TCP form lives under OmacEnvName, which
-// is the default (because TCP is the transport that works under
-// nono proxy mode on macOS).
+// is the default (TCP works in every sandboxing mode, including
+// environments whose network filter blocks AF_UNIX connect).
 func OmacSocketEnvName(mount string) string {
 	// Strip the trailing "_BASE" we'd get from OmacEnvName and append
 	// "_SOCKET_BASE" instead, so the two forms have parallel suffixes.
@@ -223,8 +223,8 @@ func OmacEnvValue(mount, socket string) string {
 }
 
 // OmacTCPEnvValue returns the http://127.0.0.1:<port>/<mount> URL.
-// This is the form sandboxed clients should use when nono proxy mode
-// is active (or any other environment that blocks AF_UNIX connect).
+// This is the transport-robust form for sandboxed clients in
+// environments that block AF_UNIX connect.
 func OmacTCPEnvValue(mount string, port int) string {
 	return fmt.Sprintf("http://127.0.0.1:%d/%s", port, mount)
 }
@@ -248,8 +248,17 @@ func OmacEnvValueNS(namespace, mount, socket string) string {
 	return "http+unix://" + url.PathEscape(socket) + "/" + namespace + "/" + mount
 }
 
-// Exec runs the argv as a child process and waits for it, forwarding stdio
-// and signals.
+// Exec runs the argv as a child process in workdir, with PWD set to it, and
+// waits for it, forwarding stdio and signals. The child inherits omac's
+// environment with extraEnv on top.
+//
+// onReady, if non-nil, runs on a background goroutine with the child's pid
+// (also its process group id) right after the child has started and the
+// terminal has been handed over. This lets serve mode run its control plane
+// and activation loop concurrently with `opencode serve`
+// (docs/contributing/serve-spec.md). onReady must not block indefinitely;
+// it should spin up its goroutines and return. Any teardown it needs on
+// child exit belongs in the caller's own defers.
 //
 // Signal handling:
 //   - When omac runs attached to a terminal, the child is placed in its own
@@ -266,47 +275,23 @@ func OmacEnvValueNS(namespace, mount, socket string) string {
 //
 // Returns the child's exit code in 0..255. A signal-killed child maps to
 // 128+signum, matching shell convention.
-func Exec(argv []string, extraEnv map[string]string) (int, error) {
-	return ExecWithReady(argv, extraEnv, nil)
-}
-
-// ExecWithReady is like Exec but invokes onReady (if non-nil) on a
-// background goroutine immediately after the child has been started (and
-// the terminal handed over), then blocks waiting for the child exactly as
-// Exec does. This lets serve mode run its control plane / activation loop
-// concurrently with `opencode serve` while preserving the signal- and
-// terminal-handling contract of Exec (docs/contributing/serve-spec.md).
-//
-// onReady must not block indefinitely on its own; it should spin up its
-// goroutines and return. Any teardown it needs to do on child exit should
-// be wired via the caller's own defers (the caller still owns the facade
-// and supervisor).
-func ExecWithReady(argv []string, extraEnv map[string]string, onReady func()) (int, error) {
-	var hook func(int)
-	if onReady != nil {
-		hook = func(int) { onReady() }
-	}
-	return ExecWithReadyPID(argv, extraEnv, hook)
-}
-
-// ExecWithReadyPID is ExecWithReady with the child's pid (also its process
-// group id) passed to onReady.
-func ExecWithReadyPID(argv []string, extraEnv map[string]string, onReady func(pid int)) (int, error) {
-	// Inherit host env, then overlay extras. Appending can leave a key twice
-	// (an inherited value and an extra); os/exec keeps only the last value of
-	// a duplicate key, so the extra wins and the child sees a single entry.
+func Exec(argv []string, extraEnv map[string]string, workdir string, onReady func(pid int)) (int, error) {
+	// Appending can leave a key twice (an inherited value and an extra);
+	// os/exec keeps only the last value of a duplicate key, so the extra wins
+	// and the child sees a single entry.
 	env := os.Environ()
 	for k, v := range extraEnv {
 		env = append(env, k+"="+v)
 	}
-	return ExecWithEnv(argv, env, "", onReady)
+	env = append(env, "PWD="+workdir)
+	return ExecWithEnv(argv, env, workdir, onReady)
 }
 
 // newChildCmd builds the child command with its stdio, environment and
 // working directory wired. workdir sets the child's cwd; when empty the
-// caller's cwd is inherited (ExecWithReady's behavior). On Linux bwrap
-// re-chdirs inside the namespace via --chdir, but Seatbelt has no such
-// flag, so this is the only place the macOS child's cwd is established —
+// caller's cwd is inherited. On Linux bwrap re-chdirs inside the namespace
+// via --chdir, but Seatbelt has no such flag, so this is the only place the
+// macOS child's cwd is established —
 // without it a relative command like ./gradlew from --workdir won't resolve.
 func newChildCmd(argv []string, env []string, workdir string) *exec.Cmd {
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -324,7 +309,7 @@ func newChildCmd(argv []string, env []string, workdir string) *exec.Cmd {
 	return cmd
 }
 
-// ExecWithEnv is like ExecWithReady but takes the child environment
+// ExecWithEnv is like Exec but takes the child environment
 // verbatim (no host-env inheritance), sets the child's working directory
 // to workdir (empty inherits the caller cwd), and passes the child pid to
 // the onReady hook (the learn-mode recorder samples the child's process
@@ -363,6 +348,9 @@ func ExecDetachedSession(argv []string, env []string, workdir string, onReady fu
 	return execChild(argv, env, workdir, onReady, true)
 }
 
+// snapshotTerminal is saveTerminal, swappable in tests.
+var snapshotTerminal = saveTerminal
+
 func execChild(argv []string, env []string, workdir string, onReady func(pid int), detached bool) (int, error) {
 	if len(argv) == 0 {
 		return 1, fmt.Errorf("empty argv")
@@ -393,9 +381,24 @@ func execChild(argv []string, env []string, workdir string, onReady func(pid int
 	}
 	defer signal.Stop(sigCh)
 
+	// Snapshot the terminal before the child can change it, and put it back
+	// once the child is gone, so a TUI that died without cleaning up does
+	// not leave the shell in raw mode with mouse reports turned on. Deferred
+	// before claimTerminalFor's restore so it runs after it: by then omac is
+	// the terminal's foreground group again. If the sandbox process cannot
+	// be started, nothing is written.
+	restoreTerminal := snapshotTerminal(os.Stdin, os.Stdout)
+	childStarted := false
+	defer func() {
+		if childStarted {
+			restoreTerminal()
+		}
+	}()
+
 	if err := cmd.Start(); err != nil {
 		return 1, fmt.Errorf("exec %s: %w", argv[0], err)
 	}
+	childStarted = true
 
 	pid := cmd.Process.Pid
 	pgid, err := syscall.Getpgid(pid)

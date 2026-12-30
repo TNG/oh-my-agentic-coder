@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 // Programs work inside the project while no directory above it is listable.
 func TestIntegrationAncestorDirectoriesNotListable(t *testing.T) {
+	requireSeatbelt(t)
 	for _, layout := range []string{"inside-home", "outside-home", "symlinked-ancestor"} {
 		t.Run(layout, func(t *testing.T) {
 			testIntegrationAncestorDirectoriesNotListable(t, layout)
@@ -32,8 +34,6 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Not in a temp directory: the baseline grants /tmp and /var/folders,
-	// so a denied listing there would prove nothing.
 	root, err := os.MkdirTemp(hostHome, ".omac-oc2-")
 	if err != nil {
 		t.Fatal(err)
@@ -97,11 +97,11 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 		}
 	}
 	base := sandboxprofile.PlatformBaseline()
-	read, err := sandboxprofile.ExpandExisting(base.Read, nil)
+	read, err := sandboxprofile.ExpandExisting("", base.Read, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	write, err := sandboxprofile.ExpandExisting(base.Write, nil)
+	write, err := sandboxprofile.ExpandExisting("", base.Write, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +110,10 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 		AllowPaths: []string{workdir}, ProtectedPaths: []string{filepath.Join(home, ".ssh")},
 		NetworkMode: sandboxprofile.ModeBlocked,
 	}
-	roots := append([]string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders"}, read...)
-	roots = append(roots, write...)
-	for _, root := range roots {
+	for _, root := range append(slices.Clone(read), write...) {
 		for _, form := range pathForms(root) {
 			if rel, err := filepath.Rel(form, canonicalRoot); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				t.Fatalf("fixture %s is covered by baseline/temp grant %s", canonicalRoot, form)
+				t.Fatalf("fixture %s is covered by baseline grant %s", canonicalRoot, form)
 			}
 		}
 	}
@@ -181,7 +179,8 @@ func testIntegrationAncestorDirectoriesNotListable(t *testing.T, layout string) 
 			cmd := exec.CommandContext(ctx, full[0], full[1:]...)
 			cmd.Dir = workdir
 			for _, kv := range os.Environ() {
-				if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PWD=") {
+				if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PWD=") &&
+					!strings.HasPrefix(kv, "BASH_ENV=") && !strings.HasPrefix(kv, "ENV=") {
 					cmd.Env = append(cmd.Env, kv)
 				}
 			}

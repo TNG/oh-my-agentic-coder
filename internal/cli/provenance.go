@@ -296,8 +296,6 @@ func buildEnvironmentView(profile *sandboxprofile.Profile, profPath, workdir str
 		}
 		ev.Entries = append(ev.Entries, provEntry{Entry: v, Action: "allow", Source: profSrc})
 	}
-	// deny_vars is applied last and wins over everything (allowlist, "*",
-	// injected overlay), so render it after the allow entries.
 	for _, v := range profile.Environment.DenyVars {
 		ev.Entries = append(ev.Entries, provEntry{Entry: v, Action: "deny", Source: profSrc})
 	}

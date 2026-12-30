@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/testenv"
 )
 
 func TestDescribePersistentCanonicalAliasesShareIdentity(t *testing.T) {
@@ -405,6 +407,7 @@ func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	command := exec.Command("git", args...)
 	command.Dir = dir
+	command.Env = append(os.Environ(), testenv.GitEnv()...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
 	}

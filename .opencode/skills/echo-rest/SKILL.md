@@ -40,8 +40,9 @@ GitHub, …), you want a different skill — not this one.
 ## How to call it from inside the sandbox
 
 The sidecar is reached through the omac facade. omac exports two transports
-into the sandbox; **prefer the TCP loopback form** because it is the only one
-that survives `nono` proxy-mode on macOS. Every TCP call must carry the
+into the sandbox; **prefer the TCP loopback form** because it works under
+every sandboxing mode and needs no filesystem grant (the Unix socket also
+works under the builtin sandbox, which grants the bridge socket path). Every TCP call must carry the
 facade token from `$OMAC_FACADE_TOKEN` — without it the facade answers 401
 (the Unix-socket form needs no token):
 

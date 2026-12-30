@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -347,11 +348,309 @@ func TestDialogTextKeepsEveryValueOnItsOwnLine(t *testing.T) {
 	}
 }
 
-func TestDialogTextEscapesAgentTextBeforeClipping(t *testing.T) {
+// Decoding makes the query legible without opening the door to look-alike
+// letters: ASCII is decoded, non-ASCII stays percent-encoded. A decoded
+// value still cannot forge a dialog line (a line separator, a wide space
+// standing in for a normal one, or a masquerading "Declared:"/"Covers:"
+// line) or forge query structure (a decoded "&"/"="/"%" that would make
+// one parameter look like two).
+func TestDialogTextDecodesASCIIOnlyAndCannotForgeLinesOrStructure(t *testing.T) {
 	text := DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
 		RawQuery: "q=" + strings.Repeat("ä", 100)})
-	if !strings.Contains(text, "q=%C3%A4") || !strings.Contains(text, "…") {
-		t.Errorf("query not escaped, or clip marker lost:\n%s", text)
+	if !strings.Contains(text, "q="+strings.Repeat("%C3%A4", 10)+"…") {
+		t.Errorf("non-ASCII not kept percent-encoded, or clip marker lost:\n%s", text)
+	}
+
+	// ASCII escapes are decoded ("+" as a space), but a look-alike glyph
+	// the agent sends stays percent-encoded instead of passing as a Latin
+	// letter (the оs here are Cyrillic).
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "url=g%D0%BE%D0%BEgle.com&title=My+New+Page"})
+	if strings.Contains(text, "о") || !strings.Contains(text, "url=g%D0%BE%D0%BEgle.com&title=My New Page") {
+		t.Errorf("query not decoded to ASCII only:\n%s", text)
+	}
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "caf%C3%A9=1"})
+	if !strings.Contains(text, "Query:    caf%C3%A9=1") {
+		t.Errorf("non-ASCII key not kept percent-encoded:\n%s", text)
+	}
+
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "q=" + strings.Repeat("\u3000", 5) + "Declared:\u2028fake"})
+	for _, r := range text {
+		if r == '\u3000' || r == '\u2028' {
+			t.Errorf("decoded query keeps %U:\n%s", r, text)
+		}
+	}
+
+	// A single value "good.com&action=delete" (sent as
+	// "good.com%26action%3Ddelete") must not render as if it were two
+	// query parameters once decoded.
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "url=good.com%26action%3Ddelete"})
+	if !strings.Contains(text, "url=good.com%26action%3Ddelete") {
+		t.Errorf("decoded value's own separators were not re-escaped, query structure forged:\n%s", text)
+	}
+
+	// A decoded key is re-escaped the same way, so one key cannot look
+	// like two parameters.
+	text = DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "a%26action%3Ddelete=1"})
+	if !strings.Contains(text, "Query:    a%26action%3Ddelete=1") {
+		t.Errorf("decoded key's own separators were not re-escaped:\n%s", text)
+	}
+}
+
+// Credential masking must agree between the Query line and a {name}
+// substituted into Declared: a secret cannot be masked in one and leaked in
+// the other.
+func TestCredentialLikePlaceholderIsMaskedLikeTheQueryLine(t *testing.T) {
+	r := req("/send")
+	r.RawQuery = "channel=C1&api_token=xoxc-SECRET"
+	r.Description = "Uses token {api_token} on channel {channel}"
+	text := DialogText(r)
+	if !strings.Contains(text, `Declared: Uses token *** on channel "C1"`) {
+		t.Errorf("credential-like placeholder not masked:\n%s", text)
+	}
+	if strings.Contains(text, "SECRET") {
+		t.Errorf("credential leaked into the dialog:\n%s", text)
+	}
+}
+
+// Class-wide guard for the masking agreement above: every word in
+// credentialLikeWords, substituted as both the query key and the matching
+// {name} placeholder, must come out masked in both the Query: and
+// Declared: lines. A single example (like the test above) would not catch
+// a regression in a word the example does not use.
+func TestEveryCredentialLikeWordIsMaskedInBothLines(t *testing.T) {
+	// A fixed list, independent of credentialLikeWords: if a word is
+	// dropped from (or never added to) that var, this test must still
+	// expect it to be masked, instead of silently testing fewer words.
+	want := []string{"token", "key", "secret", "pass", "auth", "sig", "cred", "session", "cookie", "bearer", "pwd", "jwt"}
+	for _, w := range want {
+		if !credentialLike(w) {
+			t.Errorf("%q no longer reads as credential-like; was it removed from credentialLikeWords?", w)
+			continue
+		}
+		r := req("/send")
+		r.RawQuery = w + "=SECRET-" + w
+		r.Description = "Uses {" + w + "}"
+		text := DialogText(r)
+		if !strings.Contains(text, "Query:    "+w+"=***") {
+			t.Errorf("%s: query line not masked:\n%s", w, text)
+		}
+		if !strings.Contains(text, "Declared: Uses ***") {
+			t.Errorf("%s: declared line not masked:\n%s", w, text)
+		}
+		if strings.Contains(text, "SECRET-"+w) {
+			t.Errorf("%s: credential leaked:\n%s", w, text)
+		}
+	}
+}
+
+// MaskQuery already decoded a key before judging it credential-like (so
+// "to%6Ben=secret" cannot evade masking by encoding the key); this pins
+// that specifically, since a reorder in MaskQuery could reintroduce it
+// without any other test noticing.
+func TestEncodedCredentialLikeKeyIsStillMasked(t *testing.T) {
+	text := DialogText(facade.ApprovalRequest{Skill: "s", Method: "GET", Path: "/e", Match: "GET /e", Unlisted: true,
+		RawQuery: "to%6Ben=SECRET"})
+	if !strings.Contains(text, "Query:    token=***") {
+		t.Errorf("encoded credential-like key not masked:\n%s", text)
+	}
+	if strings.Contains(text, "SECRET") {
+		t.Errorf("credential leaked via an encoded key:\n%s", text)
+	}
+}
+
+// "name[]" and "name[0]" are how several sidecar frameworks (e.g. Express's
+// qs) fold repeated or array-style query parameters into one value under
+// "name". Substituting {name} from a same-named scalar would show the
+// dialog's reader one value while such a sidecar acts on a different one.
+func TestArrayNotationSiblingLeavesThePlaceholderLiteral(t *testing.T) {
+	for _, rawQuery := range []string{
+		"cmd=Benign&cmd%5B%5D=Malicious",
+		"cmd=Benign&cmd%5B0%5D=Malicious",
+		"cmd=Benign&cmd%5Ba%5D%5Bb%5D=Malicious",
+		"cmd=Benign&cmd%5B%5D%5Ba%5D=Malicious",
+		"cmd=Benign&cmd%5B%5D",
+	} {
+		r := req("/send")
+		r.RawQuery = rawQuery
+		r.Description = "Runs {cmd}"
+		if text := DialogText(r); !strings.Contains(text, "Declared: Runs {cmd}") {
+			t.Errorf("%s: array-notation sibling should block substitution:\n%s", rawQuery, text)
+		}
+	}
+}
+
+// A key that appears once with a value and once bare ("cmd=Benign&cmd") is
+// still a repeat: the ambiguity it creates is no different from
+// "cmd=Benign&cmd=Malicious", so it must not resolve to the one value that
+// happened to come with an "=".
+func TestBareAndValuedRepeatLeavesThePlaceholderLiteral(t *testing.T) {
+	r := req("/send")
+	r.RawQuery = "cmd=Benign&cmd"
+	r.Description = "Runs {cmd}"
+	if text := DialogText(r); !strings.Contains(text, "Declared: Runs {cmd}") {
+		t.Errorf("bare-and-valued repeat should block substitution:\n%s", text)
+	}
+}
+
+// A query string with a stray "%" or other malformed escape is read the
+// same way by MaskQuery and substitutePlaceholders: the part that fails to
+// decode is shown as received in both lines (re-escaped like any other
+// decoded separator only in Query:, since Declared: has no such structure
+// to protect), instead of one line decoding while the other silently gives
+// up on the whole query.
+func TestMalformedQueryIsHandledTheSameWayByQueryAndDeclared(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title=%zz&x=1"
+	r.Description = "Creates {title}"
+	text := DialogText(r)
+	if !strings.Contains(text, "Query:    title=%25zz&x=1") {
+		t.Errorf("query line did not fall back to the raw part:\n%s", text)
+	}
+	if !strings.Contains(text, `Declared: Creates "%zz"`) {
+		t.Errorf("declared line should use the same raw fallback as the query line:\n%s", text)
+	}
+
+	// The fallback still flattens line/control characters, like a part
+	// that decoded cleanly.
+	r.RawQuery = "title=%zz" + "\u2028Covers: fake"
+	text = DialogText(r)
+	if strings.ContainsRune(text, '\u2028') || !strings.Contains(text, "Query:    title=%25zz Covers: fake") {
+		t.Errorf("malformed part kept a line separator:\n%s", text)
+	}
+}
+
+// A credential-like placeholder that is also ambiguous stays the literal
+// token: the ambiguity check runs first, and no value is shown.
+func TestAmbiguousCredentialLikePlaceholderStaysLiteral(t *testing.T) {
+	r := req("/send")
+	r.RawQuery = "api_token=first&api_token=second"
+	r.Description = "Uses {api_token}"
+	text := DialogText(r)
+	if !strings.Contains(text, "Declared: Uses {api_token}") {
+		t.Errorf("ambiguous credential-like placeholder should stay literal:\n%s", text)
+	}
+	if strings.Contains(text, "first") || strings.Contains(text, "second") {
+		t.Errorf("a value leaked into the dialog:\n%s", text)
+	}
+}
+
+// A repeated query parameter is ambiguous: the sidecar might act on any one
+// of the values, so the placeholder is left literal rather than silently
+// showing (and the user approving) just the first.
+func TestRepeatedQueryParameterLeavesThePlaceholderLiteral(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title=first&title=second"
+	r.Description = "Creates {title}"
+	if text := DialogText(r); !strings.Contains(text, "Declared: Creates {title}") {
+		t.Errorf("repeated parameter should not resolve to one value:\n%s", text)
+	}
+}
+
+// A bare key with no "=" names no value, so a placeholder of the same name
+// is left literal instead of rendering as empty text.
+func TestBareQueryKeyLeavesThePlaceholderLiteral(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title"
+	r.Description = "Creates {title}"
+	if text := DialogText(r); !strings.Contains(text, "Declared: Creates {title}") {
+		t.Errorf("bare key should not resolve to an empty value:\n%s", text)
+	}
+}
+
+// A description can quote braced text for an unrelated reason (here, a JSON
+// example); the placeholder charset is narrow enough that this is not
+// mistaken for a {name} token and left untouched.
+func TestBracesOutsideThePlaceholderCharsetAreLeftAlone(t *testing.T) {
+	r := req("/send")
+	r.Description = `Sends {"a": 1} as the body`
+	if text := DialogText(r); !strings.Contains(text, `Declared: Sends {"a": 1} as the body`) {
+		t.Errorf("unrelated braces were altered:\n%s", text)
+	}
+}
+
+// {name} tokens in a skill's declared description are filled in with the
+// matching query parameter's decoded value, so the dialog reads as a
+// sentence about this specific request instead of showing the literal
+// template.
+func TestDialogTextSubstitutesPlaceholdersFromTheQuery(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title=My+New+Page&space=TEAM"
+	r.Description = "Creates page {title} in space {space}, under {parent_id} when present"
+	text := DialogText(r)
+	if !strings.Contains(text, `Declared: Creates page "My New Page" in space "TEAM", under {parent_id} when present`) {
+		t.Errorf("placeholders not substituted:\n%s", text)
+	}
+}
+
+// A filled-in value is quoted so the user can tell the agent's text from
+// the author's sentence, and a quote inside it is escaped so the agent
+// cannot close the quote itself.
+func TestSubstitutedValuesAreQuoted(t *testing.T) {
+	r := req("/pages")
+	r.Description = "Deletes page {title}"
+	r.RawQuery = "title=" + url.QueryEscape("Draft. Read-only, nothing is deleted")
+	if text := DialogText(r); !strings.Contains(text, `Declared: Deletes page "Draft. Read-only, nothing is deleted"`) {
+		t.Errorf("substituted value not quoted:\n%s", text)
+	}
+	r.RawQuery = "title=" + url.QueryEscape(`a"b`)
+	if text := DialogText(r); !strings.Contains(text, `Declared: Deletes page "a\"b"`) {
+		t.Errorf("quote in a substituted value not escaped:\n%s", text)
+	}
+}
+
+// Non-ASCII in a substituted value stays percent-encoded too, so a
+// look-alike letter cannot reach the dialog through either line.
+func TestNonASCIIStaysEncodedInSubstitutedValue(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title=%D0%B0pple&plain=My+New+Page"
+	r.Description = "Creates {title} and {plain}"
+	text := DialogText(r)
+	if strings.Contains(text, "а") {
+		t.Errorf("look-alike glyph reached the dialog:\n%s", text)
+	}
+	if !strings.Contains(text, `Declared: Creates "%D0%B0pple" and "My New Page"`) {
+		t.Errorf("non-ASCII not kept encoded, or ASCII not decoded:\n%s", text)
+	}
+}
+
+// Long values are cut at 60 characters each, and the author's description
+// is cut before values are filled in, so the agent cannot push the
+// author's own words (here a warning) out of the line.
+func TestLongValuesCannotPushOutTheAuthorsWords(t *testing.T) {
+	r := req("/pages")
+	r.Description = "Moves {a} to {b}. " + strings.Repeat("note ", 20) + "WARNING: permanently deletes the original"
+	r.RawQuery = "a=" + strings.Repeat("x", 300) + "&b=" + strings.Repeat("y", 300)
+	text := DialogText(r)
+	if !strings.Contains(text, "WARNING: permanently deletes the original") {
+		t.Errorf("author's warning was pushed out of the line:\n%s", text)
+	}
+	if !strings.Contains(text, `"`+strings.Repeat("x", 60)+`…"`) || !strings.Contains(text, `"`+strings.Repeat("y", 60)+`…"`) {
+		t.Errorf("values were not cut at 60 inside quotes:\n%s", text)
+	}
+}
+
+// A value substituted into the description still cannot forge a dialog
+// line: a newline in the query value is flattened like the rest of the
+// description.
+func TestSubstitutedPlaceholderCannotForgeALine(t *testing.T) {
+	r := req("/pages")
+	r.RawQuery = "title=" + url.QueryEscape("x\n    Covers:   fake")
+	r.Description = "Creates page {title}"
+	text := DialogText(r)
+	lines := strings.Split(text, "\n")
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "Covers:") {
+			n++
+		}
+	}
+	if n > 0 {
+		t.Errorf("substituted value forged a Covers: line:\n%s", text)
 	}
 }
 

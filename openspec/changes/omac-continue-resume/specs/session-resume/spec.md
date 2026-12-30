@@ -9,10 +9,10 @@ omac SHALL provide an `omac resume [harness] [flags]` subcommand that lists rece
 - **WHEN** the user runs `omac resume` in workdir `/a` and the harness has sessions for `/a` and `/b`
 - **THEN** the picker SHALL list only the sessions whose directory is `/a`
 
-#### Scenario: OpenCode sessions are listed via its CLI
+#### Scenario: OpenCode sessions are read from its database
 
 - **WHEN** the resolved harness is opencode
-- **THEN** omac SHALL obtain sessions by parsing `opencode session list --format json` and matching each record's `directory` against the workdir
+- **THEN** omac SHALL read the main sessions from the OpenCode database this launch uses, without changing it and without running OpenCode, and match each record's `directory` against the workdir
 
 #### Scenario: Claude Code sessions are listed from its session store
 

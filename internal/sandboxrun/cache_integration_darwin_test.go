@@ -17,15 +17,14 @@ import (
 // scopes, and the .locks directory.
 //
 // The test creates host markers under a uniquely named directory beneath
-// the real user home (not under /tmp or $TMPDIR, which the macOS baseline
-// grants WRITE — that blanket temp-write would mask the denied
-// assertions). HOME is redirected to that directory so toolcache computes
-// its cache root inside it.
+// the real user home. HOME is redirected to that directory so toolcache
+// computes its cache root inside it.
 //
 // NOTE: on a macOS host without a working Seatbelt profile (e.g. the omac
 // sandbox cannot apply in this environment), this test may fail or skip
 // locally — it must pass in CI.
 func TestIntegrationCacheScopeIsolation(t *testing.T) {
+	requireSeatbelt(t)
 	// Skip when the macOS Seatbelt sandbox is unavailable in this
 	// environment (e.g. nested sandboxes, restricted test runners).
 	// CI runners have a working sandbox-exec; this skip only fires

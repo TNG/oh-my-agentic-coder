@@ -1,7 +1,7 @@
 // Package netprompt implements the interactive network prompt for the
 // built-in sandbox and the learned-policy persistence behind the
-// "permanently" choices. The file format is byte-compatible with
-// nono's learned-policy files so existing decisions migrate by copy:
+// "permanently" choices. The on-disk format predates the built-in
+// sandbox and is kept stable so existing decisions migrate by copy:
 //
 //	{"schema":1,"entries":[{"host":"...","scope":"host"|"suffix",
 //	                        "decision":"allow"|"deny"}]}

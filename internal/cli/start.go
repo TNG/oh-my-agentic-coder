@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,6 +76,8 @@ type launchOpts struct {
 	// sessionID, when non-empty, selects a specific session to continue by id
 	// (`omac continue -s <id>`). Empty means "most recent" (the default).
 	sessionID string
+	// dataScope is --data-scope, nil when the invocation did not pass it.
+	dataScope *string
 	// openPorts are extra loopback ports from --open-port (repeatable),
 	// typically a local webServer port for browser tests.
 	openPorts []int
@@ -106,6 +109,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		noAudit            = fs.Bool("no-audit", false, "Disable the security audit trail.")
 		auditStrict        = fs.Bool("audit-strict", false, "Fail-closed: abort if the audit log cannot be written.")
 		sessionID          = fs.String("session", "", "Continue a specific session by id instead of the most recent one. (shorthand: -s)")
+		dataScope          = fs.String("data-scope", "", launchDataScopeUsage)
 	)
 	var openPorts intMultiFlag
 	fs.Var(&openPorts, "open-port", "Allow the sandboxed process to bind and connect on this TCP port (repeatable). Useful for a local app/dev server the agent or its tools talk to — e.g. Playwright/Vite/Next on :3000. On Linux, Landlock cannot limit that to loopback: outbound TCP to any host on the same port is also allowed.")
@@ -149,6 +153,11 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 			return launchOpts{}, ExitMisuse
 		}
 	}
+	scope, err := dataScopeFlag(fs, *dataScope)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "omac %s: %v\n", cmdName, err)
+		return launchOpts{}, ExitMisuse
+	}
 	innerArgs = append(fs.Args(), innerArgs...)
 	return launchOpts{
 		label:              cmdName,
@@ -167,6 +176,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		noAudit:            *noAudit,
 		auditStrict:        *auditStrict,
 		sessionID:          *sessionID,
+		dataScope:          scope,
 		openPorts:          append([]int(nil), openPorts...),
 		innerArgs:          innerArgs,
 	}, ExitOK
@@ -225,7 +235,6 @@ func runLaunch(env *Env, opts launchOpts) int {
 	keepRunning := opts.keepRunning
 	skipSecretPattern := opts.skipSecretPattern
 	verbose := opts.verbose
-	innerArgs := opts.innerArgs
 	autoRegisterSkills := opts.autoRegisterSkills
 
 	// Diagnostics are prefixed with the invoking subcommand so a failure
@@ -235,6 +244,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		label = "start"
 	}
 	prefix := "omac " + label
+	if code := checkLaunchWorkdir(env, prefix); code != ExitOK {
+		return code
+	}
 
 	// Reject the audit misuse combination up front (before any work).
 	if opts.noAudit && opts.auditStrict {
@@ -262,6 +274,41 @@ func runLaunch(env *Env, opts launchOpts) int {
 	}
 	profName := plan.Name
 	prof := plan.Launcher
+
+	// 1a. The launch's one data source, decided before any session lookup.
+	inner := harness.ResolveInnerCmd(prof.InnerCmd, innerCmdOverride)
+	dataIn, err := dataInput(env, lc, harness, plan, inner, opts.dataScope, noSandbox, true)
+	if err == nil {
+		err = prepareData(&plan, dataIn)
+	}
+	if err == nil && !noSandbox {
+		err = checkWorkdirOutsideData(plan, dataIn)
+	}
+	if err != nil {
+		fmt.Fprintln(env.Stderr, prefix+": data scope:", err)
+		return ExitConfigInvalid
+	}
+	if plan.Data.Isolated {
+		harness = harness.WithOwnState()
+	}
+	resumesOpenCode := readsOpenCodeDB(harness) && (label == "continue" || label == "resume")
+	if resumesOpenCode {
+		if err := checkLookupSource(env, plan, harness, noSandbox); err != nil {
+			fmt.Fprintln(env.Stderr, prefix+":", err)
+			return ExitConfigInvalid
+		}
+	}
+	unconfined := lookupUnconfined(plan, noSandbox)
+	var elsewhere string
+	if plan.Data.Isolated {
+		elsewhere = olderChats
+	}
+	if launch, code := selectOpenCodeSession(env, &opts, unconfined, plan.Data.ReaderRoot, plan.Data.DBPath, elsewhere); !launch {
+		return code
+	}
+	if launch, code := selectListedSession(env, &opts); !launch {
+		return code
+	}
 
 	// 1b. Pre-flight: inner harness binary must be on $PATH. Checked on the
 	//     resolved argv (profile inner_cmd, else harness default) — the same
@@ -309,8 +356,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// (~/.config/omac/sidecar.json). User-global skills register once,
 	// globally; workdir-local skills register per-workdir. We load both
 	// and merge them with the workdir layer winning on name collision
-	// (same precedence as skillsource). Auto-deregister still operates
-	// on the workdir layer only — see autoDeregisterMissing.
+	// (same precedence as skillsource).
 	workdirReg, err := registry.Load(env.Workdir)
 	if err != nil {
 		fmt.Fprintln(env.Stderr, prefix+": registry:", err)
@@ -322,28 +368,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 		return ExitIOError
 	}
 
-	// 2a. Auto-deregister skills whose source directory has vanished.
-	//     This is the only drift we silently fix; the user asked for
-	//     a log line and a hint about purging the leftover state, but
-	//     no exit-non-zero. Secrets and skill-config entries are
-	//     intentionally KEPT so an accidental `rm -rf` on the skills
-	//     dir doesn't lose values; the hint tells the user how to
-	//     purge them later.
-	pruned, err := autoDeregisterMissing(env, workdirReg, false)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister:", err)
+	if !deregisterVanished(env, prefix, workdirReg, false, harness) ||
+		!deregisterVanished(env, prefix, globalReg, true, harness) {
 		return ExitIOError
-	}
-	globalPruned, err := autoDeregisterMissing(env, globalReg, true)
-	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": auto-deregister (global):", err)
-		return ExitIOError
-	}
-	for _, p := range append(pruned, globalPruned...) {
-		fmt.Fprintf(env.Stderr,
-			"[info] %s: skill directory missing on disk; auto-deregistered. "+
-				"Stored secrets and config remain. To purge: omac deregister --purge-secrets --purge-fields %s\n",
-			p, p)
 	}
 
 	// Harness scoping: drop registry entries whose skill dir belongs to
@@ -552,17 +579,16 @@ func runLaunch(env *Env, opts launchOpts) int {
 	}
 	defer auditor.Close()
 
-	// Per-session sandbox temp dir. Bun-built harnesses (opencode) extract
-	// an embedded runtime into TMPDIR at startup; the sandbox must grant
-	// read+write on it (the nono profile does, via {{tmpdir}}) AND the inner
-	// command must see it as TMPDIR (set in `extra` below). We create a
-	// fresh, isolated dir per launch and remove it on exit.
-	sandboxTmp, err := os.MkdirTemp("", "omac-sandbox-tmp-")
+	// Bun-built harnesses (opencode) extract an embedded runtime into TMPDIR
+	// at startup, so the sandbox must grant the directory and the inner
+	// command must see it as TMPDIR (set in `extra` below).
+	scratch, err := newSessionScratch(noSandbox, plan)
 	if err != nil {
-		fmt.Fprintln(env.Stderr, prefix+": sandbox temp dir:", err)
+		fmt.Fprintln(env.Stderr, prefix+": private temp directory:", err)
 		return ExitIOError
 	}
-	defer os.RemoveAll(sandboxTmp)
+	defer scratch.Remove()
+	sandboxTmp := scratch.Temp
 	if verbose {
 		fmt.Fprintf(env.Stderr, "[verbose] sandbox TMPDIR: %s\n", sandboxTmp)
 	}
@@ -571,7 +597,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": cache:", err)
 		return ExitConfigInvalid
 	}
-	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox, env.Workdir, sandboxTmp); refusal != ExitOK {
+	if refusal := refuseCacheRootInsideWritableGrants(env.Stderr, label, plan.Policy, noSandbox, env.Workdir, scratch); refusal != ExitOK {
 		return refusal
 	}
 	cacheScope, err := prepareLaunchCache(noSandbox, opts.ephemeralCache, scope, env.Workdir, cfgPath, sandboxTmp)
@@ -667,8 +693,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// 7. Open both listeners (Unix socket + ephemeral 127.0.0.1 TCP) and
 	//    mount routes. We always bind both so clients can pick whichever
 	//    transport their environment permits — see internal/facade for
-	//    the rationale (proxy-mode Seatbelt blocks AF_UNIX connect on
-	//    macOS, and `--open-port` is the documented escape hatch).
+	//    the rationale (TCP needs no filesystem grant; sandboxes whose
+	//    network rules deny AF_UNIX without a path grant leave only the
+	//    `--open-port` transport).
 	f := facade.New(
 		socketPath,
 		"127.0.0.1:0",
@@ -683,7 +710,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 	f.Approver = newSidecarApprover(env.Stderr, prefix, func(string) approver.Scope { return approvalScope })
 	// `omac start` has no --learn (serve-only), so the protected set is
 	// always the profile's.
-	wireFacadeSandbox(f, noSandbox, false, plan, func(format string, args ...any) {
+	wireFacadeSandbox(f, noSandbox, false, plan, env.Workdir, func(format string, args ...any) {
 		fmt.Fprintf(env.Stderr, prefix+": "+format+"\n", args...)
 	})
 	// Mint and assign the facade token before Start so the TCP auth gate is
@@ -712,19 +739,17 @@ func runLaunch(env *Env, opts launchOpts) int {
 
 	// 8. Build sandbox argv and exec.
 	//
-	// Resolve the inner command for the selected harness: an explicit
+	// inner is the command for the selected harness (step 1a): an explicit
 	// --inner override wins, else the profile's inner_cmd, else the
 	// harness's default InnerCmd (config.Harness.ResolveInnerCmd).
-	inner := harness.ResolveInnerCmd(prof.InnerCmd, innerCmdOverride)
+	//
 	// Inject the sandbox briefing: Claude via its --append-system-prompt flag
 	// (SystemContextArgs), OpenCode via OMAC_SANDBOX_BRIEFING set below.
 	briefingText, injectBriefing := briefingInjection(noSandbox, inner, harness, lc.Sandbox.Briefing, cacheScope)
 	if injectBriefing && harness.SystemContextArgs != nil {
 		inner = append(inner, harness.SystemContextArgs(briefingText)...)
 	}
-	if len(innerArgs) > 0 {
-		inner = append(inner, innerArgs...)
-	}
+	inner = append(inner, opts.innerArgs...)
 
 	// ocPin pins opencode v2's background service; set only for sandboxed v2 launches.
 	var ocPin *openCodeServicePin
@@ -751,6 +776,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 			fmt.Fprintln(env.Stderr, prefix+": sandbox argv:", err)
 			return ExitConfigInvalid
 		}
+		argv = injectPrivateTemp(argv, scratch, plan)
 		// Whitelist the control-plane port into the sandbox so the inner
 		// command (and the omac plugin inside it) can reach
 		// OMAC_CONTROL_BASE for live reloads.
@@ -790,7 +816,17 @@ func runLaunch(env *Env, opts launchOpts) int {
 			fmt.Fprintln(env.Stderr, prefix+": harness runtime dirs:", err)
 			return ExitIOError
 		}
-		argv = injectSandboxDirs(argv, harness.ResolvedSandboxDirs())
+		printNewDataNotice(env.Stderr, prefix, plan.Data)
+		var dataDirs []string
+		if dataDirs, err = prepareDataDirs(plan.Data, harness, env.Workdir); err != nil {
+			fmt.Fprintln(env.Stderr, prefix+": data folder:", err)
+			return ExitIOError
+		}
+		argv = injectSandboxDirs(argv, slices.Concat(harness.ResolvedSandboxDirs(), dataDirs))
+		if plan.Native {
+			// The OpenCode v2 pin gives each launch a state base of its own.
+			argv = injectDataChecks(argv, env.Workdir, plan.Data, resumesOpenCode, harness.StateDir != "" && ocPin == nil)
+		}
 		argv = injectSandboxDenies(argv, harness.SandboxDenyPaths, prof)
 		argv = injectUntrustedSkillDenies(argv, env.Stderr, prefix, prof, env.Workdir)
 		if cacheScope != nil {
@@ -825,7 +861,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 				argv = injectSandboxFlag(argv, "--sandbox-log", lp)
 			}
 		}
-		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, sandboxrun.WatchTuning{
+		watch, argv, err = startProtectedWatch(env, auditor, protectedChecker(f), plan, argv, env.Workdir, scratch, sandboxrun.WatchTuning{
 			FullPassTicks:       lc.Sandbox.MidsessionWatch.FullPassTicks,
 			FullPassConcurrency: lc.Sandbox.MidsessionWatch.FullPassConcurrency,
 		})
@@ -846,13 +882,13 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// facade and the supervised sidecars in order.
 
 	// Extra env passed into the sandbox runtime's own process environment.
-	// The runtime is expected to propagate parent env to the inner process
-	// (nono's default behavior; controllable via the profile's
-	// `environment.allow_vars` field — if set, OMAC_* must be in it).
+	// The native runtime is expected to propagate parent env to the inner
+	// process (controllable via the profile's `environment.allow_vars`
+	// field — if set, OMAC_* must be in it).
 	//
 	// Both transports are advertised to the sandbox. Clients should
-	// prefer OMAC_<SKILL>_BASE (TCP-based by default; that is what works
-	// under nono proxy mode), and fall back to OMAC_<SKILL>_SOCKET_BASE
+	// prefer OMAC_<SKILL>_BASE (TCP-based by default; TCP works in every
+	// sandboxing mode), and fall back to OMAC_<SKILL>_SOCKET_BASE
 	// for environments that prefer Unix sockets.
 	extra := map[string]string{
 		"OMAC_SOCKET":             socketPath,
@@ -863,10 +899,10 @@ func runLaunch(env *Env, opts launchOpts) int {
 		"OMAC_VERSION":            env.Version,
 		"OMAC_HARNESS":            harness.Name,
 		"OMAC_HARNESS_SKILLS_DIR": harness.WorkdirSkillsDir(),
-		// Point the inner command at the sandbox-granted temp dir. The
-		// nono profile grants RW on this path via {{tmpdir}}; exporting it
-		// as TMPDIR is what makes Bun-built harnesses (opencode) extract
-		// their runtime into a writable, allowed location.
+		// Point the inner command at the sandbox-granted temp dir.
+		// Exporting it as TMPDIR is what makes Bun-built harnesses
+		// (opencode) extract their runtime into a writable, allowed
+		// location.
 		"TMPDIR": sandboxTmp,
 	}
 	if ocPin != nil {
@@ -944,8 +980,15 @@ func runLaunch(env *Env, opts launchOpts) int {
 		_ = f.Close()
 		closeControl()
 		ptyDir.Close()
-		_ = os.RemoveAll(sandboxTmp)
+		scratch.Remove()
 		os.Exit(ExitIOError)
+	}
+
+	if resumesOpenCode {
+		if err := confirmOpenCodeSession(unconfined, plan.Data.ReaderRoot, plan.Data.DBPath, env.Workdir, opts.sessionID); err != nil {
+			fmt.Fprintln(env.Stderr, prefix+":", err)
+			return ExitConfigInvalid
+		}
 	}
 
 	// Hand the pinned port over as late as possible: release omac's hold and
@@ -982,13 +1025,10 @@ func runLaunch(env *Env, opts launchOpts) int {
 
 	// The post-exit hint needs the id of the session this run created. opencode
 	// self-reports it via the control plane (the omac plugin POSTs
-	// /__omac__/session), so the pre-exec enumeration is skipped for it:
-	// `opencode session list` runs before the inner launches and can block
-	// indefinitely. Other harnesses enumerate here — cheap on-disk reads — to
+	// /__omac__/session). Other harnesses enumerate here — cheap on-disk reads — to
 	// tell a fresh session apart from a sibling active in the same workdir (#145).
-	selfReportsSession := harness.Session != nil && harness.Session.ListKind == config.SessionListOpenCodeCLI
 	var priorSessions map[string]struct{}
-	if harness.Session != nil && len(harness.Session.ContinueArgs) > 0 && !selfReportsSession {
+	if harness.Session != nil && len(harness.Session.ContinueArgs) > 0 && !readsOpenCodeDB(harness) {
 		// Bounded: the snapshot only sharpens the resume hint, so it must never
 		// delay the inner launch. `omac start` waits at most hintTimeout for it.
 		priorSessions = boundedKnownIDs(func() map[string]struct{} {
@@ -996,7 +1036,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		}, hintTimeout)
 	}
 
-	code, err := sandbox.ExecWithReadyPID(argv, extra, onReady)
+	code, err := sandbox.Exec(argv, extra, env.Workdir, onReady)
 	auditor.Emit(audit.SessionStop(code))
 	if ocPin != nil {
 		// Always report a failed save: otherwise the user silently re-picks
@@ -1022,11 +1062,16 @@ func runLaunch(env *Env, opts launchOpts) int {
 		fmt.Fprintln(env.Stderr, prefix+": exec:", err)
 		return ExitSandboxAbnormal
 	}
-	resumed := opts.sessionID
-	if resumed == "" && selfReportsSession {
-		resumed = reloader.reportedSession()
+	if !readsOpenCodeDB(harness) {
+		printContinueHint(env, harness, opts.sessionID, priorSessions)
+	} else if checkLookupSource(env, plan, harness, noSandbox) == nil {
+		var resumed string
+		if resumesOpenCode {
+			resumed = opts.sessionID
+		}
+		reported, complete := reloader.reportedSessions()
+		printOpenCodeHint(env, plan.Data, unconfined, hintFlags(opts), resumed, reported, complete)
 	}
-	printContinueHint(env, harness, resumed, priorSessions)
 	return code
 }
 
@@ -1078,11 +1123,11 @@ func continueHintToken(h config.Harness) string {
 
 // printContinueHint emits a one-line `omac continue [harness]` hint to stderr
 // after the inner command exits, but only when this harness supports
-// continuing AND a session for this workdir is resumable. Best-effort: a
-// missing harness CLI, an unreadable session store, or a harness with no
-// session strategy yields no sessions → no hint (never an error, never
-// blocks). Reuses session.List — the same path `omac resume` takes — so the
-// hint only appears when continue would actually find a session.
+// continuing AND a session for this workdir is resumable. Best-effort: an
+// unreadable session store, or a harness with no session strategy yields no
+// sessions → no hint (never an error, never blocks). Reuses session.List —
+// the same path `omac resume` takes — so the hint only appears when continue
+// would actually find a session. OpenCode gets printOpenCodeHint instead.
 //
 // resumedID is the session this run is known to have re-entered (omac continue
 // -s / omac resume), or "" for a fresh session. prior is the set of session
@@ -1092,19 +1137,17 @@ func printContinueHint(env *Env, harness config.Harness, resumedID string, prior
 	if harness.Session == nil || len(harness.Session.ContinueArgs) == 0 {
 		return
 	}
-	// When the session that ran is already known — an explicit resume, or a
-	// harness that self-reported its id via the control plane — advertise it
-	// directly. No enumeration needed (and for opencode none is attempted, so a
-	// slow/blocking `session list` never runs).
+	// When the session that ran is already known (an explicit resume),
+	// advertise it directly. No enumeration needed.
 	if resumedID != "" {
 		fmt.Fprintf(env.Stderr, "\nTo resume this session: omac continue%s -s %s\n",
 			continueHintToken(harness), stripControlChars(resumedID))
 		return
 	}
-	// session.List may shell out to the harness CLI (opencode: ~500ms) or
-	// read many JSONL files (claude). Run it with a deadline so the hint
-	// never blocks exit by more than hintTimeout; if it doesn't finish in
-	// time we simply skip the hint (best-effort, never user-visible delay).
+	// session.List may read many JSONL files (claude). Run it with a deadline
+	// so the hint never blocks exit by more than hintTimeout; if it doesn't
+	// finish in time we simply skip the hint (best-effort, never user-visible
+	// delay).
 	type result struct {
 		sessions []session.Session
 		err      error
@@ -1162,9 +1205,9 @@ func hintSessionID(sessions []session.Session, resumedID string, prior map[strin
 	return sessions[0].ID, true
 }
 
-// hintTimeout bounds how long printContinueHint will block exit waiting for
-// the harness's session list. opencode shells out to its CLI; 2s is plenty
-// on a warm cache and a sane ceiling for the pathological slow case.
+// hintTimeout bounds how long the exit hint will block exit waiting for the
+// harness's session list: 2s is plenty on a warm cache and a sane ceiling
+// for the pathological slow case.
 const hintTimeout = 2 * time.Second
 
 // boundedKnownIDs runs the prior-session enumeration but never waits longer
@@ -1172,9 +1215,8 @@ const hintTimeout = 2 * time.Second
 // so a slow or stuck session store must never stall the inner launch: on
 // timeout we return an empty snapshot and carry on (best-effort, matching
 // printContinueHint). This is the structural guarantee that `omac start` never
-// waits indefinitely on session listing — the regression guard for the
-// opencode-session-list hang. enumerate is injected so the bound is testable
-// without real session I/O.
+// waits indefinitely on session listing. enumerate is injected so the bound is
+// testable without real session I/O.
 func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[string]struct{} {
 	ch := make(chan map[string]struct{}, 1)
 	go func() { ch <- enumerate() }()
@@ -1186,73 +1228,120 @@ func boundedKnownIDs(enumerate func() map[string]struct{}, d time.Duration) map[
 	}
 }
 
-// autoDeregisterMissing prunes registry entries whose skill directory
-// no longer exists on disk. Returns the names of skills that were
-// pruned, in the order they appeared in the registry. Secrets and
-// skill-config entries are deliberately NOT touched: an accidental
-// `rm -rf` shouldn't lose values.
+// deregisterVanished removes the registrations in reg that harness can load
+// and whose omac.yaml is gone, and reports each one. Reports false after
+// printing the error when the registry could not be updated.
+func deregisterVanished(env *Env, prefix string, reg *registry.Registry, global bool, harness config.Harness) bool {
+	pruned, err := autoDeregisterMissing(env, reg, global, loadableBy(harness))
+	if err != nil {
+		label := "auto-deregister"
+		if global {
+			label += " (global)"
+		}
+		fmt.Fprintln(env.Stderr, prefix+": "+label+":", err)
+		return false
+	}
+	for _, e := range pruned {
+		vanished := skillCopyOf(e, skillDirOf(env.Workdir, e), env.Workdir)
+		fmt.Fprintf(env.Stderr,
+			"[info] %s: %s not found; registration removed. Its stored secrets and settings were kept. If the folder comes back, register it again: %s\n",
+			e.Name, vanished.displayMetaPath(), vanished.registerCmd())
+	}
+	return true
+}
+
+// skillDirOf is the absolute folder of e's skill. Workdir-local entries store
+// it relative to the workdir, user-global entries as an absolute path.
+func skillDirOf(workdir string, e registry.Entry) string {
+	if filepath.IsAbs(e.SkillDir) {
+		return e.SkillDir
+	}
+	return filepath.Join(workdir, e.SkillDir)
+}
+
+// skillFolderGone reports whether the skill at absDir has been deleted: its
+// omac.yaml does not exist. A folder without omac.yaml counts too, because
+// nothing is left to repair and register again. err is any other failure of
+// the check, such as a folder omac may not read. Such a skill is not gone:
+// the skill checks report it.
+func skillFolderGone(absDir string) (gone bool, err error) {
+	_, err = os.Stat(filepath.Join(absDir, config.MetaFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	return false, err
+}
+
+// everySkill is the prune scope of `omac deregister --prune`.
+func everySkill(string) bool { return true }
+
+// loadableBy is the prune scope of a launch: the skill folders harness loads
+// skills from. A launch leaves the registrations of other harnesses alone.
+func loadableBy(harness config.Harness) func(absDir string) bool {
+	return func(absDir string) bool { return skillsource.DirInHarnessScope(absDir, harness) }
+}
+
+// autoDeregisterMissing removes the registry entries in scope whose skill
+// folder is gone (see skillFolderGone) from the layer reg was loaded from,
+// and returns them. Secrets and skill-config entries are deliberately NOT
+// touched: an accidental `rm -rf` shouldn't lose values.
 //
-// The `global` flag selects which layer is being reconciled: the
-// user-global registry (~/.config/omac/sidecar.json) or the workdir
-// registry. Workdir-relative SkillDir paths only occur in the workdir
-// layer; global entries always store absolute paths, so joining with
-// env.Workdir for a non-absolute path is harmless either way.
-//
-// Operates under the matching flock so concurrent `omac register`
-// calls don't race with us.
-func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool) ([]string, error) {
-	if len(reg.Registered) == 0 {
+// reg only tells whether there is anything to do, so a launch with no
+// deleted skill takes no lock. The decision itself is made again under the
+// registry lock on the reloaded registry: a parallel `omac register` may have
+// restored or moved a skill since reg was loaded. reg is updated to the
+// registry as saved.
+func autoDeregisterMissing(env *Env, reg *registry.Registry, global bool, inScope func(absDir string) bool) ([]registry.Entry, error) {
+	if !slices.ContainsFunc(reg.Registered, func(e registry.Entry) bool {
+		dir := skillDirOf(env.Workdir, e)
+		gone, _ := skillFolderGone(dir)
+		return gone && inScope(dir)
+	}) {
 		return nil, nil
 	}
-	var pruned []string
-	var keep []registry.Entry
-	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(env.Workdir, absDir)
-		}
-		// We require both the directory AND its omac.yaml to still
-		// exist; either alone is "broken", but a missing omac.yaml
-		// would have been caught later anyway. Treating both cases as
-		// "skill is gone" is simpler.
-		if _, err := os.Stat(filepath.Join(absDir, config.MetaFileName)); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				pruned = append(pruned, e.Name)
-				continue
-			}
-			return nil, fmt.Errorf("stat %s: %w", e.Name, err)
-		}
-		keep = append(keep, e)
-	}
-	if len(pruned) == 0 {
-		return nil, nil
-	}
-	reload := func() (*registry.Registry, error) { return registry.Load(env.Workdir) }
-	persist := func(r *registry.Registry) error { return registry.Save(env.Workdir, r) }
-	lock := func(fn func() error) error { return registry.WithLock(env.Workdir, fn) }
-	if global {
-		reload = registry.LoadGlobal
-		persist = registry.SaveGlobal
-		lock = registry.WithGlobalLock
-	}
-	if err := lock(func() error {
-		// Re-load under the lock and re-apply the prune. Don't reuse
-		// the in-memory reg (it might be stale relative to a parallel
-		// `omac register`).
-		fresh, err := reload()
+	var removed []registry.Entry
+	if err := withRegistryLock(env.Workdir, global, func() error {
+		fresh, err := loadRegistry(env.Workdir, global)
 		if err != nil {
 			return err
 		}
-		for _, name := range pruned {
-			fresh.Remove(name)
+		removed, _ = dropVanished(env.Workdir, fresh, inScope)
+		reg.Registered = fresh.Registered
+		if len(removed) == 0 {
+			return nil
 		}
-		return persist(fresh)
+		return saveRegistry(env.Workdir, global, fresh)
 	}); err != nil {
 		return nil, err
 	}
-	// Update caller's view so subsequent steps don't iterate pruned skills.
-	reg.Registered = keep
-	return pruned, nil
+	return removed, nil
+}
+
+// uncheckedSkill is a registration whose skill folder could not be checked.
+type uncheckedSkill struct {
+	Entry registry.Entry
+	Err   error
+}
+
+// dropVanished removes from reg every entry in scope whose skill folder is
+// gone. It returns the removed entries, and the entries it kept because their
+// folder could not be checked. Callers hold the registry lock.
+func dropVanished(workdir string, reg *registry.Registry, inScope func(absDir string) bool) (removed []registry.Entry, unchecked []uncheckedSkill) {
+	reg.Registered = slices.DeleteFunc(reg.Registered, func(e registry.Entry) bool {
+		dir := skillDirOf(workdir, e)
+		if !inScope(dir) {
+			return false
+		}
+		gone, err := skillFolderGone(dir)
+		if err != nil {
+			unchecked = append(unchecked, uncheckedSkill{Entry: e, Err: err})
+		}
+		if gone {
+			removed = append(removed, e)
+		}
+		return gone
+	})
+	return removed, unchecked
 }
 
 // mergeRegistries returns a registry whose entries are the union of the
@@ -1314,11 +1403,7 @@ func filterRegistryByHarness(reg *registry.Registry, workdir string, harness con
 	}
 	out := &registry.Registry{Version: reg.Version}
 	for _, e := range reg.Registered {
-		dir := e.SkillDir
-		if !filepath.IsAbs(dir) {
-			dir = filepath.Join(workdir, dir)
-		}
-		if skillsource.DirInHarnessScope(dir, harness) {
+		if skillsource.DirInHarnessScope(skillDirOf(workdir, e), harness) {
 			out.Registered = append(out.Registered, e)
 		}
 	}
@@ -1382,10 +1467,7 @@ func preflightSkills(opts skillstate.Options, reg *registry.Registry, workdir st
 	var broken []brokenSkill
 	gateable := make([]skillstate.Armed, 0, len(reg.Registered))
 	for _, e := range reg.Registered {
-		absDir := e.SkillDir
-		if !filepath.IsAbs(absDir) {
-			absDir = filepath.Join(workdir, absDir)
-		}
+		absDir := skillDirOf(workdir, e)
 		var a skillstate.Armed
 		var probs []skillstate.Problem
 		if skipUnregistered {

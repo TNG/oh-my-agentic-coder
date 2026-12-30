@@ -1,6 +1,7 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -225,23 +226,25 @@ func TestResolveInnerCmd(t *testing.T) {
 	}
 }
 
-func TestDefaultSandboxProfilesHaveEmptyInnerCmd(t *testing.T) {
-	// The sandboxed profiles must NOT bake an inner_cmd: the harness supplies
+func TestDefaultSandboxProfileSet(t *testing.T) {
+	// Pin the compiled-in launcher profile names: removing, renaming, or
+	// re-adding a profile must be a deliberate, tested change, not drift
+	// past tests that enumerate names by hand.
+	lc := DefaultLauncherConfig()
+	if got, want := slices.Sorted(maps.Keys(lc.Sandbox.Profiles)), []string{"builtin", "no-sandbox-debug"}; !slices.Equal(got, want) {
+		t.Errorf("compiled-in sandbox profiles = %v, want %v", got, want)
+	}
+
+	// The sandboxed profile must NOT bake an inner_cmd: the harness supplies
 	// it at launch. Baking one here would make `omac start claude` silently
 	// run the baked command instead of Claude.
-	lc := DefaultLauncherConfig()
-	for _, name := range []string{"nono", "nono-netprofile"} {
-		prof, ok := lc.Sandbox.Profiles[name]
-		if !ok {
-			t.Fatalf("%s profile missing", name)
-		}
-		if len(prof.InnerCmd) != 0 {
-			t.Errorf("%s inner_cmd = %v, want empty (harness supplies it)", name, prof.InnerCmd)
-		}
-		// The sandbox command template must remain harness-independent.
-		if joined := strings.Join(prof.Command, " "); !strings.Contains(joined, "{{inner_cmd}}") {
-			t.Errorf("%s command lost {{inner_cmd}} placeholder: %v", name, prof.Command)
-		}
+	prof := lc.Sandbox.Profiles["builtin"]
+	if len(prof.InnerCmd) != 0 {
+		t.Errorf("builtin inner_cmd = %v, want empty (harness supplies it)", prof.InnerCmd)
+	}
+	// The sandbox command template must remain harness-independent.
+	if joined := strings.Join(prof.Command, " "); !strings.Contains(joined, "{{inner_cmd}}") {
+		t.Errorf("builtin command lost {{inner_cmd}} placeholder: %v", prof.Command)
 	}
 	// no-sandbox-debug is a debug shell, not an agent harness: it keeps bash.
 	if got := lc.Sandbox.Profiles["no-sandbox-debug"].InnerCmd; !reflect.DeepEqual(got, []string{"bash"}) {
@@ -330,7 +333,7 @@ func TestHarnessSuppliesInnerForEmptyProfile(t *testing.T) {
 	oc, _ := LookupHarness("opencode")
 	cc, _ := LookupHarness("claude-code")
 	lc := DefaultLauncherConfig()
-	prof := lc.Sandbox.Profiles["nono"]
+	prof := lc.Sandbox.Profiles["builtin"]
 	if got := oc.ResolveInnerCmd(prof.InnerCmd, ""); !reflect.DeepEqual(got, []string{"opencode"}) {
 		t.Errorf("opencode harness inner = %v, want [opencode]", got)
 	}
@@ -401,8 +404,8 @@ func TestHarnessSessionMetadata(t *testing.T) {
 	if got := oc.Session.ResumeByIDArgs("ses_X"); !reflect.DeepEqual(got, []string{"--session", "ses_X"}) {
 		t.Errorf("opencode ResumeByIDArgs = %v, want [--session ses_X]", got)
 	}
-	if oc.Session.ListKind != SessionListOpenCodeCLI {
-		t.Errorf("opencode ListKind = %v, want SessionListOpenCodeCLI", oc.Session.ListKind)
+	if oc.Session.ListKind != SessionListOpenCodeSQLite {
+		t.Errorf("opencode ListKind = %v, want SessionListOpenCodeSQLite", oc.Session.ListKind)
 	}
 
 	cc, _ := LookupHarness("claude-code")
@@ -532,8 +535,6 @@ func TestSandboxDirsOpenCode(t *testing.T) {
 		t.Fatal("opencode harness not found")
 	}
 	want := []string{
-		"~/.local/share/opencode",
-		"~/.local/share/opentui",
 		"~/.local/state/opencode",
 		"~/.config/opencode",
 		"~/.opencode",
@@ -541,25 +542,32 @@ func TestSandboxDirsOpenCode(t *testing.T) {
 	if !reflect.DeepEqual(h.SandboxDirs, want) {
 		t.Errorf("opencode SandboxDirs = %v; want %v", h.SandboxDirs, want)
 	}
-	if !reflect.DeepEqual(h.SandboxCreateDirs, []string{"~/.local/share/opentui"}) {
-		t.Errorf("opencode SandboxCreateDirs = %v; want [~/.local/share/opentui]", h.SandboxCreateDirs)
+	if !reflect.DeepEqual(h.DataDirs, []string{"opencode", "opentui"}) {
+		t.Errorf("opencode DataDirs = %v; want [opencode opentui]", h.DataDirs)
 	}
 }
 
-func TestSandboxCreateDirsAreGranted(t *testing.T) {
-	for _, h := range AllHarnesses() {
-		granted := make(map[string]bool, len(h.SandboxDirs))
-		for _, dir := range h.SandboxDirs {
-			granted[dir] = true
-		}
-		for _, dir := range h.SandboxCreateDirs {
-			if !granted[dir] {
-				t.Errorf("%s SandboxCreateDirs contains ungranted path %q", h.Name, dir)
-			}
-		}
-		if h.Name != "opencode" && len(h.SandboxCreateDirs) != 0 {
-			t.Errorf("%s SandboxCreateDirs = %v; want none", h.Name, h.SandboxCreateDirs)
-		}
+func TestWithOwnState(t *testing.T) {
+	clearOpenCodeServiceEnv(t)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	oc, _ := LookupHarness("opencode")
+	declared := slices.Clone(oc.SandboxDirs)
+
+	own := oc.WithOwnState()
+	if want := []string{"~/.config/opencode", "~/.opencode"}; !slices.Equal(own.SandboxDirs, want) {
+		t.Errorf("grants = %v, want %v", own.SandboxDirs, want)
+	}
+	if want := []string{"~/.config/opencode/service.json", "~/.local/state/opencode", filepath.Join(state, "opencode")}; !slices.Equal(own.SandboxDenyPaths, want) {
+		t.Errorf("denies = %v, want %v", own.SandboxDenyPaths, want)
+	}
+	if !slices.Equal(oc.SandboxDirs, declared) {
+		t.Errorf("the harness itself changed: %v", oc.SandboxDirs)
+	}
+
+	claude, _ := LookupHarness("claude-code")
+	if got := claude.WithOwnState(); !slices.Equal(got.SandboxDirs, claude.SandboxDirs) || len(got.SandboxDenyPaths) != 0 {
+		t.Errorf("claude-code changed: %v, %v", got.SandboxDirs, got.SandboxDenyPaths)
 	}
 }
 
@@ -801,12 +809,12 @@ func TestResolvedCreateDirsFollowsRedirect(t *testing.T) {
 	}
 }
 
-// Without an active redirect, create-dirs are just the declared ones.
-func TestResolvedCreateDirsNoRedirectKeepsDeclared(t *testing.T) {
+// Without an active redirect, nothing needs creating.
+func TestResolvedCreateDirsNoRedirectCreatesNothing(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, h := range AllHarnesses() {
-		if got, want := h.ResolvedCreateDirs(), h.SandboxCreateDirs; !reflect.DeepEqual(got, want) {
-			t.Errorf("%s ResolvedCreateDirs() = %v; want %v", h.Name, got, want)
+		if got := h.ResolvedCreateDirs(); got != nil {
+			t.Errorf("%s ResolvedCreateDirs() = %v; want none", h.Name, got)
 		}
 	}
 }
@@ -823,8 +831,8 @@ func TestResolvedCreateDirsIgnoresNonCanonicalDefault(t *testing.T) {
 		t.Run(spelling, func(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", spelling)
 			h, _ := LookupHarness("claude-code")
-			if got, want := h.ResolvedCreateDirs(), h.SandboxCreateDirs; !reflect.DeepEqual(got, want) {
-				t.Errorf("ResolvedCreateDirs() = %v; want %v (not a redirect)", got, want)
+			if got := h.ResolvedCreateDirs(); got != nil {
+				t.Errorf("ResolvedCreateDirs() = %v; want none (not a redirect)", got)
 			}
 		})
 	}

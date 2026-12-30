@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/TNG/oh-my-agentic-coder/internal/pathutil"
 )
 
 func TestParseFlagsAllowUnixDir(t *testing.T) {
@@ -314,7 +316,7 @@ func TestPromptDefaultsWhenObjectPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !p.Network.PromptEnabled() {
-		t.Error("prompt object present means enabled (nono semantics)")
+		t.Error("prompt object present means enabled")
 	}
 	if p.Network.PromptTimeoutSecs() != DefaultPromptTimeoutSecs {
 		t.Errorf("timeout = %d", p.Network.PromptTimeoutSecs())
@@ -354,7 +356,7 @@ func TestExpandExistingSkipsMissing(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "nope")
 	var buf strings.Builder
-	out, err := ExpandExisting([]string{dir, missing}, &buf)
+	out, err := ExpandExisting("", []string{dir, missing}, &buf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,6 +687,33 @@ func TestParseFlagsLauncherStyle(t *testing.T) {
 	}
 	if len(f.InnerArgv) != 3 || f.InnerArgv[0] != "opencode" {
 		t.Errorf("inner = %v", f.InnerArgv)
+	}
+}
+
+// The data check values are parsed for sandboxrun to compare against, and
+// Merge must not turn any of them into a grant.
+func TestParseFlagsDataCheckValues(t *testing.T) {
+	f, err := ParseFlags([]string{
+		"--data-dir", "/h/omac/workdirs/x/data",
+		"--data-db=/h/omac/workdirs/x/data/opencode/opencode.db",
+		"--data-workdir", "/projects/a",
+		"--data-isolated",
+		"--", "opencode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.DataDir != "/h/omac/workdirs/x/data" || f.DataDB != "/h/omac/workdirs/x/data/opencode/opencode.db" ||
+		f.DataWorkdir != "/projects/a" || !f.DataIsolated {
+		t.Fatalf("data check values not parsed: %+v", f)
+	}
+	merged, _ := Merge(&Profile{}, f)
+	fs := merged.Filesystem
+	if len(fs.Allow)+len(fs.Read)+len(fs.Write)+len(fs.AllowUnixDir) != 0 {
+		t.Errorf("Merge turned data check values into grants: %+v", fs)
+	}
+	if _, err := ParseFlags([]string{"--data-isolated=yes", "--", "x"}); err == nil {
+		t.Error("--data-isolated accepted a value")
 	}
 }
 
@@ -1320,6 +1349,26 @@ func TestFilterEnvDenyVars(t *testing.T) {
 	}
 }
 
+func TestEnvDeniedReportsProfileMatchForHiddenConfigMarker(t *testing.T) {
+	if !EnvDenied(pathutil.HiddenConfigDirsEnv, []string{"OMAC_*"}) {
+		t.Error("EnvDenied must report the profile's OMAC_* match for the hidden-config marker")
+	}
+}
+
+func TestFilterEnvRetainsHiddenConfigMarker(t *testing.T) {
+	injected := map[string]string{
+		pathutil.HiddenConfigDirsEnv: "/home/u/.config/omac",
+		"OMAC_BASE":                  "http://127.0.0.1:1/x",
+	}
+	got := envMap(FilterEnv(nil, []string{"HOME"}, []string{"OMAC_*"}, injected))
+	if got[pathutil.HiddenConfigDirsEnv] != "/home/u/.config/omac" {
+		t.Errorf("hidden config marker = %q, want /home/u/.config/omac", got[pathutil.HiddenConfigDirsEnv])
+	}
+	if _, ok := got["OMAC_BASE"]; ok {
+		t.Error("deny_vars must still strip the injected OMAC_BASE")
+	}
+}
+
 func TestDeniedBaseVars(t *testing.T) {
 	if got := DeniedBaseVars(nil); got != nil {
 		t.Errorf("DeniedBaseVars(nil) = %v, want nil", got)
@@ -1337,8 +1386,23 @@ func TestDeniedBaseVars(t *testing.T) {
 		t.Errorf("DeniedBaseVars([LC_ALL]) = %v, want [LC_*]", got)
 	}
 	// A bare "*" deny shadows every base var.
-	if got := DeniedBaseVars([]string{"*"}); len(got) != len(BaseAllowVars()) {
-		t.Errorf("DeniedBaseVars([*]) flagged %d base vars, want %d", len(got), len(BaseAllowVars()))
+	if got := deniedBaseVars("linux", []string{"*"}); len(got) != len(BaseAllowVars()) {
+		t.Errorf("deniedBaseVars(linux, [*]) flagged %d base vars, want %d", len(got), len(BaseAllowVars()))
+	}
+}
+
+func TestDeniedBaseVarsReportsTempSuffix(t *testing.T) {
+	const suffix = "DIRHELPER_USER_DIR_SUFFIX"
+	for _, deny := range [][]string{{suffix}, {"DIRHELPER_*"}, {"*"}} {
+		if got := deniedBaseVars("darwin", deny); !slices.Contains(got, suffix) {
+			t.Errorf("deniedBaseVars(darwin, %v) = %v, want it to name %s", deny, got, suffix)
+		}
+	}
+	if got := deniedBaseVars("darwin", []string{"FOO"}); len(got) != 0 {
+		t.Errorf("deniedBaseVars(darwin, [FOO]) = %v, want none", got)
+	}
+	if got := deniedBaseVars("linux", []string{"DIRHELPER_*"}); len(got) != 0 {
+		t.Errorf("deniedBaseVars(linux, [DIRHELPER_*]) = %v, want none: omac sets the variable on macOS only", got)
 	}
 }
 
