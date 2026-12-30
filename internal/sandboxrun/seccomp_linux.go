@@ -28,6 +28,11 @@ import (
 // io_uring syscalls are denied at the head of the program so a socket
 // cannot be created via IORING_OP_SOCKET, which never reaches socket(2).
 // All unrelated syscalls pass through.
+//
+// Syscall numbers mean different calls in different ABIs, so the numbers
+// above only hold for the native one. The filter therefore starts with a
+// guard that stops a process calling in through any other ABI, such as a
+// 32-bit program on a 64-bit kernel.
 
 // seccomp_data field offsets (kernel uapi/linux/seccomp.h):
 //
@@ -96,7 +101,7 @@ func foreignABIGuard(auditArch uint32, hasX32ABI bool) []unix.SockFilter {
 // syscalls — without depending on a kernel-enforced sandbox being runnable
 // in CI.
 func datagramSeccompFilter() []unix.SockFilter {
-	return socketAllowlistProgram()
+	return append(foreignABIGuard(nativeAuditArch, nativeHasX32ABI), socketAllowlistProgram()...)
 }
 
 func socketAllowlistProgram() []unix.SockFilter {
@@ -173,6 +178,9 @@ func socketAllowlistProgram() []unix.SockFilter {
 }
 
 func applyDatagramSeccomp() error {
+	if nativeAuditArch == 0 {
+		return fmt.Errorf("seccomp: no socket filter for architecture %s", runtime.GOARCH)
+	}
 	filter := datagramSeccompFilter()
 
 	prog := &unix.SockFprog{

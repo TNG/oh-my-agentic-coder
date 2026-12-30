@@ -34,6 +34,12 @@ supported", as on a kernel without MPTCP, so a program that falls back to plain
 TCP in that case, as Go programs do, keeps working. A program that requires
 MPTCP cannot connect from inside the sandbox.
 
+The filter only accepts system calls made through the machine's native 64-bit
+interface, because the same call has another number in the 32-bit interface and
+would pass unchecked. A 32-bit program therefore does not run in
+kernel-enforced mode on Linux: the kernel stops it at its first system call,
+which a shell reports as "Bad system call".
+
 One port is pre-approved in the default profile: port 22 (SSH), to allow
 standard git-over-SSH operations. Traffic to port 22 on any host bypasses the
 proxy and is not subject to the domain allow/deny list.
