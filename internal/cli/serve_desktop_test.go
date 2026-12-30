@@ -925,3 +925,42 @@ func TestDesktopServeReusesSavedPortAndFallsBackOnCollision(t *testing.T) {
 	}
 	dAFallback.stop()
 }
+
+func TestPruneDeadStaleForDirMarksPluginEntryStopped(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode.stable")
+	serversDir := filepath.Join(runeDir, "plugin-data", plugin.DesktopPluginID, "servers")
+	if err := os.MkdirAll(serversDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	stale, _ := json.Marshal(map[string]any{
+		"key":       "deadkey123456789",
+		"name":      "omac: " + filepath.Base(dir),
+		"url":       "http://127.0.0.1:4107",
+		"password":  "leaked",
+		"directory": dir,
+		"updated":   time.Now().Add(-2 * time.Minute).UnixMilli(),
+	})
+	if err := os.WriteFile(filepath.Join(serversDir, "deadkey123456789.json"), stale, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &desktopServe{
+		dir:    dir,
+		client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errConnRefused })},
+	}
+	d.pruneDeadStaleForDir()
+
+	port, ok := opencodestate.SavedDesktopServerPort(dir)
+	if !ok || port != 4107 {
+		t.Fatalf("SavedDesktopServerPort = %d, %v; want 4107, true", port, ok)
+	}
+	raw := readFile(t, filepath.Join(serversDir, "deadkey123456789.json"))
+	if !strings.Contains(raw, `"stopped":true`) || strings.Contains(raw, `"password"`) {
+		t.Errorf("scrubbed file = %s", raw)
+	}
+}

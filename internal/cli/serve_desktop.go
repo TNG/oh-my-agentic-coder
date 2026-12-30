@@ -222,9 +222,10 @@ func (d *desktopServe) checkNotAlreadyServed() error {
 	return nil
 }
 
-// pruneDeadStaleForDir removes stale entries for d.dir whose server no longer
-// answers, so an earlier crashed run does not resurface as stopped after a
-// clean stop.
+// pruneDeadStaleForDir reconciles stale entries for d.dir whose server no
+// longer answers: Desktop 2.6.4+ entries are scrubbed to cleanly stopped
+// (preserving the saved port and open Desktop tabs when a restart fails
+// before registering), and legacy Desktop <=2.5 entries are removed.
 func (d *desktopServe) pruneDeadStaleForDir() {
 	listed, _ := opencodestate.OmacDesktopServers()
 	for _, s := range listed {
@@ -235,7 +236,11 @@ func (d *desktopServe) pruneDeadStaleForDir() {
 		_, res := openCodeProjectID(ctx, d.client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
 		cancel()
 		if res == probeNoAnswer || res == probeNotOurs {
-			_ = opencodestate.RemoveDesktopServer(s.URL, s.Password)
+			if s.FromPlugin {
+				_ = opencodestate.MarkDesktopServerStopped(s.URL, s.Password)
+			} else {
+				_ = opencodestate.RemoveDesktopServer(s.URL, s.Password)
+			}
 		}
 	}
 }
