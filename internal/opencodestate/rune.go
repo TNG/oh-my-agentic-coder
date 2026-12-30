@@ -439,6 +439,27 @@ func (s runeStore) remove(addr, password string) error {
 	return errors.Join(errs...)
 }
 
+// removeForDir removes server files in s matching dir, addr, and password.
+func (s runeStore) removeForDir(dir, addr, password string) (bool, error) {
+	listed, err := s.list()
+	if err != nil {
+		return false, err
+	}
+	removed := false
+	var errs []error
+	for _, l := range listed {
+		if !runeFileMatchesDir(l.file, dir) || canonicalServerURL(l.file.URL) != canonicalServerURL(addr) || l.file.Password != password {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		removed = true
+	}
+	return removed, errors.Join(errs...)
+}
+
 // removeStoppedByDir removes every stopped server file in s for dir,
 // leaving live (non-stopped) entries untouched.
 func (s runeStore) removeStoppedByDir(dir string) (bool, error) {
@@ -550,6 +571,53 @@ func MarkDesktopServerStopped(addr, password string) error {
 		})
 	}))
 	return errors.Join(errs...)
+}
+
+// RuneDesktopServersForDir returns the Desktop 2.6+ server entries for dir
+// across all installed Rune channels.
+func RuneDesktopServersForDir(dir string) ([]ListedServer, error) {
+	var out []ListedServer
+	var errs []error
+	for _, rs := range runeStores() {
+		listed, err := rs.list()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+			continue
+		}
+		for _, l := range listed {
+			if !runeFileMatchesDir(l.file, dir) {
+				continue
+			}
+			out = append(out, ListedServer{
+				URL:        l.file.URL,
+				Password:   l.file.Password,
+				Name:       l.file.Name,
+				Directory:  l.file.Directory,
+				Updated:    l.file.Updated,
+				Stopped:    l.file.Stopped,
+				FromPlugin: true,
+			})
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// RemoveRuneDesktopServerForDir removes Desktop 2.6+ server files matching
+// dir, addr, and password from every installed Rune channel without touching
+// other folders or legacy Desktop <= 2.5 stores.
+func RemoveRuneDesktopServerForDir(dir, addr, password string) (bool, error) {
+	removed := false
+	var errs []error
+	for _, rs := range runeStores() {
+		r, err := rs.removeForDir(dir, addr, password)
+		if r {
+			removed = true
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+		}
+	}
+	return removed, errors.Join(errs...)
 }
 
 // RemoveStoppedDesktopServerByDir removes stopped Desktop 2.6+ server files

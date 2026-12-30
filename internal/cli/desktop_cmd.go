@@ -138,13 +138,13 @@ func dirMissing(path string) bool {
 }
 
 func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir string, out io.Writer) error {
-	listed, err := opencodestate.OmacDesktopServers()
+	listed, err := opencodestate.RuneDesktopServersForDir(dir)
 	if err != nil {
 		return err
 	}
 	var dead []opencodestate.ListedServer
 	for _, s := range listed {
-		if s.Stopped || s.Directory == "" || !sameDir(s.Directory, dir) {
+		if s.Stopped {
 			continue
 		}
 		_, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
@@ -159,10 +159,13 @@ func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir str
 	}
 	removed := false
 	for _, s := range dead {
-		if err := opencodestate.RemoveDesktopServer(s.URL, s.Password); err != nil {
+		ok, err := opencodestate.RemoveRuneDesktopServerForDir(dir, s.URL, s.Password)
+		if err != nil {
 			return err
 		}
-		removed = true
+		if ok {
+			removed = true
+		}
 	}
 	stoppedRemoved, err := opencodestate.RemoveStoppedDesktopServerByDir(dir)
 	if err != nil {

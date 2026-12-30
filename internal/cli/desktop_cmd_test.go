@@ -243,6 +243,38 @@ func TestDesktopRemoveServerForDir(t *testing.T) {
 	if _, ok := opencodestate.SavedDesktopServerPort(dir); ok {
 		t.Error("entry still present after remove")
 	}
+
+	// Removing a dead non-stopped entry for dir must only remove dir's Rune
+	// file and leave other folders sharing the same URL+password untouched.
+	otherDir := t.TempDir()
+	sharedDead := opencodestate.DesktopServer{
+		URL:       "http://127.0.0.1:4106",
+		Password:  "shared-pw",
+		Name:      "omac: " + filepath.Base(dir),
+		Directory: dir,
+	}
+	otherEntry := opencodestate.DesktopServer{
+		URL:       "http://127.0.0.1:4106",
+		Password:  "shared-pw",
+		Name:      "omac: " + filepath.Base(otherDir),
+		Directory: otherDir,
+	}
+	if _, err := opencodestate.RegisterDesktopServer(sharedDead); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := opencodestate.RegisterDesktopServer(otherEntry); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := removeDesktopServerForDir(t.Context(), client, dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := opencodestate.SavedDesktopServerPort(dir); ok {
+		t.Error("dead entry for dir still present after remove")
+	}
+	if port, ok := opencodestate.SavedDesktopServerPort(otherDir); !ok || port != 4106 {
+		t.Errorf("otherDir entry was unexpectedly removed: %d, %v", port, ok)
+	}
 }
 
 func TestCleanupDesktopServersWarnsOnStaleHeartbeat(t *testing.T) {
