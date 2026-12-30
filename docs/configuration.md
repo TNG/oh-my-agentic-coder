@@ -166,6 +166,7 @@ omac creates this file the first time you run `omac start`. Key fields:
 | Field | Type | Default | What it controls |
 |---|---|---|---|
 | `filesystem.deny` | `string[]` | `[".env", "*.key", "*.pem"]` | Blocks files inside granted directories by name or glob; an entry that contains `/`, or starts with `~` or `$` (for example `~/cache/.env`), denies that exact path, even inside a skipped tree. On Linux this covers a file that exists at launch; one created later in the session stays readable |
+| `seatbelt.headless_browser` | `boolean` | `false` | Adds the rules a headless Chromium-family browser (the downloads Playwright and Puppeteer install) needs on macOS; on Linux it has no effect, browsers run with the ordinary typed grants. See [Headless browser support](#headless-browser-support) |
 | `network.mode` | `string` | `"filtered"` | `filtered` (prompt for unknown hosts), `blocked` (no outbound TCP; on Linux with kernel enforcement, UDP/ICMP also blocked), `open` (unrestricted) |
 | `environment.allow_vars` | `string[]` | see created file | Env vars passed into the sandbox; everything else is stripped |
 | `filesystem.protected_paths` | `string[]` | `["~/.ssh", "~/.gnupg", ...]` | Paths that remain blocked even if a broader grant would cover them |
@@ -193,6 +194,34 @@ On Linux this also permits outbound connections to that port on any host — Lan
 Linux has no equivalent, because Landlock cannot scope a port to localhost.
 
 You can also open a port for a single session with `omac start --open-port 3000`, which is handy for a quick test before changing the grants file.
+
+### Headless browser support
+
+To run a headless Chromium-family browser — the Chromium, Chrome and headless-shell downloads that Playwright and Puppeteer install — inside the sandbox, grant it what it needs:
+
+1. On any platform: the browser cache readable, and a port. omac emits the `bind()` permission — which the browser needs for its internal singleton socket — only when a port is granted, so without one the browser aborts at startup. The automation tool (Playwright, Puppeteer) also connects back to the browser's DevTools endpoint on a random ephemeral port: add `0` to `network.open_port` (the any-loopback-port sentinel; the CLI flag rejects 0) unless you know the exact port.
+2. On macOS: also set `seatbelt.headless_browser` for additional Seatbelt grants that are required for Chromium startup
+
+```json
+"seatbelt": { "headless_browser": true }
+```
+
+omac then emits the following rules:
+
+| Rule | What it grants | Why the browser needs it |
+|---|---|---|
+| `(allow iokit-open)` | Querying the IOKit hardware registry (device names, serials) | Chromium reads the registry at startup; without it the process dies with a segmentation fault before rendering anything |
+| `(allow mach-register (global-name-regex #"^(org\.chromium\.|com\.google\.chrome\.)"))` | Registering Mach bootstrap services whose names start with `org.chromium.` or `com.google.chrome.` | The browser registers its internal services under one of those prefixes — the headless shell uses `org.chromium.`, full Chrome for Testing uses `com.google.chrome.`; the regex keeps the grant from covering anything else |
+| `(allow file-read-metadata (regex #"^/Users/[^/]+/Library$"))` | Checking that `~/Library` exists | The GPU process stats it before creating its cache; contents stay unreadable |
+| `(allow file-read-metadata (regex #"^/Users/[^/]+/Library/Caches$"))` | Checking that `~/Library/Caches` exists | Same, one level deeper |
+
+What that does to the sandbox:
+
+- The rules come after the general mach-lookup allow and **before every deny omac writes**. A rule can grant these operations, but it cannot reopen a deny: the keychain daemons stay unreachable, and denied secret and protected paths stay denied.
+- omac's own allows come after the rules. The flag cannot narrow an existing grant.
+- Nothing here grants file access. The two metadata rules are existence checks on two known directories — no listing, no reading, no writing — and `iokit-open` is hardware enumeration (device names, serials), not a file grant.
+
+On Linux the flag has no effect.
 
 ### Granting port ranges
 
