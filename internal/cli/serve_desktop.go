@@ -69,10 +69,11 @@ type desktopServe struct {
 	stopOnce sync.Once
 	// held catches termination signals from start until stop has removed
 	// the Desktop entry, so a second Ctrl-C does not leave it behind.
-	held   chan os.Signal
-	cancel context.CancelFunc // ends the wait for the server
-	done   chan struct{}      // closed when the listing goroutine ends
-	listed atomic.Bool        // set by the listing goroutine
+	held         chan os.Signal
+	cancel       context.CancelFunc // ends the wait for the server
+	done         chan struct{}      // closed when the listing goroutine ends
+	listed       atomic.Bool        // set by the listing goroutine
+	listedPlugin atomic.Bool        // set when a Desktop 2.6.4+ store was written
 	// removed is closed when the Desktop removal stop started has finished,
 	// also after stop gave up waiting for it, so a test can wait for it.
 	removed chan struct{}
@@ -170,23 +171,20 @@ func (d *desktopServe) prepareInner(inner []string, h config.Harness, password s
 			return nil, err
 		}
 	} else {
-		port, hold, err := pickDesktopServePort(foreign, d.host)
+		savedPort, hasSaved := opencodestate.SavedDesktopServerPort(d.dir)
+		claimed := opencodestate.SavedDesktopServerPorts()
+		port, hold, err := pickDesktopServePortForDir(d.dir, savedPort, hasSaved, foreign, d.host, claimed)
 		if err != nil {
 			return nil, err
 		}
 		d.port, d.hold = port, hold
 		inner = append(inner, h.ServerLaunch.PortFlag, strconv.Itoa(port))
 	}
-	instance, err := opencodestate.NewDesktopInstance()
-	if err != nil {
-		return nil, err
-	}
 	d.server = opencodestate.DesktopServer{
 		URL:       desktopServerURL(d.port),
 		Password:  password,
 		Name:      opencodestate.DesktopServerNamePrefix + filepath.Base(d.dir),
 		Directory: d.dir,
-		Instance:  instance,
 	}
 	fmt.Fprintf(d.env.Stdout, "omac serve: OpenCode server for %s on %s\n", d.dir, desktopServerURL(d.port))
 	return inner, nil
@@ -199,7 +197,7 @@ func (d *desktopServe) checkNotAlreadyServed() error {
 	// Store read errors are reported once by ForeignDesktopServers in prepareInner.
 	listed, _ := opencodestate.OmacDesktopServers()
 	for _, s := range listed {
-		if s.Directory == "" || !sameDir(s.Directory, d.dir) {
+		if s.Stopped || s.Directory == "" || !sameDir(s.Directory, d.dir) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -268,12 +266,39 @@ func anotherPortHint(port int) string {
 // so omac never takes over a server the user listed. The port stays bound
 // until releasePort, so another omac starting at the same time picks another.
 func pickDesktopServePort(foreign map[string]bool, host map[int]string) (int, net.Listener, error) {
-	for port := desktopServePortFirst; port <= desktopServePortLast; port++ {
+	return pickDesktopServePortForDir("", 0, false, foreign, host, nil)
+}
+
+// pickDesktopServePortForDir tries the folder's previously recorded port
+// first when available, then prefers free ports in the desktop range not
+// claimed by another folder's saved entry, falling back to any free port in
+// the range so stopped entries never exhaust the pool.
+func pickDesktopServePortForDir(dir string, savedPort int, hasSaved bool, foreign map[string]bool, host map[int]string, claimed map[int]string) (int, net.Listener, error) {
+	tryBind := func(port int) (net.Listener, bool) {
 		if _, ok := host[port]; ok || foreign[desktopServerURL(port)] || portAnswers(port) {
-			continue
+			return nil, false
 		}
-		if hold, err := net.Listen("tcp", loopbackAddr(port)); err == nil {
-			return port, hold, nil
+		hold, err := net.Listen("tcp", loopbackAddr(port))
+		if err != nil {
+			return nil, false
+		}
+		return hold, true
+	}
+	if hasSaved {
+		if hold, ok := tryBind(savedPort); ok {
+			return savedPort, hold, nil
+		}
+	}
+	for _, skipClaimed := range []bool{true, false} {
+		for port := desktopServePortFirst; port <= desktopServePortLast; port++ {
+			if skipClaimed {
+				if owner, ok := claimed[port]; ok && (dir == "" || owner == "" || !sameDir(owner, dir)) {
+					continue
+				}
+			}
+			if hold, ok := tryBind(port); ok {
+				return port, hold, nil
+			}
 		}
 	}
 	return 0, nil, fmt.Errorf(`no free port for the OpenCode server between %d and %d; stop an omac serve you no longer need, or pick a port outside that range after "--", e.g. omac serve --for-opencode-desktop -- --port %d`,
@@ -386,6 +411,9 @@ func (d *desktopServe) register() bool {
 		return false
 	}
 	d.listed.Store(true)
+	if listing.Plugin {
+		d.listedPlugin.Store(true)
+	}
 	if installErr != nil && listing.Plugin {
 		fmt.Fprintf(d.stderr, "omac serve: wrote server entry for %q (%s) with %s, but installing omac's Desktop 2.6.4+ plugin failed (see above). OpenCode Desktop 2.6.4 and later may not list it until the folder named in the error above is fixed and omac serve is restarted\n",
 			d.server.Name, d.server.URL, d.server.Directory)
@@ -437,7 +465,7 @@ func (d *desktopServe) stop() {
 		var removeErr error
 		go func() {
 			<-d.done
-			removeErr = opencodestate.RemoveDesktopServer(d.server.URL, d.server.Password)
+			removeErr = opencodestate.StopDesktopServer(d.server)
 			d.pruneDeadStaleForDir()
 			close(d.removed)
 		}()
@@ -449,11 +477,15 @@ func (d *desktopServe) stop() {
 			err = fmt.Errorf("still waiting after %s", d.removeWait)
 		}
 		if err != nil {
-			fmt.Fprintf(d.stderr, "omac serve: could not remove %q from OpenCode Desktop (%v); run omac desktop cleanup later\n", d.server.Name, err)
+			fmt.Fprintf(d.stderr, "omac serve: could not update %q in OpenCode Desktop (%v); run omac desktop cleanup later\n", d.server.Name, err)
 			return
 		}
 		if d.listed.Load() {
-			fmt.Fprintf(d.stderr, "omac serve: removed %q from OpenCode Desktop\n", d.server.Name)
+			if d.listedPlugin.Load() {
+				fmt.Fprintf(d.stderr, "omac serve: marked %q as stopped in OpenCode Desktop\n", d.server.Name)
+			} else {
+				fmt.Fprintf(d.stderr, "omac serve: removed %q from OpenCode Desktop\n", d.server.Name)
+			}
 		}
 	})
 }

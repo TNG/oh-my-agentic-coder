@@ -73,7 +73,7 @@ func TestRegisterDesktopServerWritesRuneServerFile(t *testing.T) {
 		t.Fatalf("RegisterDesktopServer = %+v, %v", listing, err)
 	}
 	files := readServerFiles(t, dataDir)
-	name := "inst-1.json"
+	name := runeServerKey(testServer("/work/proj")) + ".json"
 	// assets/desktop/servers.js reads exactly these fields.
 	want := map[string]any{"key": runeServerKey(testServer("/work/proj")), "name": DesktopServerNamePrefix + "proj", "url": testURL, "password": "pw", "directory": "/work/proj", "project": "prj_1", "updated": float64(1_000)}
 	if !reflect.DeepEqual(files, map[string]map[string]any{name: want}) {
@@ -87,7 +87,7 @@ func TestRegisterDesktopServerWritesRuneServerFile(t *testing.T) {
 		t.Errorf("ForeignDesktopServers = %v, %v; want none", foreign, err)
 	}
 	listed, err := OmacDesktopServers()
-	if err != nil || !reflect.DeepEqual(listed, []ListedServer{{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: "/work/proj", Updated: 1_000}}) {
+	if err != nil || !reflect.DeepEqual(listed, []ListedServer{{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: "/work/proj", Updated: 1_000, FromPlugin: true}}) {
 		t.Errorf("OmacDesktopServers = %+v, %v", listed, err)
 	}
 
@@ -113,45 +113,57 @@ func TestRuneServerKeyFollowsTheFolder(t *testing.T) {
 	}
 }
 
-// Each omac serve writes only its own file: a later one on the same port,
-// as after a crash or a reboot left the first one's file behind, or in the
-// same folder, neither takes over nor changes the earlier file.
-func TestRuneServerFilePerInstance(t *testing.T) {
+// Each served folder has its own file (<key>.json): two different folders
+// write independent files, and a later run in the same folder replaces its
+// own file (and drops any legacy <instance>.json file with the same key).
+func TestRuneServerFilePerFolder(t *testing.T) {
 	dataDir := runeHome(t)
 	fixClock(t, 1_000)
-	crashed := testServer("/work/a")
-	if _, err := RegisterDesktopServer(crashed); err != nil {
+	folderA := testServer("/work/a")
+	keyA := runeServerKey(folderA)
+	// Simulate a legacy <instance>.json file for /work/a.
+	if err := os.MkdirAll(runeServersDir(dataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacyData, _ := json.Marshal(runeServerFile{Key: keyA, Name: folderA.Name, URL: testURL, Password: "old", Directory: "/work/a", Updated: 500})
+	if err := os.WriteFile(filepath.Join(runeServersDir(dataDir), "legacy-inst.json"), legacyData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterDesktopServer(folderA); err != nil {
 		t.Fatal(err)
 	}
 	fixClock(t, 2_000)
-	samePort := testServer("/work/b")
-	samePort.Instance, samePort.Password = "inst-2", "pw2"
-	sameFolder := testServer("/work/a")
-	sameFolder.Instance, sameFolder.URL = "inst-3", "http://127.0.0.1:4098"
-	for _, s := range []DesktopServer{samePort, sameFolder} {
-		if _, err := RegisterDesktopServer(s); err != nil {
-			t.Fatal(err)
-		}
-	}
-	files := readServerFiles(t, dataDir)
-	if len(files) != 3 {
-		t.Fatalf("server files = %v, want one per omac serve", files)
-	}
-	if f := files["inst-1.json"]; f["directory"] != "/work/a" || f["updated"] != float64(1_000) || f["key"] != runeServerKey(crashed) {
-		t.Errorf("the first file changed: %v", f)
-	}
-	if files["inst-2.json"]["key"] == files["inst-1.json"]["key"] {
-		t.Error("two folders served on one port share a key")
-	}
-	if files["inst-3.json"]["key"] != files["inst-1.json"]["key"] {
-		t.Error("two omac serve runs in one folder got different keys")
-	}
-
-	if err := RemoveDesktopServer(samePort.URL, samePort.Password); err != nil {
+	folderB := testServer("/work/b")
+	folderB.Password = "pw2"
+	keyB := runeServerKey(folderB)
+	if _, err := RegisterDesktopServer(folderB); err != nil {
 		t.Fatal(err)
 	}
-	if files := readServerFiles(t, dataDir); len(files) != 2 || files["inst-2.json"] != nil {
-		t.Errorf("server files after removing one = %v; want the others kept", files)
+	files := readServerFiles(t, dataDir)
+	if len(files) != 2 || files[keyA+".json"] == nil || files[keyB+".json"] == nil {
+		t.Fatalf("server files = %v, want only %s.json and %s.json", files, keyA, keyB)
+	}
+	if files[keyA+".json"]["key"] == files[keyB+".json"]["key"] {
+		t.Error("two folders served on one port share a key")
+	}
+
+	// Restarting /work/a on a new port replaces <keyA>.json without touching /work/b.
+	fixClock(t, 3_000)
+	folderARestart := testServer("/work/a")
+	folderARestart.URL = "http://127.0.0.1:4098"
+	if _, err := RegisterDesktopServer(folderARestart); err != nil {
+		t.Fatal(err)
+	}
+	files = readServerFiles(t, dataDir)
+	if len(files) != 2 || files[keyA+".json"]["url"] != "http://127.0.0.1:4098" || files[keyB+".json"]["updated"] != float64(2_000) {
+		t.Fatalf("server files after restart = %v", files)
+	}
+
+	if err := RemoveDesktopServer(folderB.URL, folderB.Password); err != nil {
+		t.Fatal(err)
+	}
+	if files := readServerFiles(t, dataDir); len(files) != 1 || files[keyB+".json"] != nil {
+		t.Errorf("server files after removing one = %v; want the other kept", files)
 	}
 }
 
@@ -177,7 +189,7 @@ func TestRuneStoreSkipsUnreadableFile(t *testing.T) {
 	if err := RefreshDesktopServer(s); err != nil {
 		t.Fatal(err)
 	}
-	if got := readReadableServerFiles(t, dataDir)["inst-1.json"]["updated"]; got != float64(5_000) {
+	if got := readReadableServerFiles(t, dataDir)[runeServerKey(s)+".json"]["updated"]; got != float64(5_000) {
 		t.Errorf("updated = %v, want 5000", got)
 	}
 }
@@ -449,32 +461,12 @@ func TestRuneServerFileIsOneLine(t *testing.T) {
 	}
 }
 
-// Keys and instances have the shape the plugin accepts
-// (assets/desktop/servers.js: KEY, FILE); another instance is refused, so
-// it cannot name a file outside the servers folder.
-func TestRuneServerKeyAndInstanceShape(t *testing.T) {
+// Keys have the shape the plugin accepts (assets/desktop/servers.js: KEY, FILE).
+func TestRuneServerKeyShape(t *testing.T) {
 	for _, s := range []DesktopServer{{Directory: "/work/proj"}, {URL: testURL}, {}} {
 		if key := runeServerKey(s); len(key) != 16 || strings.Trim(key, "0123456789abcdef") != "" {
 			t.Errorf("runeServerKey(%+v) = %q", s, key)
 		}
-	}
-	instance, err := NewDesktopInstance()
-	if err != nil || !runeInstancePattern.MatchString(instance) {
-		t.Errorf("NewDesktopInstance = %q, %v", instance, err)
-	}
-	if other, _ := NewDesktopInstance(); other == instance {
-		t.Error("NewDesktopInstance returned the same instance twice")
-	}
-	dataDir := runeHome(t)
-	for _, bad := range []string{"", "../x", "a/b", "a.b"} {
-		s := testServer("/work/proj")
-		s.Instance = bad
-		if _, err := RegisterDesktopServer(s); err == nil {
-			t.Errorf("instance %q accepted", bad)
-		}
-	}
-	if entries, _ := os.ReadDir(filepath.Join(dataDir, "plugin-data", plugin.DesktopPluginID)); len(entries) > 1 {
-		t.Errorf("wrote %v", entries)
 	}
 }
 
@@ -484,7 +476,7 @@ func TestRefreshDesktopServer(t *testing.T) {
 	dataDir := runeHome(t)
 	fixClock(t, 1_000)
 	other := testServer("/work/other")
-	other.URL, other.Instance = "http://127.0.0.1:4098", "inst-2"
+	other.URL = "http://127.0.0.1:4098"
 	for _, s := range []DesktopServer{testServer("/work/proj"), other} {
 		if _, err := RegisterDesktopServer(s); err != nil {
 			t.Fatal(err)
@@ -531,19 +523,22 @@ func TestListedServerHeartbeatStale(t *testing.T) {
 	if !(ListedServer{Updated: 100_000 - RuneServerStaleAfter.Milliseconds() - 1}).HeartbeatStale() {
 		t.Error("entry older than RuneServerStaleAfter should be stale")
 	}
+	if (ListedServer{Updated: 1, Stopped: true}).HeartbeatStale() {
+		t.Error("cleanly stopped entry should not report stale heartbeat")
+	}
 }
 
 func TestOmacDesktopServersKeepsNewestMetadataOnSharedURLAndPassword(t *testing.T) {
 	runeHome(t)
 	fixClock(t, 1_000)
 	stale := testServer("/work/old")
-	stale.Instance, stale.Name = "a-stale", DesktopServerNamePrefix+"old"
+	stale.Name = DesktopServerNamePrefix + "old"
 	if _, err := RegisterDesktopServer(stale); err != nil {
 		t.Fatal(err)
 	}
 	fixClock(t, 100_000)
 	fresh := testServer("/work/new")
-	fresh.Instance, fresh.Name = "z-fresh", DesktopServerNamePrefix+"new"
+	fresh.Name = DesktopServerNamePrefix + "new"
 	if _, err := RegisterDesktopServer(fresh); err != nil {
 		t.Fatal(err)
 	}
@@ -552,13 +547,145 @@ func TestOmacDesktopServersKeepsNewestMetadataOnSharedURLAndPassword(t *testing.
 		t.Fatal(err)
 	}
 	want := []ListedServer{{
-		URL:       testURL,
-		Password:  "pw",
-		Name:      DesktopServerNamePrefix + "new",
-		Directory: "/work/new",
-		Updated:   100_000,
+		URL:        testURL,
+		Password:   "pw",
+		Name:       DesktopServerNamePrefix + "new",
+		Directory:  "/work/new",
+		Updated:    100_000,
+		FromPlugin: true,
 	}}
 	if !reflect.DeepEqual(listed, want) {
 		t.Errorf("OmacDesktopServers = %+v, want %+v", listed, want)
+	}
+}
+
+func TestStopDesktopServerMarksStoppedInRuneAndRemovesInLegacy(t *testing.T) {
+	electronDir := desktopHome(t)
+	v1File := filepath.Join(electronDir, desktopNamespace)
+	if err := os.WriteFile(v1File, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Dir(filepath.Dir(filepath.Dir(electronDir)))
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode")
+	if err := os.MkdirAll(runeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	fixClock(t, 1_000)
+	s := testServer("/work/proj")
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+
+	fixClock(t, 5_000)
+	if err := StopDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := readJSONFileRecord(t, v1File); len(rec["list"].([]any)) != 0 {
+		t.Errorf("Desktop 1.x still lists %v", rec["list"])
+	}
+	files := readServerFiles(t, runeDir)
+	name := runeServerKey(s) + ".json"
+	want := map[string]any{
+		"key":       runeServerKey(s),
+		"name":      s.Name,
+		"url":       s.URL,
+		"directory": "/work/proj",
+		"project":   "prj_1",
+		"updated":   float64(5_000),
+		"stopped":   true,
+	}
+	if !reflect.DeepEqual(files, map[string]map[string]any{name: want}) {
+		t.Fatalf("server files after stop = %v, want %s: %v", files, name, want)
+	}
+	// Refresh after stop must not revive the stopped entry.
+	fixClock(t, 9_000)
+	if err := RefreshDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if files := readServerFiles(t, runeDir); files[name]["stopped"] != true || files[name]["password"] != nil {
+		t.Errorf("RefreshDesktopServer revived stopped file: %v", files[name])
+	}
+	// OmacDesktopServers includes the cleanly stopped entry.
+	listed, err := OmacDesktopServers()
+	if err != nil || !reflect.DeepEqual(listed, []ListedServer{{
+		URL:        s.URL,
+		Name:       s.Name,
+		Directory:  "/work/proj",
+		Updated:    5_000,
+		Stopped:    true,
+		FromPlugin: true,
+	}}) {
+		t.Errorf("OmacDesktopServers = %+v, %v", listed, err)
+	}
+}
+
+func TestSavedDesktopServerPortAcrossChannels(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	stable := filepath.Join(home, "Library", "Application Support", "rune-opencode.stable")
+	beta := filepath.Join(home, "Library", "Application Support", "rune-opencode.beta")
+	for _, d := range []string{stable, beta} {
+		if err := os.MkdirAll(runeServersDir(d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	key := runeServerKey(DesktopServer{Directory: dir})
+	write := func(channelDir, url string, updated int64) {
+		raw, _ := json.Marshal(runeServerFile{Key: key, Name: "omac: p", URL: url, Directory: dir, Updated: updated, Stopped: true})
+		if err := os.WriteFile(filepath.Join(runeServersDir(channelDir), key+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(stable, "http://127.0.0.1:4101", 1_000)
+	write(beta, "http://127.0.0.1:4102", 2_000)
+
+	port, ok := SavedDesktopServerPort(dir)
+	if !ok || port != 4102 {
+		t.Errorf("SavedDesktopServerPort = %d, %v; want 4102, true", port, ok)
+	}
+	ports := SavedDesktopServerPorts()
+	if ports[4101] != dir || ports[4102] != dir {
+		t.Errorf("SavedDesktopServerPorts = %v", ports)
+	}
+	removed, err := RemoveDesktopServerByDir(dir)
+	if err != nil || !removed {
+		t.Fatalf("RemoveDesktopServerByDir = %v, %v; want true, nil", removed, err)
+	}
+	if _, ok := SavedDesktopServerPort(dir); ok {
+		t.Error("SavedDesktopServerPort still found a port after RemoveDesktopServerByDir")
+	}
+}
+
+func TestMarkDesktopServerStoppedScrubsLegacyFile(t *testing.T) {
+	dataDir := runeHome(t)
+	if err := os.MkdirAll(runeServersDir(dataDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := runeServerKey(DesktopServer{Directory: "/work/proj"})
+	legacy, _ := json.Marshal(runeServerFile{
+		Key:       key,
+		Name:      "omac: proj",
+		URL:       "http://127.0.0.1:4105",
+		Password:  "leaked",
+		Directory: "/work/proj",
+		Updated:   1_000,
+	})
+	if err := os.WriteFile(filepath.Join(runeServersDir(dataDir), "old-inst.json"), legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixClock(t, 5_000)
+	if err := MarkDesktopServerStopped("http://127.0.0.1:4105", "leaked"); err != nil {
+		t.Fatal(err)
+	}
+	files := readServerFiles(t, dataDir)
+	if len(files) != 1 || files[key+".json"] == nil {
+		t.Fatalf("files = %v, want only %s.json", files, key)
+	}
+	if files[key+".json"]["stopped"] != true || files[key+".json"]["password"] != nil {
+		t.Errorf("scrubbed file = %v", files[key+".json"])
 	}
 }

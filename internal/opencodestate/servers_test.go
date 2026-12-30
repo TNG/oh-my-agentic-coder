@@ -16,7 +16,7 @@ import (
 const testURL = "http://127.0.0.1:4097"
 
 func testServer(dir string) DesktopServer {
-	return DesktopServer{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: dir, ProjectID: "prj_1", Instance: "inst-1"}
+	return DesktopServer{URL: testURL, Password: "pw", Name: DesktopServerNamePrefix + "proj", Directory: dir, ProjectID: "prj_1"}
 }
 
 // desktopHome isolates HOME and returns the stable Desktop data dir in it.

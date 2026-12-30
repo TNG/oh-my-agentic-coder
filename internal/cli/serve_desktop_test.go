@@ -365,7 +365,7 @@ func listingServe(t *testing.T, client *http.Client, dir string) (*desktopServe,
 		client:     client,
 		poll:       time.Millisecond,
 		removeWait: 10 * time.Second,
-		server:     opencodestate.DesktopServer{URL: "http://127.0.0.1:4097", Password: "pw", Name: testServerName(dir), Directory: dir, Instance: "test-instance"},
+		server:     opencodestate.DesktopServer{URL: "http://127.0.0.1:4097", Password: "pw", Name: testServerName(dir), Directory: dir},
 	}
 	return d, &stderr
 }
@@ -579,7 +579,8 @@ func TestDesktopServeConcurrentStop(t *testing.T) {
 }
 
 // Desktop 2.6 and later: omac serve installs its Desktop plugin once, writes
-// the server file the plugin lists, and removes it when it stops.
+// the server file the plugin lists, and marks it stopped (without password)
+// when it exits cleanly so Desktop keeps open session tabs.
 func TestDesktopServeListsInDesktop26(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -596,8 +597,8 @@ func TestDesktopServeListsInDesktop26(t *testing.T) {
 		return entries
 	}
 
+	dir := t.TempDir()
 	for run := range 2 {
-		dir := t.TempDir()
 		d, stderr := listingServe(t, fakeOpenCode(t, 2, "pw", dir).Client, dir)
 		d.start()
 		waitDone(t, d)
@@ -611,15 +612,22 @@ func TestDesktopServeListsInDesktop26(t *testing.T) {
 		if files := serverFiles(); len(files) != 1 {
 			t.Fatalf("run %d: server files = %v, want one", run, files)
 		}
-		if data := readFile(t, filepath.Join(serversDir, serverFiles()[0].Name())); !strings.Contains(data, `"password":"pw"`) || !strings.Contains(data, d.server.URL) {
-			t.Errorf("server file = %s", data)
+		filePath := filepath.Join(serversDir, serverFiles()[0].Name())
+		if data := readFile(t, filePath); !strings.Contains(data, `"password":"pw"`) || !strings.Contains(data, d.server.URL) || strings.Contains(data, `"stopped":true`) {
+			t.Errorf("server file while running = %s", data)
 		}
 		if !strings.Contains(stderr.String(), "2.6.4 and later show it within seconds") {
 			t.Errorf("stderr = %s", stderr)
 		}
 		d.stop()
-		if files := serverFiles(); len(files) != 0 {
-			t.Errorf("run %d: server files after stop = %v", run, files)
+		if files := serverFiles(); len(files) != 1 {
+			t.Fatalf("run %d: server files after stop = %v, want stopped file kept", run, files)
+		}
+		if data := readFile(t, filePath); !strings.Contains(data, `"stopped":true`) || strings.Contains(data, `"password"`) || !strings.Contains(data, d.server.URL) {
+			t.Errorf("run %d: server file after stop = %s", run, data)
+		}
+		if !strings.Contains(stderr.String(), "marked") || !strings.Contains(stderr.String(), "as stopped") {
+			t.Errorf("run %d: stderr = %s", run, stderr)
 		}
 	}
 }
@@ -636,14 +644,18 @@ func TestDesktopServeRefreshesDesktop26Entry(t *testing.T) {
 		t.Fatal(err)
 	}
 	serversDir := filepath.Join(dataDir, "plugin-data", plugin.DesktopPluginID, "servers")
-	updated := func() float64 {
+	readState := func() (float64, bool, string) {
 		entries, _ := os.ReadDir(serversDir)
 		if len(entries) != 1 {
-			return 0
+			return 0, false, ""
 		}
-		var f struct{ Updated float64 }
+		var f struct {
+			Updated  float64
+			Stopped  bool
+			Password string
+		}
 		_ = json.Unmarshal([]byte(readFile(t, filepath.Join(serversDir, entries[0].Name()))), &f)
-		return f.Updated
+		return f.Updated, f.Stopped, f.Password
 	}
 
 	dir := t.TempDir()
@@ -651,19 +663,25 @@ func TestDesktopServeRefreshesDesktop26Entry(t *testing.T) {
 	d.heartbeat = 20 * time.Millisecond
 	d.start()
 	deadline := time.Now().Add(10 * time.Second)
-	for updated() == 0 && time.Now().Before(deadline) {
+	for {
+		if u, _, _ := readState(); u != 0 || !time.Now().Before(deadline) {
+			break
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	first := updated()
-	for updated() == first && time.Now().Before(deadline) {
+	first, _, _ := readState()
+	for {
+		if u, _, _ := readState(); u != first || !time.Now().Before(deadline) {
+			break
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if updated() <= first {
+	if u, _, _ := readState(); u <= first {
 		t.Errorf("updated stayed %v; want omac serve to refresh it\n%s", first, stderr)
 	}
 	d.stop()
-	if got := updated(); got != 0 {
-		t.Errorf("server file still there after stop (updated %v)", got)
+	if _, stopped, pw := readState(); !stopped || pw != "" {
+		t.Errorf("after stop: stopped=%v, password=%q; want stopped=true, empty password", stopped, pw)
 	}
 }
 
@@ -725,7 +743,6 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 		Password:  "alive-pw",
 		Name:      "omac: " + filepath.Base(dir),
 		Directory: dir,
-		Instance:  "live-inst",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -748,7 +765,12 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 
 	// Stale entry (>45s) whose OpenCode process still answers also refuses
 	// start and keeps the file so cleanup can still see it.
-	serverFile := filepath.Join(runeDir, "plugin-data", plugin.DesktopPluginID, "servers", "live-inst.json")
+	serversDir := filepath.Join(runeDir, "plugin-data", plugin.DesktopPluginID, "servers")
+	entries, err := os.ReadDir(serversDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("serversDir entries = %v, %v", entries, err)
+	}
+	serverFile := filepath.Join(serversDir, entries[0].Name())
 	staleData, _ := json.Marshal(map[string]any{
 		"key":       "k1",
 		"name":      "omac: " + filepath.Base(dir),
@@ -818,4 +840,79 @@ func TestDesktopServeReportsFailedPluginInstall(t *testing.T) {
 	if strings.Contains(stderr.String(), "2.6.4 and later show it within seconds") {
 		t.Errorf("stderr unexpectedly printed normal listing success:\n%s", stderr)
 	}
+}
+
+func TestDesktopServeReusesSavedPortAndFallsBackOnCollision(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode.stable")
+	if err := os.MkdirAll(runeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oc := mustHarness(t, "opencode")
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	// Pick a free port inside the desktop range and record a stopped entry for dirA there.
+	basePort, hold, err := pickDesktopServePort(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedPort := basePort + 5
+	hold.Close()
+	if ln, err := net.Listen("tcp", loopbackAddr(savedPort)); err == nil {
+		ln.Close()
+	} else {
+		savedPort = basePort
+	}
+	s := opencodestate.DesktopServer{
+		URL:       desktopServerURL(savedPort),
+		Password:  "pw1",
+		Name:      "omac: " + filepath.Base(dirA),
+		Directory: dirA,
+	}
+	if _, err := opencodestate.RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := opencodestate.StopDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+
+	// Another folder (dirB) avoids stealing dirA's saved port when another port is free.
+	dB := &desktopServe{env: makeEnv(dirB), dir: dirB}
+	if _, err := dB.prepareInner([]string{"opencode", "serve"}, oc, "pwB"); err != nil {
+		t.Fatal(err)
+	}
+	if dB.port == savedPort {
+		t.Errorf("dirB stole dirA's saved port %d", savedPort)
+	}
+	dB.stop()
+
+	// Restarting dirA reuses its saved port.
+	dA := &desktopServe{env: makeEnv(dirA), dir: dirA}
+	if _, err := dA.prepareInner([]string{"opencode", "serve"}, oc, "pw2"); err != nil {
+		t.Fatal(err)
+	}
+	if dA.port != savedPort {
+		t.Errorf("dirA got port %d, want saved port %d", dA.port, savedPort)
+	}
+	dA.stop()
+
+	// If dirA's saved port is occupied by another listener, dirA falls back to a new free port.
+	blocker, err := net.Listen("tcp", loopbackAddr(savedPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+
+	dAFallback := &desktopServe{env: makeEnv(dirA), dir: dirA}
+	if _, err := dAFallback.prepareInner([]string{"opencode", "serve"}, oc, "pw3"); err != nil {
+		t.Fatal(err)
+	}
+	if dAFallback.port == savedPort {
+		t.Errorf("dirA picked occupied port %d", savedPort)
+	}
+	dAFallback.stop()
 }

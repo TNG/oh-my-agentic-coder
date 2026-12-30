@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TNG/oh-my-agentic-coder/internal/opencodestate"
 	"github.com/TNG/oh-my-agentic-coder/internal/plugin"
 )
 
@@ -64,7 +65,7 @@ func TestCleanupDesktopServers(t *testing.T) {
 	})}
 
 	var out bytes.Buffer
-	if err := cleanupDesktopServers(t.Context(), client, true, &out); err != nil {
+	if err := cleanupDesktopServers(t.Context(), client, true, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(file); string(data) != store {
@@ -75,7 +76,7 @@ func TestCleanupDesktopServers(t *testing.T) {
 	}
 
 	out.Reset()
-	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+	if err := cleanupDesktopServers(t.Context(), client, false, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(file)
@@ -97,13 +98,16 @@ func TestCleanupDesktopServers(t *testing.T) {
 func TestCleanupDesktopServersNothingListed(t *testing.T) {
 	desktopV1Store(t)
 	var out bytes.Buffer
-	if err := cleanupDesktopServers(t.Context(), http.DefaultClient, false, &out); err != nil || !strings.Contains(out.String(), "No servers") {
+	if err := cleanupDesktopServers(t.Context(), http.DefaultClient, false, false, &out); err != nil || !strings.Contains(out.String(), "No servers") {
 		t.Errorf("got %q, %v", out.String(), err)
 	}
 }
 
-// Desktop 2.6 and later: a server file left behind by a killed omac serve
-// goes; the file of a running one stays.
+// Desktop 2.6.4 and later:
+// - running servers stay
+// - cleanly stopped servers for existing folders stay unless --all is passed
+// - stopped or crashed servers for deleted folders are removed
+// - crashed servers for existing folders are scrubbed to cleanly stopped
 func TestCleanupDesktopServersInDesktop26(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -113,14 +117,20 @@ func TestCleanupDesktopServersInDesktop26(t *testing.T) {
 	if err := os.MkdirAll(servers, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	write := func(name, url, password string) {
-		data, _ := json.Marshal(map[string]string{"name": "omac: " + name, "url": url, "password": password, "directory": "/work/" + name})
-		if err := os.WriteFile(filepath.Join(servers, name+".json"), data, 0o600); err != nil {
+	existingStoppedDir := t.TempDir()
+	existingCrashedDir := t.TempDir()
+	write := func(file string, v map[string]any) {
+		data, _ := json.Marshal(v)
+		if err := os.WriteFile(filepath.Join(servers, file), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("running", "http://127.0.0.1:4097", "alive")
-	write("killed", "http://127.0.0.1:4098", "dead")
+	write("running.json", map[string]any{"name": "omac: running", "url": "http://127.0.0.1:4097", "password": "alive", "directory": "/work/running"})
+	write("gone.json", map[string]any{"name": "omac: gone", "url": "http://127.0.0.1:4098", "password": "dead", "directory": "/nonexistent/gone"})
+	write("stopped-keep.json", map[string]any{"name": "omac: keep", "url": "http://127.0.0.1:4099", "directory": existingStoppedDir, "stopped": true})
+	write("stopped-gone.json", map[string]any{"name": "omac: stopped-gone", "url": "http://127.0.0.1:4100", "directory": "/nonexistent/stopped-gone", "stopped": true})
+	write("crashed-exists.json", map[string]any{"key": "crashedkey", "name": "omac: crashed", "url": "http://127.0.0.1:4101", "password": "leaked", "directory": existingCrashedDir})
+
 	running := fakeOpenCode(t, 2, "alive", "")
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "127.0.0.1:4097" {
@@ -130,17 +140,94 @@ func TestCleanupDesktopServersInDesktop26(t *testing.T) {
 	})}
 
 	var out bytes.Buffer
-	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+	if err := cleanupDesktopServers(t.Context(), client, false, false, &out); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(servers, "killed.json")); !os.IsNotExist(err) {
-		t.Errorf("stale server file kept: %v\n%s", err, out.String())
+	if _, err := os.Stat(filepath.Join(servers, "gone.json")); !os.IsNotExist(err) {
+		t.Errorf("dead missing-folder file kept: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "stopped-gone.json")); !os.IsNotExist(err) {
+		t.Errorf("stopped missing-folder file kept: %v\n%s", err, out.String())
 	}
 	if _, err := os.Stat(filepath.Join(servers, "running.json")); err != nil {
 		t.Errorf("running server's file removed: %v\n%s", err, out.String())
 	}
+	if _, err := os.Stat(filepath.Join(servers, "stopped-keep.json")); err != nil {
+		t.Errorf("cleanly stopped existing-folder file removed: %v\n%s", err, out.String())
+	}
+	scrubbedRaw, err := os.ReadFile(filepath.Join(servers, "crashedkey.json"))
+	if err != nil {
+		t.Fatalf("crashed existing-folder file not scrubbed to crashedkey.json: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(string(scrubbedRaw), `"stopped":true`) || strings.Contains(string(scrubbedRaw), `"password"`) {
+		t.Errorf("scrubbed file = %s", scrubbedRaw)
+	}
 	if !strings.Contains(out.String(), "2.6.4 and later drop the removed servers within seconds; in versions up to 2.5, reload") {
 		t.Errorf("output does not limit the reload to older Desktops:\n%s", out.String())
+	}
+
+	// --all removes all stopped entries while keeping the running server.
+	out.Reset()
+	if err := cleanupDesktopServers(t.Context(), client, false, true, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(servers, "stopped-keep.json")); !os.IsNotExist(err) {
+		t.Errorf("--all kept stopped-keep.json: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "crashedkey.json")); !os.IsNotExist(err) {
+		t.Errorf("--all kept crashedkey.json: %v\n%s", err, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "running.json")); err != nil {
+		t.Errorf("--all removed running.json: %v", err)
+	}
+}
+
+func TestDesktopRemoveServerForDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode.stable")
+	if err := os.MkdirAll(runeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	s := opencodestate.DesktopServer{
+		URL:       "http://127.0.0.1:4105",
+		Password:  "alive",
+		Name:      "omac: " + filepath.Base(dir),
+		Directory: dir,
+	}
+	if _, err := opencodestate.RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	running := fakeOpenCode(t, 2, "alive", "")
+	alive := true
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if alive && r.URL.Host == "127.0.0.1:4105" {
+			return running.Client.Transport.RoundTrip(r)
+		}
+		return nil, errConnRefused
+	})}
+
+	var out bytes.Buffer
+	if err := removeDesktopServerForDir(t.Context(), client, dir, &out); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("remove while running = %v; want refusal", err)
+	}
+
+	alive = false
+	if err := opencodestate.StopDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := removeDesktopServerForDir(t.Context(), client, dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Removed OpenCode Desktop entry") {
+		t.Errorf("output = %s", out.String())
+	}
+	if _, ok := opencodestate.SavedDesktopServerPort(dir); ok {
+		t.Error("entry still present after remove")
 	}
 }
 
@@ -173,7 +260,7 @@ func TestCleanupDesktopServersWarnsOnStaleHeartbeat(t *testing.T) {
 	})}
 
 	var out bytes.Buffer
-	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+	if err := cleanupDesktopServers(t.Context(), client, false, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "not renewed the entry for over 45 seconds") || !strings.Contains(out.String(), "stop that OpenCode process") {
@@ -217,7 +304,7 @@ func TestCleanupDesktopServersReportsReplacedSamePort(t *testing.T) {
 	})}
 
 	var out bytes.Buffer
-	if err := cleanupDesktopServers(t.Context(), client, false, &out); err != nil {
+	if err := cleanupDesktopServers(t.Context(), client, false, false, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "replaced by another omac serve on that port") {

@@ -50,9 +50,6 @@ type DesktopServer struct {
 	// projects by ID; without one it can show only a project the server
 	// already knew. "" when unknown.
 	ProjectID string
-	// Instance names the server file of this omac serve run in Desktop 2.6+
-	// (see runeStore); unique per run, from NewDesktopInstance.
-	Instance string
 }
 
 // desktopStore is one place a Desktop up to 2.5 keeps its server list.
@@ -164,9 +161,11 @@ func ForeignDesktopServers() (map[string]bool, error) {
 }
 
 type listedDesktopEntry struct {
-	raw       any
-	directory string
-	updated   int64
+	raw        any
+	directory  string
+	updated    int64
+	stopped    bool
+	fromPlugin bool
 }
 
 // listedEntries returns the server entries (see serverHTTP) of every
@@ -202,8 +201,10 @@ func listedEntries() ([]listedDesktopEntry, error) {
 					"http":        map[string]any{"url": l.file.URL, "password": l.file.Password},
 					"displayName": l.file.Name,
 				},
-				directory: l.file.Directory,
-				updated:   l.file.Updated,
+				directory:  l.file.Directory,
+				updated:    l.file.Updated,
+				stopped:    l.file.Stopped,
+				fromPlugin: true,
 			})
 		}
 	}
@@ -220,29 +221,45 @@ type ListedServer struct {
 	// Updated is the Unix-millisecond heartbeat from Desktop 2.6.4+ stores
 	// (0 for Desktops up to 2.5).
 	Updated int64
+	// Stopped is true for a cleanly stopped Desktop 2.6.4+ entry (password cleared).
+	Stopped bool
+	// FromPlugin is true when the entry comes from a Desktop 2.6.4+ plugin-data file.
+	FromPlugin bool
 }
 
 // HeartbeatStale reports whether s carries a Desktop 2.6.4+ renewal timestamp
-// older than RuneServerStaleAfter.
+// older than RuneServerStaleAfter (cleanly stopped entries are not stale).
 func (s ListedServer) HeartbeatStale() bool {
-	return s.Updated > 0 && now().UnixMilli()-s.Updated > RuneServerStaleAfter.Milliseconds()
+	return !s.Stopped && s.Updated > 0 && now().UnixMilli()-s.Updated > RuneServerStaleAfter.Milliseconds()
 }
 
 // OmacDesktopServers returns the entries omac added (named with
-// DesktopServerNamePrefix and carrying a password) across all installed
-// Desktops, each URL and password once.
+// DesktopServerNamePrefix and carrying a password, or cleanly stopped in
+// Desktop 2.6.4+) across all installed Desktops, deduplicated.
 func OmacDesktopServers() ([]ListedServer, error) {
 	var out []ListedServer
-	idxByKey := map[[2]string]int{}
+	type dedupKey struct {
+		addr    string
+		pw      string
+		stopped bool
+		dir     string
+	}
+	idxByKey := map[dedupKey]int{}
 	entries, err := listedEntries()
 	for _, entry := range entries {
 		addr, _ := serverHTTP(entry.raw)["url"].(string)
 		pw := serverPassword(entry.raw)
-		if !addedByOmac(entry.raw) || addr == "" || pw == "" {
+		if !addedByOmac(entry.raw) || addr == "" || (!entry.stopped && pw == "") {
 			continue
 		}
-		key := [2]string{addr, pw}
+		key := dedupKey{addr: addr, pw: pw, stopped: entry.stopped}
+		if entry.stopped {
+			key.dir = entry.directory
+		}
 		if idx, ok := idxByKey[key]; ok {
+			if entry.fromPlugin {
+				out[idx].FromPlugin = true
+			}
 			if entry.updated > out[idx].Updated {
 				out[idx].Updated = entry.updated
 				if entry.directory != "" {
@@ -258,11 +275,13 @@ func OmacDesktopServers() ([]ListedServer, error) {
 		}
 		idxByKey[key] = len(out)
 		out = append(out, ListedServer{
-			URL:       addr,
-			Password:  pw,
-			Name:      serverDisplayName(entry.raw),
-			Directory: entry.directory,
-			Updated:   entry.updated,
+			URL:        addr,
+			Password:   pw,
+			Name:       serverDisplayName(entry.raw),
+			Directory:  entry.directory,
+			Updated:    entry.updated,
+			Stopped:    entry.stopped,
+			FromPlugin: entry.fromPlugin,
 		})
 	}
 	return out, err

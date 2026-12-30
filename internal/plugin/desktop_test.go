@@ -41,8 +41,8 @@ func TestDesktopPluginFiles(t *testing.T) {
 // files actually change.
 func TestDesktopPluginVersionMatchesContentHash(t *testing.T) {
 	const (
-		wantVersion = "1.0.0"
-		wantHash    = "3cc177151600c8d625fc3881f0eea2d81f663cf2d6aa957864e140722236fa87"
+		wantVersion = "1.1.0"
+		wantHash    = "126bf96e335621528a5f66823074a4b94f1a11e2d5f5fd60dc3e932917230483"
 	)
 	files := DesktopPluginFiles()
 	manifest := string(files["plugin.toml"])
