@@ -617,6 +617,10 @@ type sqliteStore struct{ path string }
 func (s sqliteStore) String() string { return s.path }
 
 func openDesktopDB(path string) (*sql.DB, error) {
+	return openDesktopDBWithTimeout(path, desktopBusyTimeout)
+}
+
+func openDesktopDBWithTimeout(path string, busyTimeout time.Duration) (*sql.DB, error) {
 	// mode=rw: never create a database the Desktop did not. An immediate
 	// transaction takes the write lock before reading, so a Desktop write
 	// cannot land between omac's read and write. trusted_schema=OFF: the
@@ -626,7 +630,7 @@ func openDesktopDB(path string) (*sql.DB, error) {
 		Scheme: "file",
 		Path:   path, // escaped, e.g. "Application Support" → "Application%20Support"
 		RawQuery: fmt.Sprintf("mode=rw&_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=trusted_schema(OFF)",
-			desktopBusyTimeout.Milliseconds()),
+			busyTimeout.Milliseconds()),
 	}
 	return sql.Open("sqlite", dsn.String())
 }

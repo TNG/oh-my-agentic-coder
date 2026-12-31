@@ -2,6 +2,7 @@ package opencodestate
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -820,5 +821,94 @@ func TestRunePutReplacesAliasFileForSameFolder(t *testing.T) {
 	wantName := runeServerKey(s2) + ".json"
 	if len(files) != 1 || files[wantName] == nil {
 		t.Fatalf("files = %v, want only %s", files, wantName)
+	}
+}
+
+func writeRuneStateDB(t *testing.T, dbPath, serverJSON string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE state (name text NOT NULL, key text NOT NULL, value text NOT NULL, updated_at integer NOT NULL, PRIMARY KEY (name, key))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO state (name, key, value, updated_at) VALUES (?, ?, ?, ?)`,
+		desktopNamespace, desktopServerKey, serverJSON, int64(1000)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunePutUnhidesInOpencodeSQLite(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/hidden-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true,"omac:other":true,"http://127.0.0.1:9999":true},"usedProjectIDs":{"`+entryID+`":["p1"]}}`)
+
+	fixClock(t, 2_000)
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer: %v", err)
+	}
+
+	rec, err := (sqliteStore{path: dbPath}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, _ := rec["hidden"].(map[string]any)
+	if _, exists := hidden[entryID]; exists {
+		t.Errorf("%s still hidden after RegisterDesktopServer: %v", entryID, hidden)
+	}
+	if hidden["omac:other"] != true || hidden["http://127.0.0.1:9999"] != true {
+		t.Errorf("other hidden entries were modified: %v", hidden)
+	}
+	if _, ok := rec["usedProjectIDs"]; !ok {
+		t.Errorf("unrelated state fields were dropped: %v", rec)
+	}
+}
+
+func TestRunePutIgnoresLockedOrSymlinkOpencodeSQLite(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/locked-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true}}`)
+
+	// Hold an exclusive write lock on opencode.sqlite to simulate a running Desktop.
+	locker, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Close()
+	if _, err := locker.Exec(`BEGIN EXCLUSIVE`); err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Exec(`ROLLBACK`)
+
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer failed while opencode.sqlite locked: %v", err)
+	}
+	files := readServerFiles(t, dataDir)
+	if files[runeServerKey(s)+".json"] == nil {
+		t.Fatalf("server file was not written while opencode.sqlite locked")
+	}
+
+	// A symlinked opencode.sqlite must also be ignored without error or modification.
+	symHome := runeHome(t)
+	targetDB := filepath.Join(t.TempDir(), "outside.sqlite")
+	writeRuneStateDB(t, targetDB, `{"hidden":{"`+entryID+`":true}}`)
+	if err := os.Symlink(targetDB, filepath.Join(symHome, runeDesktopDatabase)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer failed on symlinked opencode.sqlite: %v", err)
+	}
+	rec, err := (sqliteStore{path: targetDB}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := rec["hidden"].(map[string]any); hidden[entryID] != true {
+		t.Errorf("unhide followed symlinked opencode.sqlite: %v", hidden)
 	}
 }

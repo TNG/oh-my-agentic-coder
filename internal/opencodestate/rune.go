@@ -2,6 +2,7 @@ package opencodestate
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -243,7 +244,60 @@ func (s runeStore) put(sv DesktopServer) error {
 		return err
 	}
 	s.removeOtherFilesForFolder(key, sv.Directory)
+	s.unhide(key)
 	return nil
+}
+
+const (
+	runeDesktopDatabase   = "opencode.sqlite"
+	runeUnhideBusyTimeout = 50 * time.Millisecond
+)
+
+// unhide removes "omac:<key>" from Desktop 2.6.4+'s hidden-server map in
+// opencode.sqlite when the database is present and not locked. Desktop holds
+// an exclusive lock while running, so this is best-effort: it silently skips
+// when locked, missing, or not hidden.
+func (s runeStore) unhide(key string) {
+	path := filepath.Join(s.dataDir, runeDesktopDatabase)
+	if !isRegularFile(path) {
+		return
+	}
+	db, err := openDesktopDBWithTimeout(path, runeUnhideBusyTimeout)
+	if err != nil {
+		return
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*runeUnhideBusyTimeout)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	rec, err := queryRecord(ctx, tx)
+	if err != nil {
+		return
+	}
+	hidden, ok := rec["hidden"].(map[string]any)
+	if !ok {
+		return
+	}
+	entryID := plugin.DesktopPluginID + ":" + key
+	if _, exists := hidden[entryID]; !exists {
+		return
+	}
+	delete(hidden, entryID)
+	encoded, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE state SET value = ?, updated_at = ? WHERE name = ? AND key = ?`,
+		string(encoded), now().UnixMilli(), desktopNamespace, desktopServerKey,
+	); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // removeOtherFilesForFolder drops any earlier file for the same folder (such
