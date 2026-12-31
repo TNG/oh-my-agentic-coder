@@ -1,10 +1,11 @@
 // Reads the server files that `omac serve --for-opencode-desktop` keeps in
-// this plugin's data folder, one per omac serve, servers/<instance>.json:
-// {"key", "name", "url", "password", "directory", "project", "updated"}.
-// omac serve renews "updated" (Unix milliseconds) every 15 seconds and
-// removes the file when it stops. "key" is the server's id here; it follows
-// the folder, so files of one folder, such as one that a crashed omac serve
-// left, share it.
+// this plugin's data folder, one per served folder, servers/<key>.json:
+// {"key", "name", "url", "password", "directory", "project", "updated", "stopped"}.
+// omac serve renews "updated" (Unix milliseconds) every 15 seconds and marks
+// "stopped": true (clearing "password") when it exits cleanly, so Desktop
+// keeps the server and any open session tabs until omac serve restarts.
+// "key" is the server's id here; it follows the folder, so files of one
+// folder, such as one that an earlier omac serve left, share it.
 
 const FILE = /^([A-Za-z0-9-]{1,64})\.json$/;
 const KEY = /^[A-Za-z0-9-]{1,64}$/;
@@ -44,7 +45,7 @@ function parseServer(fileId, text, nowMs) {
     const project = typeof v.project === "string" ? v.project : "";
     const hasUpdated = v.updated !== undefined;
     const updated = typeof v.updated === "number" && Number.isFinite(v.updated) ? v.updated : -Infinity;
-    if (hasUpdated && (!Number.isFinite(updated) || nowMs - updated > STALE_MS)) {
+    if (v.stopped === true || (hasUpdated && (!Number.isFinite(updated) || nowMs - updated > STALE_MS))) {
         return { entry: { id, name, label: "omac", state: "stopped" }, directory, project, updated };
     }
     return { entry: { id, name, label: "omac", state: "ready", http }, directory, project, updated };

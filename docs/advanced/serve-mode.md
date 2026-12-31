@@ -34,9 +34,12 @@ omac serve opencode --for-opencode-desktop
 omac then serves this one folder, the way `omac start` does, and lists it in
 OpenCode Desktop for you:
 
-1. It picks the first free port from 4096 to 4195 and starts `opencode serve`
-   there, so you can serve several folders at once, one `omac serve` each. To
-   pick the port yourself, pass it after `--` (`-- --port 4100`).
+1. It reuses the port previously recorded for this folder in OpenCode Desktop
+   2.6.4+'s plugin data when free (including a port previously passed with
+   `-- --port`), or otherwise picks the first free port from 4096 to 4195
+   (avoiding ports reserved by other stopped folders when possible) and starts
+   `opencode serve` there. To pick a different port yourself, pass it after
+   `--` (`-- --port 4100`).
 2. It gives the server a random password, unless you set
    `OMAC_SERVE_PASSWORD` (see below).
 3. Once the server answers, omac adds it to OpenCode Desktop as
@@ -47,8 +50,11 @@ OpenCode Desktop for you:
    chats). Desktop 2.6.4 and later show it within seconds (see below for the
    one-time plugin setup and for how the folder gets under it). Desktops up to
    2.5 show it after you reload the window (Cmd+R, or Ctrl+R on Linux).
-4. When `omac serve` stops, omac removes the server from OpenCode Desktop
-   again.
+4. When `omac serve` stops cleanly, Desktop 2.6.4 and later keep the server
+   listed as stopped (with its password cleared) so open session tabs stay
+   intact and can be resumed on restart; Desktops up to 2.5 remove the entry.
+   Use `omac desktop remove` (or `omac desktop cleanup --all`) to drop stopped
+   entries you no longer want listed.
 
 This works with OpenCode Desktop 1.2.16 and every later release on macOS and
 Linux, and with every OpenCode server release. Open OpenCode Desktop at least
@@ -76,9 +82,10 @@ instead.
   the beta app, `rune-opencode` for development builds). After that first
   install, restart OpenCode Desktop once. It asks *Enable plugin "omac"?* and
   shows one capability, `servers`, which lets the plugin list the servers.
-  Confirm the dialog. From then on, each running `omac serve` writes its own
-  file to the plugin's data folder (`plugin-data/omac/servers`), and the
-  Desktop shows or drops the server within a few seconds, without a reload. If
+  Confirm the dialog. From then on, `omac serve` keeps one file per served
+  folder in the plugin's data folder (`plugin-data/omac/servers`), holding the
+  password while running and marking it stopped (without the password) on clean
+  stop; the Desktop updates the server within a few seconds, without a reload. If
   you chose *Not now*, enable the plugin in Settings › Extensions › Plugins.
   The Desktop asks again after an omac update changes the plugin. To check
   that the plugin runs, start the Desktop with `--plugin-index`, or look in
@@ -128,16 +135,17 @@ Things to know:
 - If `omac serve` is killed with `kill -9` or the machine crashes, the entry
   stays. Desktop 2.6.4 and later show it as stopped after 45 seconds, because
   a running `omac serve` renews its entry every 15 seconds. Run
-  `omac desktop cleanup` to remove every entry whose server no longer runs
-  (`--dry-run` only lists them); in a Desktop up to 2.5, reload the window
-  afterwards. In Desktop 2.6.4 and later, the next
-  `omac serve --for-opencode-desktop` in the same folder takes the stopped
-  entry's place in the list; in Desktop up to 2.5, the next one on the same
-  port replaces it.
+  `omac desktop cleanup` to reconcile stale entries (`--dry-run` only lists
+  them): in Desktop 2.6.4 and later, cleanly stopped entries for existing
+  folders are kept, crashed entries for existing folders are marked cleanly
+  stopped with their password cleared, and entries for deleted folders are
+  removed (pass `--all` to remove every entry that is not running, or use
+  `omac desktop remove [dir]` for one folder). In a Desktop up to 2.5, dead
+  entries are removed; reload the window afterwards.
 - Desktop 2.6.4 and later: omac's plugin checks for servers every 2 seconds. It
-  drops a server only after two checks in a row miss it, so a stopped
-  `omac serve` leaves the Desktop within about 4 seconds, and a single failed
-  read does not make the Desktop forget a running server.
+  drops a removed server only after two checks in a row miss it, so
+  `omac desktop remove` or `cleanup` drops it within about 4 seconds, and a
+  single failed read does not make the Desktop forget a running server.
 - omac never picks a port that a server you added yourself uses in the
   Desktop, and it only removes the entry with its own password. A port you
   pass with `-- --port` is refused when it is in use or listed by you.

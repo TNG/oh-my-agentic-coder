@@ -154,7 +154,7 @@ rm -f ~/.config/opencode/plugins/omac-multidir.ts
 | Location in the data folder | What is in it |
 |---|---|
 | `plugins/omac` | omac's Desktop plugin, which lists the servers of `omac serve --for-opencode-desktop` |
-| `plugin-data/omac` | The plugin's list of running servers, with their passwords |
+| `plugin-data/omac` | One file per served folder (holds the server password while running; omitted when stopped) |
 
 Quit OpenCode Desktop, then remove both:
 

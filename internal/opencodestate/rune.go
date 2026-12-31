@@ -2,16 +2,17 @@ package opencodestate
 
 import (
 	"bytes"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +20,11 @@ import (
 )
 
 // OpenCode Desktop 2.6 and later is a new app with its own data folder. It
-// keeps its state in a database that it locks while it runs, and it reads
-// its server list only at startup, so omac cannot list a server there.
-// Instead, omac installs a Desktop plugin (plugin.DesktopPluginID) into that
-// folder and keeps one file per omac serve in the plugin's data folder. The
-// plugin polls these files and lists the servers while the Desktop runs.
+// keeps its state in opencode.sqlite, which it locks while running, and reads
+// its server list only at startup. Instead of writing servers into that
+// database, omac installs a Desktop plugin (plugin.DesktopPluginID) and keeps
+// one file per served folder in the plugin's data folder; the plugin polls
+// those files while Desktop runs.
 var runeAppIDs = []string{"rune-opencode", "rune-opencode.stable", "rune-opencode.beta"}
 
 // runeDataCandidates lists where Desktop 2.6+ may keep its data folder:
@@ -141,10 +142,10 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 }
 
 // runeStore is the folder of server files that omac's plugin lists, in one
-// Desktop 2.6+ data folder. Each omac serve has its own file,
-// servers/<instance>.json (see DesktopServer.Instance), which only that
-// omac serve writes. omac desktop cleanup removes the files of servers that
-// are gone. As no two processes write the same file, no lock is needed.
+// Desktop 2.6+ data folder. Each served folder has its own file,
+// servers/<key>.json (see runeServerKey), written atomically. Cleanly stopped
+// runs keep their file with stopped=true (and no password) so Desktop keeps
+// open session tabs and the next omac serve can reuse the port.
 type runeStore struct{ dataDir string }
 
 func runeStores() []runeStore {
@@ -180,11 +181,14 @@ type runeServerFile struct {
 	// folder outside any git repository; "" when unknown). The plugin's
 	// window half uses it to decide how to list the folder (init.js).
 	Project string `json:"project,omitempty"`
-	// Updated is when omac serve last confirmed it runs, in Unix
+	// Updated is when omac serve last confirmed it runs (or stopped), in Unix
 	// milliseconds (see RefreshDesktopServer). The plugin shows a server
 	// whose file is older than its staleness limit as stopped, so one that
 	// omac serve left behind after a crash does not look reachable.
 	Updated int64 `json:"updated"`
+	// Stopped is true after a clean omac serve exit (password cleared). The
+	// plugin lists the server as stopped so Desktop keeps open session tabs.
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // RuneServerStaleAfter is how old a Desktop 2.6+ server file's heartbeat
@@ -195,37 +199,35 @@ const RuneServerStaleAfter = 45 * time.Second
 // now is the clock for runeServerFile.Updated; tests replace it.
 var now = time.Now
 
-// runeInstancePattern is the shape of a server file's name without
-// ".json" that the plugin accepts (assets/desktop/servers.js: FILE).
-var runeInstancePattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+// runeKeyPattern is the shape of a server file key accepted by the plugin
+// (assets/desktop/servers.js: KEY), preventing path traversal when reading
+// keys from disk.
+var runeKeyPattern = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
-// NewDesktopInstance returns a new random DesktopServer.Instance.
-func NewDesktopInstance() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generate the Desktop server file name: %w", err)
-	}
-	return hex.EncodeToString(b[:]), nil
-}
-
-func (s runeStore) path(instance string) (string, error) {
-	if !runeInstancePattern.MatchString(instance) {
-		return "", fmt.Errorf("invalid server instance %q", instance)
-	}
-	return filepath.Join(s.dir(), instance+".json"), nil
-}
-
-// put writes the server file of sv, stamped now.
-func (s runeStore) put(sv DesktopServer) error {
-	path, err := s.path(sv.Instance)
+// readRegularFile reads path only when it is a regular file (never following symlinks).
+func readRegularFile(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.ReadFile(path)
+}
+
+func (s runeStore) keyPath(key string) string {
+	return filepath.Join(s.dir(), key+".json")
+}
+
+// writeEntry writes the running server file of sv, stamped now.
+func (s runeStore) writeEntry(sv DesktopServer) (string, error) {
 	if err := realDirs(s.dataDir, s.dir(), 0o700); err != nil {
-		return err
+		return "", err
 	}
+	key := runeServerKey(sv)
 	data, err := json.Marshal(runeServerFile{
-		Key:       runeServerKey(sv),
+		Key:       key,
 		Name:      sv.Name,
 		URL:       sv.URL,
 		Password:  sv.Password,
@@ -234,30 +236,154 @@ func (s runeStore) put(sv DesktopServer) error {
 		Updated:   now().UnixMilli(),
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	return writeFileAtomic(path, data, 0o600)
+	return key, writeFileAtomic(s.keyPath(key), data, 0o600)
 }
 
-// touch stamps the server file of sv now. A file that is gone, e.g.
-// removed by omac desktop cleanup, stays gone.
-func (s runeStore) touch(sv DesktopServer) error {
-	path, err := s.path(sv.Instance)
+// put registers sv on startup: writes <key>.json and removes any earlier alias
+// file for the same folder.
+func (s runeStore) put(sv DesktopServer) error {
+	key, err := s.writeEntry(sv)
 	if err != nil {
 		return err
 	}
+	s.removeOtherFilesForFolder(key, sv.Directory)
+	return nil
+}
+
+// removeOtherFilesForFolder drops any earlier file for the same folder (such
+// as a legacy <instance>.json or an entry written under a different path casing
+// or symlink alias), leaving <key>.json intact.
+func (s runeStore) removeOtherFilesForFolder(key, dir string) {
+	wantName := key + ".json"
+	listed, err := s.list()
+	if err != nil {
+		return
+	}
+	for _, l := range listed {
+		if l.name != wantName && (l.file.Key == key || runeFileMatchesDir(l.file, dir)) {
+			_ = os.Remove(filepath.Join(s.dir(), l.name))
+		}
+	}
+}
+
+// touch stamps the server file of sv now. A file that is gone, stopped, or
+// replaced by another run is left untouched.
+func (s runeStore) touch(sv DesktopServer) error {
 	if err := realDirs(s.dataDir, s.dir(), 0); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
-	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+	key := runeServerKey(sv)
+	path := s.keyPath(key)
+	raw, err := readRegularFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	return s.put(sv)
+	var existing runeServerFile
+	if json.Unmarshal(raw, &existing) != nil {
+		return nil
+	}
+	if existing.Stopped || canonicalServerURL(existing.URL) != canonicalServerURL(sv.URL) || existing.Password != sv.Password {
+		return nil
+	}
+	_, err = s.writeEntry(sv)
+	return err
+}
+
+func (f runeServerFile) asStopped(key string, updated int64) runeServerFile {
+	return runeServerFile{
+		Key:       key,
+		Name:      f.Name,
+		URL:       f.URL,
+		Directory: f.Directory,
+		Project:   f.Project,
+		Updated:   updated,
+		Stopped:   true,
+	}
+}
+
+// stop marks sv's server file as cleanly stopped and clears its password,
+// keeping the URL so the next omac serve in the same folder can reuse its
+// port. A file that is gone or belongs to another run is left untouched.
+func (s runeStore) stop(sv DesktopServer) error {
+	if err := realDirs(s.dataDir, s.dir(), 0); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	key := runeServerKey(sv)
+	path := s.keyPath(key)
+	raw, err := readRegularFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var existing runeServerFile
+	if json.Unmarshal(raw, &existing) != nil {
+		return nil
+	}
+	if existing.Stopped || canonicalServerURL(existing.URL) != canonicalServerURL(sv.URL) || existing.Password != sv.Password {
+		return nil
+	}
+	data, err := json.Marshal(existing.asStopped(key, now().UnixMilli()))
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data, 0o600)
+}
+
+// markStopped rewrites any non-stopped server file matching (addr, password)
+// into a cleanly stopped <key>.json without its password.
+func (s runeStore) markStopped(addr, password string) error {
+	listed, err := s.list()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, l := range listed {
+		if l.file.Stopped || canonicalServerURL(l.file.URL) != canonicalServerURL(addr) || l.file.Password != password {
+			continue
+		}
+		key := l.file.Key
+		if !runeKeyPattern.MatchString(key) {
+			key = runeServerKey(DesktopServer{Directory: l.file.Directory, URL: l.file.URL})
+		}
+		target := s.keyPath(key)
+		if l.name != key+".json" {
+			if raw, rerr := readRegularFile(target); rerr == nil {
+				var existing runeServerFile
+				if json.Unmarshal(raw, &existing) == nil && (!existing.Stopped || existing.Updated >= l.file.Updated) {
+					if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						errs = append(errs, err)
+					}
+					continue
+				}
+			}
+		}
+		data, err := json.Marshal(l.file.asStopped(key, l.file.Updated))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := writeFileAtomic(target, data, 0o600); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if l.name != key+".json" {
+			if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // runeListed is a server file and its name.
@@ -298,22 +424,77 @@ func (s runeStore) list() ([]runeListed, error) {
 	return out, nil
 }
 
-// remove removes the server files for addr with the given password.
-func (s runeStore) remove(addr, password string) error {
+func (s runeStore) removeWhere(match func(runeServerFile) bool) (bool, error) {
 	listed, err := s.list()
 	if err != nil {
-		return err
+		return false, err
 	}
+	removed := false
 	var errs []error
 	for _, l := range listed {
-		if canonicalServerURL(l.file.URL) != canonicalServerURL(addr) || l.file.Password != password {
+		if !match(l.file) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
+			continue
 		}
+		removed = true
 	}
-	return errors.Join(errs...)
+	return removed, errors.Join(errs...)
+}
+
+// remove removes the server files for addr with the given password.
+func (s runeStore) remove(addr, password string) error {
+	_, err := s.removeWhere(func(f runeServerFile) bool {
+		return canonicalServerURL(f.URL) == canonicalServerURL(addr) && f.Password == password
+	})
+	return err
+}
+
+// removeForDir removes server files in s matching dir, addr, and password.
+func (s runeStore) removeForDir(dir, addr, password string) (bool, error) {
+	return s.removeWhere(func(f runeServerFile) bool {
+		return runeFileMatchesDir(f, dir) && canonicalServerURL(f.URL) == canonicalServerURL(addr) && f.Password == password
+	})
+}
+
+// removeStoppedByDir removes every stopped server file in s for dir,
+// leaving live (non-stopped) entries untouched.
+func (s runeStore) removeStoppedByDir(dir string) (bool, error) {
+	return s.removeWhere(func(f runeServerFile) bool {
+		return f.Stopped && runeFileMatchesDir(f, dir)
+	})
+}
+
+func runeFileMatchesDir(f runeServerFile, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	if f.Key != "" && f.Key == runeServerKey(DesktopServer{Directory: dir}) {
+		return true
+	}
+	if f.Directory == "" {
+		return false
+	}
+	if f.Directory == dir {
+		return true
+	}
+	fi1, err1 := os.Stat(f.Directory)
+	fi2, err2 := os.Stat(dir)
+	return err1 == nil && err2 == nil && os.SameFile(fi1, fi2)
+}
+
+func loopbackURLPort(raw string) (int, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || strings.ToLower(u.Scheme) != "http" || u.Hostname() != "127.0.0.1" {
+		return 0, false
+	}
+	p, err := strconv.Atoi(u.Port())
+	if err != nil || p < 1 || p > 65535 {
+		return 0, false
+	}
+	return p, true
 }
 
 // runeServerKey is the plugin's id for sv (runeServerFile.Key): a hash of
@@ -339,4 +520,154 @@ func RefreshDesktopServer(s DesktopServer) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// StopDesktopServer marks s as cleanly stopped (clearing its password) in
+// every Desktop 2.6+ store so open session tabs stay intact, and removes it
+// from Desktops up to 2.5 (which have no stopped state).
+func StopDesktopServer(s DesktopServer) error {
+	var errs []error
+	for _, rs := range runeStores() {
+		if err := rs.stop(s); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+		}
+	}
+	errs = append(errs, forEachStore(func(st desktopStore) error {
+		return st.update(func(rec map[string]any) (bool, error) {
+			return removeServer(rec, s.URL, s.Password)
+		})
+	}))
+	return errors.Join(errs...)
+}
+
+// MarkDesktopServerStopped rewrites a non-stopped Desktop 2.6+ entry matching
+// (addr, password) into a cleanly stopped entry without its password, and
+// removes any matching dead entry from Desktops up to 2.5.
+func MarkDesktopServerStopped(addr, password string) error {
+	var errs []error
+	for _, rs := range runeStores() {
+		if err := rs.markStopped(addr, password); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+		}
+	}
+	errs = append(errs, forEachStore(func(st desktopStore) error {
+		return st.update(func(rec map[string]any) (bool, error) {
+			return removeServer(rec, addr, password)
+		})
+	}))
+	return errors.Join(errs...)
+}
+
+// RuneDesktopServersForDir returns the Desktop 2.6+ server entries for dir
+// across all installed Rune channels.
+func RuneDesktopServersForDir(dir string) ([]ListedServer, error) {
+	var out []ListedServer
+	var errs []error
+	for _, rs := range runeStores() {
+		listed, err := rs.list()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+			continue
+		}
+		for _, l := range listed {
+			if !runeFileMatchesDir(l.file, dir) {
+				continue
+			}
+			out = append(out, ListedServer{
+				URL:        l.file.URL,
+				Password:   l.file.Password,
+				Name:       l.file.Name,
+				Directory:  l.file.Directory,
+				Updated:    l.file.Updated,
+				Stopped:    l.file.Stopped,
+				FromPlugin: true,
+			})
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// RemoveRuneDesktopServerForDir removes Desktop 2.6+ server files matching
+// dir, addr, and password from every installed Rune channel without touching
+// other folders or legacy Desktop <= 2.5 stores.
+func RemoveRuneDesktopServerForDir(dir, addr, password string) (bool, error) {
+	removed := false
+	var errs []error
+	for _, rs := range runeStores() {
+		r, err := rs.removeForDir(dir, addr, password)
+		if r {
+			removed = true
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
+// RemoveStoppedDesktopServerByDir removes stopped Desktop 2.6+ server files
+// for dir from every installed Rune channel, leaving live entries untouched.
+func RemoveStoppedDesktopServerByDir(dir string) (bool, error) {
+	removed := false
+	var errs []error
+	for _, rs := range runeStores() {
+		r, err := rs.removeStoppedByDir(dir)
+		if r {
+			removed = true
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", rs, err))
+		}
+	}
+	return removed, errors.Join(errs...)
+}
+
+// SavedDesktopServerPort returns the port recorded for dir in any installed
+// Desktop 2.6+ plugin-data folder. When multiple channels hold an entry for
+// dir, the most recently updated entry wins.
+func SavedDesktopServerPort(dir string) (int, bool) {
+	var bestPort int
+	var bestUpdated int64
+	found := false
+	for _, rs := range runeStores() {
+		listed, err := rs.list()
+		if err != nil {
+			continue
+		}
+		for _, l := range listed {
+			if !runeFileMatchesDir(l.file, dir) {
+				continue
+			}
+			port, ok := loopbackURLPort(l.file.URL)
+			if !ok {
+				continue
+			}
+			if !found || l.file.Updated > bestUpdated {
+				bestPort = port
+				bestUpdated = l.file.Updated
+				found = true
+			}
+		}
+	}
+	return bestPort, found
+}
+
+// SavedDesktopServerPorts returns the ports currently recorded in Desktop 2.6+
+// plugin-data folders, mapped to their folder path (empty when unknown).
+func SavedDesktopServerPorts() map[int]string {
+	out := map[int]string{}
+	for _, rs := range runeStores() {
+		listed, err := rs.list()
+		if err != nil {
+			continue
+		}
+		for _, l := range listed {
+			if port, ok := loopbackURLPort(l.file.URL); ok {
+				if _, seen := out[port]; !seen {
+					out[port] = l.file.Directory
+				}
+			}
+		}
+	}
+	return out
 }

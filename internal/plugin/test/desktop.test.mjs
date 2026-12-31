@@ -87,8 +87,10 @@ for (const host of Object.keys(hosts)) {
       "servers/new.json": server({ name: "omac: new", updated: NOW - 44_000 }),
       "servers/legacy.json": server({ name: "omac: legacy", updated: undefined }),
       "servers/null-updated.json": server({ name: "omac: bad", updated: null }),
+      "servers/clean-stop.json": server({ name: "omac: stopped", password: undefined, updated: NOW, stopped: true }),
     })
     assert.deepEqual(lists[0].entries.map(e => [e.id, e.state, "http" in e]), [
+      ["clean-stop", "stopped", false],
       ["legacy", "ready", true],
       ["new", "ready", true],
       ["null-updated", "stopped", false],
