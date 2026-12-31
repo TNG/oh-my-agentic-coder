@@ -297,6 +297,10 @@ func (s runeStore) unhide(key string) {
 	); err != nil {
 		return
 	}
+	// Desktop 2.7+ caches a snapshot of state in the boot table on clean quit
+	// and loads from boot instead of state on next launch; invalidate it so
+	// Desktop rebuilds from the updated state table.
+	_, _ = tx.ExecContext(ctx, `DELETE FROM boot`)
 	_ = tx.Commit()
 }
 

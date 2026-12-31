@@ -847,6 +847,17 @@ func TestRunePutUnhidesInOpencodeSQLite(t *testing.T) {
 	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
 	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true,"omac:other":true,"http://127.0.0.1:9999":true},"usedProjectIDs":{"`+entryID+`":["p1"]}}`)
 
+	// Seed a boot snapshot row (Desktop 2.7+ reads boot before state on launch).
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE boot (id INTEGER PRIMARY KEY, data BLOB NOT NULL); INSERT INTO boot (id, data) VALUES (1, X'0102');`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
 	fixClock(t, 2_000)
 	if _, err := RegisterDesktopServer(s); err != nil {
 		t.Fatalf("RegisterDesktopServer: %v", err)
@@ -865,6 +876,19 @@ func TestRunePutUnhidesInOpencodeSQLite(t *testing.T) {
 	}
 	if _, ok := rec["usedProjectIDs"]; !ok {
 		t.Errorf("unrelated state fields were dropped: %v", rec)
+	}
+
+	db, err = sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var bootRows int
+	if err := db.QueryRow(`SELECT count(*) FROM boot`).Scan(&bootRows); err != nil {
+		t.Fatal(err)
+	}
+	if bootRows != 0 {
+		t.Errorf("boot snapshot was not invalidated: %d rows remain", bootRows)
 	}
 }
 
