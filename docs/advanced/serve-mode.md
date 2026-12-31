@@ -142,12 +142,6 @@ Things to know:
   removed (pass `--all` to remove every entry that is not running, or use
   `omac desktop remove [dir]` for one folder). In a Desktop up to 2.5, dead
   entries are removed; reload the window afterwards.
-- **If you hid an omac server in Desktop 2.6.4 and later:** the Desktop sidebar
-  menu offers *Hide*, which keeps that server hidden even across restarts and
-  has no *Show* button in the UI. To bring it back, quit OpenCode Desktop,
-  start `omac serve --for-opencode-desktop` in that folder once (omac clears
-  the hidden flag in `opencode.sqlite` on startup when the Desktop is closed),
-  and relaunch OpenCode Desktop.
 - Desktop 2.6.4 and later: omac's plugin checks for servers every 2 seconds. It
   drops a removed server only after two checks in a row miss it, so
   `omac desktop remove` or `cleanup` drops it within about 4 seconds, and a

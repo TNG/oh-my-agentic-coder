@@ -2,7 +2,6 @@ package opencodestate
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,9 +24,7 @@ import (
 // its server list only at startup. Instead of writing servers into that
 // database, omac installs a Desktop plugin (plugin.DesktopPluginID) and keeps
 // one file per served folder in the plugin's data folder; the plugin polls
-// those files while Desktop runs. On startup registration, omac also performs
-// a best-effort unhide of its server key in opencode.sqlite when Desktop is
-// closed.
+// those files while Desktop runs.
 var runeAppIDs = []string{"rune-opencode", "rune-opencode.stable", "rune-opencode.beta"}
 
 // runeDataCandidates lists where Desktop 2.6+ may keep its data folder:
@@ -244,72 +241,15 @@ func (s runeStore) writeEntry(sv DesktopServer) (string, error) {
 	return key, writeFileAtomic(s.keyPath(key), data, 0o600)
 }
 
-// put registers sv on startup: writes <key>.json, removes any earlier alias
-// file for the same folder, and performs a best-effort unhide in opencode.sqlite.
+// put registers sv on startup: writes <key>.json and removes any earlier alias
+// file for the same folder.
 func (s runeStore) put(sv DesktopServer) error {
 	key, err := s.writeEntry(sv)
 	if err != nil {
 		return err
 	}
 	s.removeOtherFilesForFolder(key, sv.Directory)
-	s.unhide(key)
 	return nil
-}
-
-const (
-	runeDesktopDatabase   = "opencode.sqlite"
-	runeUnhideBusyTimeout = 50 * time.Millisecond
-)
-
-// unhide removes "omac:<key>" from Desktop 2.6.4+'s hidden-server map in
-// opencode.sqlite when the database is present and not locked. Desktop holds
-// an exclusive lock while running, so this is best-effort: it silently skips
-// when locked, missing, or not hidden.
-func (s runeStore) unhide(key string) {
-	path := filepath.Join(s.dataDir, runeDesktopDatabase)
-	if !isRegularFile(path) {
-		return
-	}
-	db, err := openDesktopDBWithTimeout(path, runeUnhideBusyTimeout)
-	if err != nil {
-		return
-	}
-	defer db.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 4*runeUnhideBusyTimeout)
-	defer cancel()
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback()
-	rec, err := queryRecord(ctx, tx)
-	if err != nil {
-		return
-	}
-	hidden, ok := rec["hidden"].(map[string]any)
-	if !ok {
-		return
-	}
-	entryID := plugin.DesktopPluginID + ":" + key
-	if _, exists := hidden[entryID]; !exists {
-		return
-	}
-	delete(hidden, entryID)
-	encoded, err := json.Marshal(rec)
-	if err != nil {
-		return
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE state SET value = ?, updated_at = ? WHERE name = ? AND key = ?`,
-		string(encoded), now().UnixMilli(), desktopNamespace, desktopServerKey,
-	); err != nil {
-		return
-	}
-	// Desktop 2.7+ caches a snapshot of state in the boot table on clean quit
-	// and loads from boot instead of state on next launch; invalidate it so
-	// Desktop rebuilds from the updated state table.
-	_, _ = tx.ExecContext(ctx, `DELETE FROM boot`)
-	_ = tx.Commit()
 }
 
 // removeOtherFilesForFolder drops any earlier file for the same folder (such
