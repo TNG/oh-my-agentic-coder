@@ -2,10 +2,12 @@ package opencodestate
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -847,5 +849,169 @@ func TestRuneTouchDoesNotScanOtherFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(aliasPath); err != nil {
 		t.Errorf("heartbeat unexpectedly removed alias file: %v", err)
+	}
+}
+
+func writeRuneStateDB(t *testing.T, dbPath, serverJSON string, appID int32) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE state (name text NOT NULL, key text NOT NULL, value text NOT NULL, updated_at integer NOT NULL, PRIMARY KEY (name, key))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO state (name, key, value, updated_at) VALUES (?, ?, ?, ?)`,
+		desktopNamespace, desktopServerKey, serverJSON, int64(1000)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE boot (id INTEGER PRIMARY KEY, data BLOB NOT NULL); INSERT INTO boot (id, data) VALUES (1, X'0102');`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA application_id = ` + strconv.Itoa(int(appID))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readAppIDAndBootRows(t *testing.T, dbPath string) (int32, int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var appID int32
+	if err := db.QueryRow(`PRAGMA application_id`).Scan(&appID); err != nil {
+		t.Fatal(err)
+	}
+	var bootRows int
+	if err := db.QueryRow(`SELECT count(*) FROM boot`).Scan(&bootRows); err != nil {
+		t.Fatal(err)
+	}
+	return appID, bootRows
+}
+
+func TestRunePutUnhidesAndUnstampsOpencodeSQLite(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/hidden-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true,"omac:other":true,"http://127.0.0.1:9999":true},"usedProjectIDs":{"`+entryID+`":["p1"]}}`, 42)
+
+	fixClock(t, 2_000)
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer: %v", err)
+	}
+
+	rec, err := (sqliteStore{path: dbPath}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, _ := rec["hidden"].(map[string]any)
+	if _, exists := hidden[entryID]; exists {
+		t.Errorf("%s still hidden after RegisterDesktopServer: %v", entryID, hidden)
+	}
+	if hidden["omac:other"] != true || hidden["http://127.0.0.1:9999"] != true {
+		t.Errorf("other hidden entries were modified: %v", hidden)
+	}
+	if _, ok := rec["usedProjectIDs"]; !ok {
+		t.Errorf("unrelated state fields were dropped: %v", rec)
+	}
+	appID, bootRows := readAppIDAndBootRows(t, dbPath)
+	if appID != 43 {
+		t.Errorf("PRAGMA application_id = %d, want 43 (unstamped)", appID)
+	}
+	if bootRows != 1 {
+		t.Errorf("boot row was unexpectedly deleted: got %d rows, want 1", bootRows)
+	}
+}
+
+func TestRunePutIgnoresLockedOrSymlinkOpencodeSQLite(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/locked-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true}}`, 7)
+
+	locker, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Close()
+	if _, err := locker.Exec(`BEGIN EXCLUSIVE`); err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Exec(`ROLLBACK`)
+
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer failed while opencode.sqlite locked: %v", err)
+	}
+	files := readServerFiles(t, dataDir)
+	if files[runeServerKey(s)+".json"] == nil {
+		t.Fatalf("server file was not written while opencode.sqlite locked")
+	}
+
+	// A symlinked opencode.sqlite must also be ignored without error or modification.
+	symHome := runeHome(t)
+	targetDB := filepath.Join(t.TempDir(), "outside.sqlite")
+	writeRuneStateDB(t, targetDB, `{"hidden":{"`+entryID+`":true}}`, 7)
+	if err := os.Symlink(targetDB, filepath.Join(symHome, runeDesktopDatabase)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer failed on symlinked opencode.sqlite: %v", err)
+	}
+	rec, err := (sqliteStore{path: targetDB}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := rec["hidden"].(map[string]any); hidden[entryID] != true {
+		t.Errorf("unhide followed symlinked opencode.sqlite: %v", hidden)
+	}
+}
+
+func TestRuneTouchDoesNotUnhideOrUnstamp(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/heartbeat-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+
+	fixClock(t, 1_000)
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer: %v", err)
+	}
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true}}`, 10)
+
+	fixClock(t, 16_000)
+	if err := RefreshDesktopServer(s); err != nil {
+		t.Fatalf("RefreshDesktopServer: %v", err)
+	}
+	rec, err := (sqliteStore{path: dbPath}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := rec["hidden"].(map[string]any); hidden[entryID] != true {
+		t.Errorf("heartbeat modified hidden state: %v", hidden)
+	}
+	appID, bootRows := readAppIDAndBootRows(t, dbPath)
+	if appID != 10 || bootRows != 1 {
+		t.Errorf("heartbeat modified DB: application_id=%d bootRows=%d, want 10, 1", appID, bootRows)
+	}
+}
+
+func TestRuneUnhideWhenNotHiddenDoesNotUnstamp(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/not-hidden-proj")
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath, `{"hidden":{"omac:other":true}}`, 15)
+
+	fixClock(t, 9_999)
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer when not hidden: %v", err)
+	}
+	appID, bootRows := readAppIDAndBootRows(t, dbPath)
+	if appID != 15 || bootRows != 1 {
+		t.Errorf("not-hidden entry modified DB: application_id=%d bootRows=%d, want 15, 1", appID, bootRows)
 	}
 }
