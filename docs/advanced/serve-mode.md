@@ -82,9 +82,10 @@ instead.
   the beta app, `rune-opencode` for development builds). After that first
   install, restart OpenCode Desktop once. It asks *Enable plugin "omac"?* and
   shows one capability, `servers`, which lets the plugin list the servers.
-  Confirm the dialog. From then on, each running `omac serve` writes its own
-  file to the plugin's data folder (`plugin-data/omac/servers`), and the
-  Desktop shows or drops the server within a few seconds, without a reload. If
+  Confirm the dialog. From then on, `omac serve` keeps one file per served
+  folder in the plugin's data folder (`plugin-data/omac/servers`), holding the
+  password while running and marking it stopped (without the password) on clean
+  stop; the Desktop updates the server within a few seconds, without a reload. If
   you chose *Not now*, enable the plugin in Settings › Extensions › Plugins.
   The Desktop asks again after an omac update changes the plugin. To check
   that the plugin runs, start the Desktop with `--plugin-index`, or look in
@@ -138,9 +139,15 @@ Things to know:
   them): in Desktop 2.6.4 and later, cleanly stopped entries for existing
   folders are kept, crashed entries for existing folders are marked cleanly
   stopped with their password cleared, and entries for deleted folders are
-  removed (pass `--all` to remove all stopped entries, or use
+  removed (pass `--all` to remove every entry that is not running, or use
   `omac desktop remove [dir]` for one folder). In a Desktop up to 2.5, dead
   entries are removed; reload the window afterwards.
+- **If you hid an omac server in Desktop 2.6.4 and later:** the Desktop sidebar
+  menu offers *Hide*, which keeps that server hidden even across restarts and
+  has no *Show* button in the UI. To bring it back, quit OpenCode Desktop,
+  start `omac serve --for-opencode-desktop` in that folder once (omac clears
+  the hidden flag in `opencode.sqlite` on startup when the Desktop is closed),
+  and relaunch OpenCode Desktop.
 - Desktop 2.6.4 and later: omac's plugin checks for servers every 2 seconds. It
   drops a removed server only after two checks in a row miss it, so
   `omac desktop remove` or `cleanup` drops it within about 4 seconds, and a

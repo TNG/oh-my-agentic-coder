@@ -222,7 +222,7 @@ func commands() map[string]Command {
 		},
 		"desktop": {
 			Name:  "desktop",
-			Short: "Remove stale omac servers from OpenCode Desktop (cleanup [--dry-run]).",
+			Short: "Manage omac servers in OpenCode Desktop (cleanup [--dry-run] [--all], remove [dir]).",
 			Run:   runDesktop,
 			Usage: func(env *Env) { printDesktopUsage(env.Stdout) },
 		},
@@ -267,7 +267,7 @@ Subcommands:
   manifest     Render the skills manifest from activate-response JSON.
   approvals    List and revoke stored sidecar endpoint approvals (list|revoke <id>).
   cache        Manage the tool cache: omac cache clear [--all].
-  desktop      Manage omac servers in OpenCode Desktop: omac desktop cleanup|remove.
+  desktop      Manage omac servers in OpenCode Desktop: omac desktop cleanup [--dry-run] [--all] | remove [dir].
   version      Print version.
 
 Harness selection (start/serve):

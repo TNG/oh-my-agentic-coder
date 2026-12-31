@@ -936,3 +936,115 @@ func TestRunePutIgnoresLockedOrSymlinkOpencodeSQLite(t *testing.T) {
 		t.Errorf("unhide followed symlinked opencode.sqlite: %v", hidden)
 	}
 }
+
+func TestRuneTouchDoesNotUnhideOrInvalidateBoot(t *testing.T) {
+	dataDir := runeHome(t)
+	s := testServer("/work/heartbeat-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+
+	fixClock(t, 1_000)
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer: %v", err)
+	}
+
+	// Simulate the user hiding the server and Desktop writing a boot snapshot
+	// after startup; heartbeats (RefreshDesktopServer) must not touch SQLite.
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true}}`)
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE boot (id INTEGER PRIMARY KEY, data BLOB NOT NULL); INSERT INTO boot (id, data) VALUES (1, X'0102');`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	fixClock(t, 16_000)
+	if err := RefreshDesktopServer(s); err != nil {
+		t.Fatalf("RefreshDesktopServer: %v", err)
+	}
+	files := readServerFiles(t, dataDir)
+	if got := files[runeServerKey(s)+".json"]["updated"]; got != float64(16_000) {
+		t.Fatalf("heartbeat did not update timestamp: got %v, want 16000", got)
+	}
+	rec, err := (sqliteStore{path: dbPath}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := rec["hidden"].(map[string]any); hidden[entryID] != true {
+		t.Errorf("heartbeat modified hidden state: %v", hidden)
+	}
+	db, err = sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var bootRows int
+	if err := db.QueryRow(`SELECT count(*) FROM boot`).Scan(&bootRows); err != nil {
+		t.Fatal(err)
+	}
+	if bootRows != 1 {
+		t.Errorf("heartbeat modified boot table: got %d rows, want 1", bootRows)
+	}
+}
+
+func TestRuneUnhideEdgeCases(t *testing.T) {
+	// Case 1: boot table absent (e.g. Desktop 2.6.x) still unhides state.
+	dataDir := runeHome(t)
+	s := testServer("/work/no-boot-proj")
+	entryID := plugin.DesktopPluginID + ":" + runeServerKey(s)
+	dbPath := filepath.Join(dataDir, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath, `{"hidden":{"`+entryID+`":true}}`)
+
+	if _, err := RegisterDesktopServer(s); err != nil {
+		t.Fatalf("RegisterDesktopServer without boot table: %v", err)
+	}
+	rec, err := (sqliteStore{path: dbPath}).read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hidden, _ := rec["hidden"].(map[string]any); hidden[entryID] != nil {
+		t.Errorf("entry still hidden when boot table absent: %v", hidden)
+	}
+
+	// Case 2: entry not hidden must not rewrite state or clear boot.
+	dataDir2 := runeHome(t)
+	s2 := testServer("/work/not-hidden-proj")
+	dbPath2 := filepath.Join(dataDir2, runeDesktopDatabase)
+	writeRuneStateDB(t, dbPath2, `{"hidden":{"omac:other":true}}`)
+	db, err := sql.Open("sqlite", dbPath2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE boot (id INTEGER PRIMARY KEY, data BLOB NOT NULL); INSERT INTO boot (id, data) VALUES (1, X'0102');`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	fixClock(t, 9_999)
+	if _, err := RegisterDesktopServer(s2); err != nil {
+		t.Fatalf("RegisterDesktopServer when not hidden: %v", err)
+	}
+	db, err = sql.Open("sqlite", dbPath2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var updatedAt int64
+	if err := db.QueryRow(`SELECT updated_at FROM state WHERE name = ? AND key = ?`, desktopNamespace, desktopServerKey).Scan(&updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if updatedAt != 1000 {
+		t.Errorf("state updated_at changed when entry was not hidden: got %d, want 1000", updatedAt)
+	}
+	var bootRows int
+	if err := db.QueryRow(`SELECT count(*) FROM boot`).Scan(&bootRows); err != nil {
+		t.Fatal(err)
+	}
+	if bootRows != 1 {
+		t.Errorf("boot rows cleared when entry was not hidden: got %d, want 1", bootRows)
+	}
+}

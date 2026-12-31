@@ -737,9 +737,17 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 	}
 	oc := mustHarness(t, "opencode")
 	dir := t.TempDir()
+	freePort, hold, err := pickDesktopServePort(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold.Close()
+	freeAddr := loopbackAddr(freePort)
+	freeURL := desktopServerURL(freePort)
+
 	running := fakeOpenCode(t, 2, "alive-pw", "")
 	if _, err := opencodestate.RegisterDesktopServer(opencodestate.DesktopServer{
-		URL:       "http://127.0.0.1:4097",
+		URL:       freeURL,
 		Password:  "alive-pw",
 		Name:      "omac: " + filepath.Base(dir),
 		Directory: dir,
@@ -749,7 +757,7 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 	alive := true
 	newServe := func() *desktopServe {
 		d, _ := listingServe(t, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if alive && r.URL.Host == "127.0.0.1:4097" {
+			if alive && r.URL.Host == freeAddr {
 				return running.Client.Transport.RoundTrip(r)
 			}
 			return nil, errConnRefused
@@ -774,7 +782,7 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 	staleData, _ := json.Marshal(map[string]any{
 		"key":       "k1",
 		"name":      "omac: " + filepath.Base(dir),
-		"url":       "http://127.0.0.1:4097",
+		"url":       freeURL,
 		"password":  "alive-pw",
 		"directory": dir,
 		"updated":   time.Now().Add(-2 * time.Minute).UnixMilli(),
@@ -791,14 +799,14 @@ func TestDesktopServeRejectsAlreadyServedFolder(t *testing.T) {
 
 	// Once the stale server stops answering, prepareInner succeeds, scrubs
 	// the crashed entry to stopped (preserving its saved port), and reuses
-	// port 4097.
+	// the saved port.
 	alive = false
 	d := newServe()
 	if _, err := d.prepareInner([]string{"opencode", "serve"}, oc, "pw"); err != nil {
 		t.Fatalf("prepareInner() after stale server died = %v; want nil", err)
 	}
-	if d.port != 4097 {
-		t.Errorf("prepareInner() after crash picked port %d; want saved port 4097", d.port)
+	if d.port != freePort {
+		t.Errorf("prepareInner() after crash picked port %d; want saved port %d", d.port, freePort)
 	}
 	d.stop()
 	scrubbedRaw, err := os.ReadFile(filepath.Join(serversDir, "k1.json"))
@@ -864,18 +872,13 @@ func TestDesktopServeReusesSavedPortAndFallsBackOnCollision(t *testing.T) {
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 
-	// Pick a free port inside the desktop range and record a stopped entry for dirA there.
-	basePort, hold, err := pickDesktopServePort(nil, nil)
+	// Pick the lowest free port inside the desktop range and record a stopped
+	// entry for dirA there, so dirB must skip it via the skipClaimed pass.
+	savedPort, hold, err := pickDesktopServePort(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	savedPort := basePort + 5
 	hold.Close()
-	if ln, err := net.Listen("tcp", loopbackAddr(savedPort)); err == nil {
-		ln.Close()
-	} else {
-		savedPort = basePort
-	}
 	s := opencodestate.DesktopServer{
 		URL:       desktopServerURL(savedPort),
 		Password:  "pw1",

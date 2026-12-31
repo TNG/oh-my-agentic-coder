@@ -49,15 +49,16 @@ cleanup reconciles servers listed by omac serve --for-opencode-desktop:
     so open session tabs survive restarts. Entries whose folder no longer
     exists are removed, and crashed entries whose folder still exists are
     marked cleanly stopped (clearing leftover passwords). Pass --all to remove
-    all stopped entries as well.
+    every entry that is not running: stopped ones and crashed ones whose folder
+    still exists.
   - In Desktop versions up to 2.5, dead entries are removed.
   - An entry whose port still answers but has not been renewed for over 45
     seconds is kept with a warning: stop that OpenCode process, then run
     cleanup again. Entries you added yourself are never touched.
   - --dry-run only reports.
 
-remove unregisters the stopped Desktop 2.6.4+ entry for dir (defaulting to
-the current folder).`)
+remove unregisters the stopped or crashed Desktop 2.6.4+ entry for dir
+(defaulting to the current folder).`)
 }
 
 func runDesktopCleanup(args []string, env *Env) int {
@@ -95,7 +96,7 @@ func runDesktopRemove(args []string, env *Env) int {
 			return ExitOK
 		default:
 			if rawDir != "" || (len(a) > 0 && a[0] == '-') {
-				fmt.Fprintf(env.Stderr, "omac desktop remove: unexpected argument %q\n", a)
+				fmt.Fprintf(env.Stderr, "omac desktop remove: unknown argument %q\n", a)
 				printDesktopUsage(env.Stderr)
 				return ExitMisuse
 			}
@@ -109,11 +110,7 @@ func runDesktopRemove(args []string, env *Env) int {
 			fmt.Fprintf(env.Stderr, "omac desktop remove: %v\n", err)
 			return ExitIOError
 		}
-		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-			dir = resolved
-		} else {
-			dir = abs
-		}
+		dir = resolveExistingParent(abs)
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
 	if err := removeDesktopServerForDir(context.Background(), client, dir, env.Stdout); err != nil {
@@ -121,6 +118,34 @@ func runDesktopRemove(args []string, env *Env) int {
 		return ExitIOError
 	}
 	return ExitOK
+}
+
+// resolveExistingParent resolves symlinks on the longest existing prefix of
+// abs and re-appends any missing trailing path elements, so a deleted folder
+// passed via a symlinked parent (e.g. /tmp/x vs /private/tmp/x) still matches
+// the symlink-resolved path omac stored.
+func resolveExistingParent(abs string) string {
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	cur := abs
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := make([]string, 0, len(tail)+1)
+			parts = append(parts, resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				parts = append(parts, tail[i])
+			}
+			return filepath.Join(parts...)
+		}
+	}
 }
 
 // dirMissing reports whether path is known not to exist as a directory.
@@ -143,13 +168,18 @@ func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir str
 		return err
 	}
 	var dead []opencodestate.ListedServer
+	var stoppedEntries []opencodestate.ListedServer
 	for _, s := range listed {
 		if s.Stopped {
+			stoppedEntries = append(stoppedEntries, s)
 			continue
 		}
 		_, res := openCodeProjectID(ctx, client, opencodestate.DesktopServer{URL: s.URL, Password: s.Password})
 		switch res {
 		case probeFound:
+			if s.HeartbeatStale() {
+				return fmt.Errorf("its omac serve has not renewed the entry for over 45 seconds; an OpenCode process it left behind still answers at %s. Stop that process, then run omac desktop remove again", s.URL)
+			}
 			return fmt.Errorf("an omac server for %s is still running at %s; stop that omac serve first", dir, s.URL)
 		case probeUnclear, probeNoProject:
 			return fmt.Errorf("something answers for %s at %s, but not clearly enough to tell whether it is omac's server; stop that server or try again later", dir, s.URL)
@@ -165,17 +195,23 @@ func removeDesktopServerForDir(ctx context.Context, client *http.Client, dir str
 		}
 		if ok {
 			removed = true
+			fmt.Fprintf(out, "removed  %q (%s): dead\n", s.Name, s.URL)
 		}
 	}
 	stoppedRemoved, err := opencodestate.RemoveStoppedDesktopServerByDir(dir)
 	if err != nil {
 		return err
 	}
+	if stoppedRemoved {
+		for _, s := range stoppedEntries {
+			fmt.Fprintf(out, "removed  %q (%s): stopped\n", s.Name, s.URL)
+		}
+	}
 	if !removed && !stoppedRemoved {
-		fmt.Fprintf(out, "No OpenCode Desktop 2.6.4+ entry found for %s.\n", dir)
+		fmt.Fprintf(out, "No omac server is listed for %s in OpenCode Desktop 2.6.4 or later. Run omac desktop cleanup to remove entries whose folder no longer exists.\n", dir)
 		return nil
 	}
-	fmt.Fprintf(out, "Removed OpenCode Desktop entry for %s (Desktop 2.6.4+ drops it within seconds).\n", dir)
+	fmt.Fprintln(out, "OpenCode Desktop 2.6.4 and later drop the removed server within seconds.")
 	return nil
 }
 
@@ -205,11 +241,13 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun, all
 		}
 	}
 	removed := 0
+	keptStopped := 0
 	for i, s := range servers {
 		if s.Stopped {
 			missing := s.Directory != "" && dirMissing(s.Directory)
 			if !all && !missing {
-				fmt.Fprintf(out, "kept     %q (%s): stopped (run omac desktop remove or cleanup --all to drop)\n", s.Name, s.URL)
+				keptStopped++
+				fmt.Fprintf(out, "kept     %q (%s): stopped\n", s.Name, s.URL)
 				continue
 			}
 			reason := "stopped"
@@ -274,7 +312,7 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun, all
 				err = errors.Join(err, serr)
 				continue
 			}
-			fmt.Fprintf(out, "stopped  %q (%s): %s (marked stopped and cleared password)\n", s.Name, s.URL, reason)
+			fmt.Fprintf(out, "marked   %q (%s): %s (marked stopped and cleared password)\n", s.Name, s.URL, reason)
 			continue
 		}
 
@@ -288,6 +326,9 @@ func cleanupDesktopServers(ctx context.Context, client *http.Client, dryRun, all
 		}
 		removed++
 		fmt.Fprintf(out, "removed  %q (%s): %s\n", s.Name, s.URL, reason)
+	}
+	if keptStopped > 0 {
+		fmt.Fprintln(out, "Run omac desktop remove [dir] or omac desktop cleanup --all to drop kept stopped entries.")
 	}
 	if removed > 0 {
 		fmt.Fprintln(out, "OpenCode Desktop 2.6.4 and later drop the removed servers within seconds; in versions up to 2.5, reload the window (Cmd+R, or Ctrl+R on Linux) to see the change.")

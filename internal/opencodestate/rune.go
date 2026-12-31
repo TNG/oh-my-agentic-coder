@@ -21,11 +21,13 @@ import (
 )
 
 // OpenCode Desktop 2.6 and later is a new app with its own data folder. It
-// keeps its state in a database that it locks while it runs, and it reads
-// its server list only at startup, so omac cannot list a server there.
-// Instead, omac installs a Desktop plugin (plugin.DesktopPluginID) into that
-// folder and keeps one file per omac serve in the plugin's data folder. The
-// plugin polls these files and lists the servers while the Desktop runs.
+// keeps its state in opencode.sqlite, which it locks while running, and reads
+// its server list only at startup. Instead of writing servers into that
+// database, omac installs a Desktop plugin (plugin.DesktopPluginID) and keeps
+// one file per served folder in the plugin's data folder; the plugin polls
+// those files while Desktop runs. On startup registration, omac also performs
+// a best-effort unhide of its server key in opencode.sqlite when Desktop is
+// closed.
 var runeAppIDs = []string{"rune-opencode", "rune-opencode.stable", "rune-opencode.beta"}
 
 // runeDataCandidates lists where Desktop 2.6+ may keep its data folder:
@@ -221,11 +223,10 @@ func (s runeStore) keyPath(key string) string {
 	return filepath.Join(s.dir(), key+".json")
 }
 
-// put writes the running server file of sv, stamped now, and removes any
-// legacy file for the same folder key (e.g. an earlier <instance>.json).
-func (s runeStore) put(sv DesktopServer) error {
+// writeEntry writes the running server file of sv, stamped now.
+func (s runeStore) writeEntry(sv DesktopServer) (string, error) {
 	if err := realDirs(s.dataDir, s.dir(), 0o700); err != nil {
-		return err
+		return "", err
 	}
 	key := runeServerKey(sv)
 	data, err := json.Marshal(runeServerFile{
@@ -238,9 +239,16 @@ func (s runeStore) put(sv DesktopServer) error {
 		Updated:   now().UnixMilli(),
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := writeFileAtomic(s.keyPath(key), data, 0o600); err != nil {
+	return key, writeFileAtomic(s.keyPath(key), data, 0o600)
+}
+
+// put registers sv on startup: writes <key>.json, removes any earlier alias
+// file for the same folder, and performs a best-effort unhide in opencode.sqlite.
+func (s runeStore) put(sv DesktopServer) error {
+	key, err := s.writeEntry(sv)
+	if err != nil {
 		return err
 	}
 	s.removeOtherFilesForFolder(key, sv.Directory)
@@ -344,7 +352,20 @@ func (s runeStore) touch(sv DesktopServer) error {
 	if existing.Stopped || canonicalServerURL(existing.URL) != canonicalServerURL(sv.URL) || existing.Password != sv.Password {
 		return nil
 	}
-	return s.put(sv)
+	_, err = s.writeEntry(sv)
+	return err
+}
+
+func (f runeServerFile) asStopped(key string, updated int64) runeServerFile {
+	return runeServerFile{
+		Key:       key,
+		Name:      f.Name,
+		URL:       f.URL,
+		Directory: f.Directory,
+		Project:   f.Project,
+		Updated:   updated,
+		Stopped:   true,
+	}
 }
 
 // stop marks sv's server file as cleanly stopped and clears its password,
@@ -372,15 +393,7 @@ func (s runeStore) stop(sv DesktopServer) error {
 	if existing.Stopped || canonicalServerURL(existing.URL) != canonicalServerURL(sv.URL) || existing.Password != sv.Password {
 		return nil
 	}
-	data, err := json.Marshal(runeServerFile{
-		Key:       key,
-		Name:      sv.Name,
-		URL:       sv.URL,
-		Directory: sv.Directory,
-		Project:   sv.ProjectID,
-		Updated:   now().UnixMilli(),
-		Stopped:   true,
-	})
+	data, err := json.Marshal(existing.asStopped(key, now().UnixMilli()))
 	if err != nil {
 		return err
 	}
@@ -415,15 +428,7 @@ func (s runeStore) markStopped(addr, password string) error {
 				}
 			}
 		}
-		data, err := json.Marshal(runeServerFile{
-			Key:       key,
-			Name:      l.file.Name,
-			URL:       l.file.URL,
-			Directory: l.file.Directory,
-			Project:   l.file.Project,
-			Updated:   l.file.Updated,
-			Stopped:   true,
-		})
+		data, err := json.Marshal(l.file.asStopped(key, l.file.Updated))
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -479,26 +484,7 @@ func (s runeStore) list() ([]runeListed, error) {
 	return out, nil
 }
 
-// remove removes the server files for addr with the given password.
-func (s runeStore) remove(addr, password string) error {
-	listed, err := s.list()
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, l := range listed {
-		if canonicalServerURL(l.file.URL) != canonicalServerURL(addr) || l.file.Password != password {
-			continue
-		}
-		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// removeForDir removes server files in s matching dir, addr, and password.
-func (s runeStore) removeForDir(dir, addr, password string) (bool, error) {
+func (s runeStore) removeWhere(match func(runeServerFile) bool) (bool, error) {
 	listed, err := s.list()
 	if err != nil {
 		return false, err
@@ -506,7 +492,7 @@ func (s runeStore) removeForDir(dir, addr, password string) (bool, error) {
 	removed := false
 	var errs []error
 	for _, l := range listed {
-		if !runeFileMatchesDir(l.file, dir) || canonicalServerURL(l.file.URL) != canonicalServerURL(addr) || l.file.Password != password {
+		if !match(l.file) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -516,28 +502,29 @@ func (s runeStore) removeForDir(dir, addr, password string) (bool, error) {
 		removed = true
 	}
 	return removed, errors.Join(errs...)
+}
+
+// remove removes the server files for addr with the given password.
+func (s runeStore) remove(addr, password string) error {
+	_, err := s.removeWhere(func(f runeServerFile) bool {
+		return canonicalServerURL(f.URL) == canonicalServerURL(addr) && f.Password == password
+	})
+	return err
+}
+
+// removeForDir removes server files in s matching dir, addr, and password.
+func (s runeStore) removeForDir(dir, addr, password string) (bool, error) {
+	return s.removeWhere(func(f runeServerFile) bool {
+		return runeFileMatchesDir(f, dir) && canonicalServerURL(f.URL) == canonicalServerURL(addr) && f.Password == password
+	})
 }
 
 // removeStoppedByDir removes every stopped server file in s for dir,
 // leaving live (non-stopped) entries untouched.
 func (s runeStore) removeStoppedByDir(dir string) (bool, error) {
-	listed, err := s.list()
-	if err != nil {
-		return false, err
-	}
-	removed := false
-	var errs []error
-	for _, l := range listed {
-		if !l.file.Stopped || !runeFileMatchesDir(l.file, dir) {
-			continue
-		}
-		if err := os.Remove(filepath.Join(s.dir(), l.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-			continue
-		}
-		removed = true
-	}
-	return removed, errors.Join(errs...)
+	return s.removeWhere(func(f runeServerFile) bool {
+		return f.Stopped && runeFileMatchesDir(f, dir)
+	})
 }
 
 func runeFileMatchesDir(f runeServerFile, dir string) bool {

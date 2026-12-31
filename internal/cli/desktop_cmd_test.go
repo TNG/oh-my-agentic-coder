@@ -237,7 +237,7 @@ func TestDesktopRemoveServerForDir(t *testing.T) {
 	if err := removeDesktopServerForDir(t.Context(), client, dir, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Removed OpenCode Desktop entry") {
+	if !strings.Contains(out.String(), "removed  ") {
 		t.Errorf("output = %s", out.String())
 	}
 	if _, ok := opencodestate.SavedDesktopServerPort(dir); ok {
@@ -274,6 +274,155 @@ func TestDesktopRemoveServerForDir(t *testing.T) {
 	}
 	if port, ok := opencodestate.SavedDesktopServerPort(otherDir); !ok || port != 4106 {
 		t.Errorf("otherDir entry was unexpectedly removed: %d, %v", port, ok)
+	}
+}
+
+func TestCleanupDesktopServersDryRunInDesktop26(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	servers := filepath.Join(home, "Library", "Application Support", "rune-opencode", "plugin-data", plugin.DesktopPluginID, "servers")
+	if err := os.MkdirAll(servers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stoppedDir := t.TempDir()
+	crashedDir := t.TempDir()
+	stoppedRaw, _ := json.Marshal(map[string]any{"key": "sk1", "name": "omac: stopped", "url": "http://127.0.0.1:4121", "directory": stoppedDir, "stopped": true})
+	crashedRaw, _ := json.Marshal(map[string]any{"key": "ck1", "name": "omac: crashed", "url": "http://127.0.0.1:4122", "password": "secret", "directory": crashedDir})
+	if err := os.WriteFile(filepath.Join(servers, "sk1.json"), stoppedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(servers, "ck1.json"), crashedRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errConnRefused
+	})}
+
+	// Default --dry-run reports would mark stopped without clearing password.
+	var out bytes.Buffer
+	if err := cleanupDesktopServers(t.Context(), client, true, false, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "would mark stopped") {
+		t.Errorf("dry-run output missing 'would mark stopped':\n%s", out.String())
+	}
+	gotCrashed, err := os.ReadFile(filepath.Join(servers, "ck1.json"))
+	if err != nil || !strings.Contains(string(gotCrashed), `"password":"secret"`) {
+		t.Errorf("dry-run modified crashed file: %s, %v", gotCrashed, err)
+	}
+
+	// --dry-run --all reports stale without deleting files.
+	out.Reset()
+	if err := cleanupDesktopServers(t.Context(), client, true, true, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `stale    "omac: stopped"`) || !strings.Contains(out.String(), `stale    "omac: crashed"`) {
+		t.Errorf("dry-run --all output missing stale lines:\n%s", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(servers, "sk1.json")); err != nil {
+		t.Errorf("dry-run --all deleted stopped file: %v", err)
+	}
+}
+
+func TestRunDesktopRemoveAndCleanupCLI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	runeDir := filepath.Join(home, "Library", "Application Support", "rune-opencode.stable")
+	if err := os.MkdirAll(runeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Extra arg and unknown flag return ExitMisuse.
+	env := makeEnv(t.TempDir())
+	if code := runDesktopRemove([]string{"a", "b"}, env); code != ExitMisuse {
+		t.Errorf("runDesktopRemove extra arg = %d, want %d", code, ExitMisuse)
+	}
+	if code := runDesktopRemove([]string{"--bogus"}, env); code != ExitMisuse {
+		t.Errorf("runDesktopRemove unknown flag = %d, want %d", code, ExitMisuse)
+	}
+
+	// Default current folder removes stopped entry.
+	curDir := t.TempDir()
+	s := opencodestate.DesktopServer{URL: "http://127.0.0.1:4130", Password: "pw", Name: "omac: cur", Directory: curDir}
+	if _, err := opencodestate.RegisterDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := opencodestate.StopDesktopServer(s); err != nil {
+		t.Fatal(err)
+	}
+	if code := runDesktopRemove(nil, makeEnv(curDir)); code != ExitOK {
+		t.Fatalf("runDesktopRemove(nil) = %d, want %d", code, ExitOK)
+	}
+	if _, ok := opencodestate.SavedDesktopServerPort(curDir); ok {
+		t.Error("default current-folder entry still present after runDesktopRemove")
+	}
+
+	// Deleted folder passed through a symlinked parent still matches and removes.
+	realParent := t.TempDir()
+	linkParent := filepath.Join(t.TempDir(), "parent-link")
+	if err := os.Symlink(realParent, linkParent); err != nil {
+		t.Fatal(err)
+	}
+	deletedDir := filepath.Join(realParent, "gone-proj")
+	if err := os.Mkdir(deletedDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	resolvedDeleted, err := filepath.EvalSymlinks(deletedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sDel := opencodestate.DesktopServer{URL: "http://127.0.0.1:4131", Password: "pw", Name: "omac: gone", Directory: resolvedDeleted}
+	if _, err := opencodestate.RegisterDesktopServer(sDel); err != nil {
+		t.Fatal(err)
+	}
+	if err := opencodestate.StopDesktopServer(sDel); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(deletedDir); err != nil {
+		t.Fatal(err)
+	}
+	if code := runDesktopRemove([]string{filepath.Join(linkParent, "gone-proj")}, makeEnv(t.TempDir())); code != ExitOK {
+		t.Fatalf("runDesktopRemove deleted via symlink = %d, want %d", code, ExitOK)
+	}
+	if _, ok := opencodestate.SavedDesktopServerPort(resolvedDeleted); ok {
+		t.Error("deleted-folder entry still present after symlinked-parent remove")
+	}
+
+	// Second remove prints the omac desktop cleanup hint and exits 0.
+	outFile := filepath.Join(t.TempDir(), "out.txt")
+	f, err := os.Create(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hintEnv := makeEnv(t.TempDir())
+	hintEnv.Stdout = f
+	if code := runDesktopRemove([]string{filepath.Join(linkParent, "gone-proj")}, hintEnv); code != ExitOK {
+		t.Fatalf("second runDesktopRemove = %d, want %d", code, ExitOK)
+	}
+	f.Close()
+	hintOut, _ := os.ReadFile(outFile)
+	if !strings.Contains(string(hintOut), "omac desktop cleanup") {
+		t.Errorf("nothing-found output missing cleanup hint: %s", hintOut)
+	}
+
+	// User-path runDesktopCleanup --all removes a stopped existing-folder entry.
+	allDir := t.TempDir()
+	sAll := opencodestate.DesktopServer{URL: "http://127.0.0.1:4132", Password: "pw", Name: "omac: all", Directory: allDir}
+	if _, err := opencodestate.RegisterDesktopServer(sAll); err != nil {
+		t.Fatal(err)
+	}
+	if err := opencodestate.StopDesktopServer(sAll); err != nil {
+		t.Fatal(err)
+	}
+	if code := runDesktopCleanup([]string{"--all"}, makeEnv(t.TempDir())); code != ExitOK {
+		t.Fatalf("runDesktopCleanup --all = %d, want %d", code, ExitOK)
+	}
+	if _, ok := opencodestate.SavedDesktopServerPort(allDir); ok {
+		t.Error("stopped entry still present after runDesktopCleanup --all")
 	}
 }
 

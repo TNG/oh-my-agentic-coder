@@ -248,8 +248,8 @@ Manages servers that `omac serve --for-opencode-desktop` listed in OpenCode Desk
 ```bash
 omac desktop cleanup            # reconcile stale entries (keeps stopped 2.6.4+ entries for existing folders)
 omac desktop cleanup --dry-run  # only show what cleanup would do
-omac desktop cleanup --all      # also remove all stopped 2.6.4+ entries
-omac desktop remove [dir]       # unregister the stopped 2.6.4+ entry for dir (default: current folder)
+omac desktop cleanup --all      # also remove every non-running 2.6.4+ entry (stopped and crashed)
+omac desktop remove [dir]       # unregister the stopped or crashed 2.6.4+ entry for dir (default: current folder)
 ```
 
 ### omac provenance

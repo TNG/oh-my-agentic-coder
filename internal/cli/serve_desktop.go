@@ -447,14 +447,15 @@ func (d *desktopServe) explainNoDesktop() {
 	fmt.Fprintf(d.stderr, "omac serve: found no OpenCode Desktop data, so %s is not listed there; open OpenCode Desktop once, then restart omac serve. To connect another client instead, restart omac serve with OMAC_SERVE_PASSWORD set to a password of your choice\n", d.server.URL)
 }
 
-// stop ends the wait for the server, removes it from the Desktop, and frees
-// a still-reserved port. The removal also runs when listing failed halfway,
-// e.g. after writing one of two stores. It waits for the listing goroutine
-// first, so a listing or heartbeat still running cannot write the entry
-// back. Every caller returns only once that is done or removeWait has
-// passed, so a strict-audit exit on another goroutine cannot end the
-// process mid-removal, and a stuck lock cannot keep omac from exiting.
-// Exiting during a removal is safe: every store writes atomically.
+// stop ends the wait for the server, marks it stopped in Desktop 2.6.4+ (or
+// removes it from Desktops up to 2.5), and frees a still-reserved port. The
+// update also runs when listing failed halfway, e.g. after writing one of two
+// stores. It waits for the listing goroutine first, so a listing or heartbeat
+// still running cannot write the entry back. Every caller returns only once
+// that is done or removeWait has passed, so a strict-audit exit on another
+// goroutine cannot end the process mid-update, and a stuck lock cannot keep
+// omac from exiting. Exiting during an update is safe: every store writes
+// atomically.
 func (d *desktopServe) stop() {
 	if d == nil {
 		return
@@ -491,7 +492,7 @@ func (d *desktopServe) stop() {
 		}
 		if d.listed.Load() {
 			if d.listedPlugin.Load() {
-				fmt.Fprintf(d.stderr, "omac serve: marked %q as stopped in OpenCode Desktop\n", d.server.Name)
+				fmt.Fprintf(d.stderr, "omac serve: marked %q as stopped in OpenCode Desktop; it stays listed so open tabs survive a restart. Run omac desktop remove in this folder to drop it.\n", d.server.Name)
 			} else {
 				fmt.Fprintf(d.stderr, "omac serve: removed %q from OpenCode Desktop\n", d.server.Name)
 			}
