@@ -175,6 +175,51 @@ func TestSandboxProfilePolicyRef(t *testing.T) {
 	}
 }
 
+func TestSandboxProfileWithPolicyRef(t *testing.T) {
+	cases := []struct {
+		name    string
+		command []string
+		want    []string
+		wantOK  bool
+	}{
+		{
+			name:    "separate args",
+			command: []string{"{{self}}", "sandbox", "run", "--profile", "default", "--open-port", "1", "--", "{{inner_cmd}}"},
+			want:    []string{"{{self}}", "sandbox", "run", "--profile", "strict", "--open-port", "1", "--", "{{inner_cmd}}"},
+			wantOK:  true,
+		},
+		{
+			name:    "inline, and given twice",
+			command: []string{"{{self}}", "sandbox", "run", "--open-port", "1", "--profile=a", "--profile", "b", "--", "{{inner_cmd}}"},
+			want:    []string{"{{self}}", "sandbox", "run", "--profile", "strict", "--open-port", "1", "--", "{{inner_cmd}}"},
+			wantOK:  true,
+		},
+		{
+			name:    "omitted, and the inner command keeps its own --profile",
+			command: []string{"{{self}}", "sandbox", "run", "--", "env", "--profile", "inner"},
+			want:    []string{"{{self}}", "sandbox", "run", "--profile", "strict", "--", "env", "--profile", "inner"},
+			wantOK:  true,
+		},
+		{
+			name:    "a launcher omac cannot see into",
+			command: []string{"box", "--profile", "default", "--", "{{inner_cmd}}"},
+			want:    []string{"box", "--profile", "default", "--", "{{inner_cmd}}"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := slices.Clone(tc.command)
+			got, ok := SandboxProfile{Command: tc.command}.WithPolicyRef("strict")
+			if ok != tc.wantOK || !slices.Equal(got.Command, tc.want) {
+				t.Errorf("WithPolicyRef() = (%q, %v), want (%q, %v)", got.Command, ok, tc.want, tc.wantOK)
+			}
+			if !slices.Equal(tc.command, before) {
+				t.Errorf("the configured command was changed to %q", tc.command)
+			}
+		})
+	}
+}
+
 // The folder that holds the facade socket also holds the sidecars' logs and
 // pid files. The session needs the socket, not the folder.
 func TestBuiltinLauncherGrantsOnlyTheSocket(t *testing.T) {

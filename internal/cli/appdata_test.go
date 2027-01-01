@@ -712,6 +712,7 @@ func TestHintFlags(t *testing.T) {
 		{launchOpts{}, nil},
 		{launchOpts{noSandbox: true, profile: "box"}, []string{"--no-sandbox"}},
 		{launchOpts{profile: "my box"}, []string{"--sandbox", "'my box'"}},
+		{launchOpts{policyProfile: new("strict")}, []string{"--profile", "'strict'"}},
 		{launchOpts{profile: "box", dataScope: new("global")}, []string{"--sandbox", "'box'", "--data-scope", "global"}},
 	} {
 		if got := hintFlags(tc.opts); !slices.Equal(got, tc.want) {

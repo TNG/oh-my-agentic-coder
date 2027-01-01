@@ -42,9 +42,12 @@ type launchOpts struct {
 	// label is the invoking subcommand name ("start", "continue", "resume").
 	// runLaunch uses it to prefix diagnostics so a failure surfaced via
 	// `omac continue`/`omac resume` is not mislabeled as `omac start:`.
-	label             string
-	harness           config.Harness
-	profile           string
+	label   string
+	harness config.Harness
+	profile string
+	// policyProfile is --profile: the grants file of this launch, nil when
+	// the invocation did not pass it.
+	policyProfile     *string
 	innerCmdOverride  string
 	noSandbox         bool
 	ephemeralCache    bool
@@ -96,6 +99,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 	fs.SetOutput(env.Stderr)
 	var (
 		profile            = fs.String("sandbox", "", "Name of a sandbox profile from the launcher config.")
+		policyProfile      = fs.String("profile", "", "Name of the sandbox grants file for this launch: <name>.json in omac's sandbox-profiles folder (default: the one the --sandbox profile names, normally default).")
 		innerCmdOverride   = fs.String("inner", "", "Override inner_cmd's executable.")
 		noSandbox          = fs.Bool("no-sandbox", false, "Run inner command directly, without a sandbox (debug only).")
 		ephemeralCache     = fs.Bool("ephemeral-cache", false, "Use a per-launch cache instead of the persistent cache.")
@@ -147,6 +151,20 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		fmt.Fprintf(env.Stderr, "omac %s: --ephemeral-cache cannot be used with --no-sandbox\n", cmdName)
 		return launchOpts{}, ExitMisuse
 	}
+	var policyRef *string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "profile" {
+			policyRef = policyProfile
+		}
+	})
+	if policyRef != nil && *policyRef == "" {
+		fmt.Fprintf(env.Stderr, "omac %s: --profile needs a name\n", cmdName)
+		return launchOpts{}, ExitMisuse
+	}
+	if policyRef != nil && *noSandbox {
+		fmt.Fprintf(env.Stderr, "omac %s: --profile cannot be used with --no-sandbox\n", cmdName)
+		return launchOpts{}, ExitMisuse
+	}
 	if *cacheScope != "" {
 		if _, err := config.ValidateCacheScope(*cacheScope); err != nil {
 			fmt.Fprintf(env.Stderr, "omac %s: %v\n", cmdName, err)
@@ -163,6 +181,7 @@ func parseLaunchArgs(cmdName string, args []string, env *Env) (launchOpts, int) 
 		label:              cmdName,
 		harness:            harness,
 		profile:            *profile,
+		policyProfile:      policyRef,
 		innerCmdOverride:   *innerCmdOverride,
 		noSandbox:          *noSandbox,
 		ephemeralCache:     *ephemeralCache,
@@ -268,6 +287,9 @@ func runLaunch(env *Env, opts launchOpts) int {
 	// (grant JSON). Everything downstream reads the plan instead of
 	// re-resolving a bare name — see internal/cli/sandboxplan.go.
 	plan, planErr := resolveSandboxPlan(lc, profile)
+	if planErr == nil && opts.policyProfile != nil {
+		plan, planErr = plan.withPolicyRef(*opts.policyProfile)
+	}
 	if planErr != nil && !noSandbox {
 		fmt.Fprintln(env.Stderr, prefix+":", planErr)
 		return ExitConfigInvalid
@@ -1063,7 +1085,7 @@ func runLaunch(env *Env, opts launchOpts) int {
 		return ExitSandboxAbnormal
 	}
 	if !readsOpenCodeDB(harness) {
-		printContinueHint(env, harness, opts.sessionID, priorSessions)
+		printContinueHint(env, harness, policyProfileFlag(opts), opts.sessionID, priorSessions)
 	} else if checkLookupSource(env, plan, harness, noSandbox) == nil {
 		var resumed string
 		if resumesOpenCode {
@@ -1129,19 +1151,22 @@ func continueHintToken(h config.Harness) string {
 // the same path `omac resume` takes — so the hint only appears when continue
 // would actually find a session. OpenCode gets printOpenCodeHint instead.
 //
+// flags are repeated in the command, so that it resumes with the same grants.
+//
 // resumedID is the session this run is known to have re-entered (omac continue
 // -s / omac resume), or "" for a fresh session. prior is the set of session
 // ids that existed before launch (see hintSessionID for how both steer the
 // selection).
-func printContinueHint(env *Env, harness config.Harness, resumedID string, prior map[string]struct{}) {
+func printContinueHint(env *Env, harness config.Harness, flags []string, resumedID string, prior map[string]struct{}) {
 	if harness.Session == nil || len(harness.Session.ContinueArgs) == 0 {
 		return
 	}
+	tok := strings.Join(append([]string{continueHintToken(harness)}, flags...), " ")
 	// When the session that ran is already known (an explicit resume),
 	// advertise it directly. No enumeration needed.
 	if resumedID != "" {
 		fmt.Fprintf(env.Stderr, "\nTo resume this session: omac continue%s -s %s\n",
-			continueHintToken(harness), stripControlChars(resumedID))
+			tok, stripControlChars(resumedID))
 		return
 	}
 	// session.List may read many JSONL files (claude). Run it with a deadline
@@ -1166,7 +1191,6 @@ func printContinueHint(env *Env, harness config.Harness, resumedID string, prior
 		if !ok {
 			return
 		}
-		tok := continueHintToken(harness)
 		fmt.Fprintf(env.Stderr, "\nTo resume this session: omac continue%s -s %s\n", tok, stripControlChars(id))
 	case <-time.After(hintTimeout):
 		// Timed out — skip the hint rather than blocking exit.
