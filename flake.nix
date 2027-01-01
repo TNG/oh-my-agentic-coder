@@ -11,10 +11,10 @@
       systems = [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ];
       # Updated together by scripts/update-nix-release.py before the nix-* tag.
       release = {
-        version = "0.11.0";
-        rev = "6f9500a6af758d5a7077e49ce774e062e0fc6907";
-        hash = "sha256-3upMMqO4mk3ZlkWXWbfAcGzdNg/CfDiu/j/Dy0ggfE8=";
-        vendorHash = "sha256-ZLXFiuYcTI3D2xMlZT3pBWaN9TVWY92aR5MyCIXVHdM=";
+        version = "0.18.0";
+        rev = "818981961eaa84fe19de9b4d2432c583d3847ae9";
+        hash = "sha256-GkuCRlLaR3xxzS3AGYV0TlY5wEw5IIOJ6Bo8SeKGA3U=";
+        vendorHash = "sha256-n9hakGXsebo0Wo4FZGsMMKVTuCFE3r8XbcMjKvqHkY0=";
       };
     in (flake-utils.lib.eachSystem systems (system:
       let
@@ -28,7 +28,9 @@
             inherit (release) rev hash;
           };
 
-          go = pkgs.go_1_25;
+          # buildGoModule pins its own supported toolchain (currently Go 1.27),
+          # which must satisfy the `go` directive in the pinned release's go.mod;
+          # a `go = ...` attribute here would be silently ignored.
           subPackages = [ "cmd/omac" ];
           ldflags = [ "-s" "-w" "-X main.Version=${release.version}" ];
 
