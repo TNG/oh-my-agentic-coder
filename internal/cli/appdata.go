@@ -400,8 +400,8 @@ func injectDataChecks(argv []string, workdir string, src appdata.Source, resumes
 	return argv
 }
 
-// hintFlags are the flags of this invocation that chose its data, so the
-// hint leads back to the same data.
+// hintFlags are the flags of this invocation that chose its data and its
+// grants, so the hint leads back to both.
 func hintFlags(opts launchOpts) []string {
 	var flags []string
 	if opts.noSandbox {
@@ -409,10 +409,19 @@ func hintFlags(opts launchOpts) []string {
 	} else if opts.profile != "" {
 		flags = append(flags, "--sandbox", shellQuote(opts.profile))
 	}
+	flags = append(flags, policyProfileFlag(opts)...)
 	if opts.dataScope != nil {
 		flags = append(flags, "--data-scope", *opts.dataScope)
 	}
 	return flags
+}
+
+// policyProfileFlag is --profile as this invocation passed it, if it did.
+func policyProfileFlag(opts launchOpts) []string {
+	if opts.policyProfile == nil {
+		return nil
+	}
+	return []string{"--profile", shellQuote(*opts.policyProfile)}
 }
 
 // printOpenCodeHint tells the user how to get back to this launch's session.

@@ -31,6 +31,7 @@ omac start claude       # specific harness
 | Flag | Default | Description |
 |---|---|---|
 | `--sandbox <profile>` | builtin | Sandbox profile: `builtin` (recommended) or `no-sandbox-debug` (removes all isolation, debug only). |
+| `--profile <name>` | default | Sandbox grants file for this session: `<name>.json` in `~/.config/omac/sandbox-profiles/`. Also on `omac continue` and `omac resume`, which do not remember it. omac refuses to start if the file is missing. See [Using another grants file for one session](../configuration.md#using-another-grants-file-for-one-session). |
 | `--no-sandbox` | false | Run the harness without sandboxing. Removes all isolation — debug use only. |
 | `--data-scope <scope>` | global | Which data folder (`XDG_DATA_HOME`) the agent gets, whatever the harness. OpenCode keeps its chats, logins and logs there, and in the `workdir` scope also its prompt history. `global` uses one folder for all workdirs, `workdir` gives each workdir a folder of its own. `workdir` is not possible with `--no-sandbox`. See [Application data](../configuration.md#application-data). |
 | `--ephemeral-cache` | false | Use a temporary cache deleted when the session ends. Use this for a clean build environment or when you do not want the agent's package downloads to persist. |

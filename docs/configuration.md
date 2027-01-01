@@ -179,6 +179,16 @@ omac does not rewrite this file on its own once it exists, so upgrading omac doe
 
 The reverse also applies. An unknown field is an error, so that a typo cannot quietly weaken the sandbox. A file using a newer field, such as `filesystem.registry_config` or `filesystem.deny_scan`, is therefore rejected by an older omac. If you share this file between machines, upgrade omac on all of them before adding a new field.
 
+### Using another grants file for one session
+
+`omac start --profile review` uses `~/.config/omac/sandbox-profiles/review.json` instead of the default file, for this session only. For example, a script can give a review session read-only access without touching your own grants.
+
+- The file must exist and be valid, otherwise omac does not start. It replaces the default file completely, so list everything the session needs.
+- omac still adds what every session gets, such as the harness's own folders, and any other flags in the launch command of your `config.yaml`.
+- Permanent answers to the network prompt are saved next to the file, in `review.pages.json`.
+- `omac continue` and `omac resume` take the flag too but do not remember it. The resume command omac prints at the end of the session repeats it.
+- It does not work with `--no-sandbox`, or with a launch command that does not use omac's own sandbox.
+
 ### Opening a port
 
 To let the agent reach a local service, add the port to `network.open_port` in the sandbox grants file (`~/.config/omac/sandbox-profiles/default.json`):

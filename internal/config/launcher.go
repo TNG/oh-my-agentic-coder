@@ -197,6 +197,34 @@ func (p SandboxProfile) PolicyRef() (ref string, native bool) {
 	return "default", true
 }
 
+// WithPolicyRef returns the launcher profile with ref as the only policy
+// reference of its `omac sandbox run` command. ok is false, and the profile
+// unchanged, when omac cannot see the launcher's policy (see PolicyRef).
+func (p SandboxProfile) WithPolicyRef(ref string) (_ SandboxProfile, ok bool) {
+	if _, native := p.PolicyRef(); !native {
+		return p, false
+	}
+	command := append([]string{}, p.Command[:3]...)
+	command = append(command, "--profile", ref)
+	for i := 3; i < len(p.Command); i++ {
+		arg := p.Command[i]
+		if arg == "--" {
+			command = append(command, p.Command[i:]...)
+			break
+		}
+		if arg == "--profile" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--profile=") {
+			continue
+		}
+		command = append(command, arg)
+	}
+	p.Command = command
+	return p, true
+}
+
 // FacadeConfig tunes the reverse proxy.
 type FacadeConfig struct {
 	IdleTimeoutSecs    int      `yaml:"idle_timeout_secs"    json:"idle_timeout_secs"`

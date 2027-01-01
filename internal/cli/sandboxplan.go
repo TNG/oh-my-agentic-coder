@@ -132,6 +132,27 @@ func resolveSandboxPlan(lc config.LauncherConfig, flagProfile string) (sandboxPl
 	return plan, nil
 }
 
+// withPolicyRef selects ref as the policy profile of this one launch
+// (--profile). Unlike a policy named in the config, one that cannot be
+// applied is an error: the launch must not go on with other grants than
+// the ones asked for.
+func (plan sandboxPlan) withPolicyRef(ref string) (sandboxPlan, error) {
+	launcher, ok := plan.Launcher.WithPolicyRef(ref)
+	if !ok {
+		return plan, fmt.Errorf("--profile %q has no effect with sandbox %q, which is not omac's own sandbox; use --sandbox builtin", ref, plan.Name)
+	}
+	policy, path, err := sandboxprofile.Resolve(ref)
+	if err != nil {
+		return plan, fmt.Errorf("--profile: %w", err)
+	}
+	plan.Launcher = launcher
+	plan.PolicyRef = ref
+	plan.Policy = policy
+	plan.PolicyPath = path
+	plan.PolicyErr = nil
+	return plan, nil
+}
+
 // defaultPolicyRef returns the policy ref the configured DEFAULT launcher
 // profile points at — the policy a plain `omac start` would enforce. Empty
 // means "the default policy": either the launcher profile is opaque (an
